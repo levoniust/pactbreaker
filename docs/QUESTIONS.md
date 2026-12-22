@@ -29,8 +29,15 @@
 ## Open
 Each has a suggested answer, which is used if nothing else is decided.
 
-1. **Game length?** Undecided. We measure real turn times in A3 and choose then.
-2. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-3. **Where do you play?** Suggested: PC browser first, tablet and phone later.
-4. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-5. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **Game length?** A rough sum: 4 players x 15 rounds = 60 turns. With about 6 decisions per turn, replies included, that
+   is 360 decisions. At 1 minute of thinking each, a game takes 6 hours. Real times come from A3. What is acceptable?
+2. **How do you win?** Suggested: 60 % of the map or most points after round 15. Alternative: only the last one standing,
+   which can take much longer.
+3. **How long does the game wait for a person?** Suggested: without limit when one person plays; on the local network
+   5 minutes per turn and 1 minute per reply, set by the host. No reply counts as silence.
+4. **Do others see that two players talked privately?** Suggested: yes, but not what was said.
+5. **Can you leave a pact early without betrayal?** Suggested: yes, if both agree, or with one full round of notice.
+6. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+7. **Where do you play?** Suggested: PC browser first, tablet and phone later.
+8. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+9. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
