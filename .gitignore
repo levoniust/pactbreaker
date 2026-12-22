@@ -1,0 +1,15 @@
+# secrets and personal setup never go in the repo
+.env
+*.local.toml
+*.local.json
+keys/
+# game data
+saves/
+logs/
+*.sqlite*
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
