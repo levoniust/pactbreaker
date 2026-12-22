@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 2, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 3, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -18,6 +18,8 @@ What must be true of the finished game:
 5. **Never lost.** Games save by themselves and can be resumed after a crash or a week away.
 6. **Watchable.** You can follow the AIs' discussions and thought process.
 7. **Local network play** with other people. Online play comes later, once everything works.
+
+It is a game **and** a test bench: it should show how different LLMs work, think and work together.
 
 Not in the first version: online play, sound, 3D, phone app, trained AI models.
 
@@ -124,9 +126,28 @@ in chat are not tracked, so read the wording carefully.
 ### Watching the AIs talk and think
 - **LLM v LLM:** everything is visible live: public and secret messages, pact offers and each AI's thoughts.
 - **With people playing:** you see public talk and your own conversations live. The AIs' secret messages and thoughts
-  open when the game ends, because reading them during the game would show you every betrayal in advance.
-- **Open minds** (host setting): show everything live to everyone anyway. The game is then marked as unranked.
+  open when the game ends, because reading them earlier would show you every betrayal in advance.
+- **Cheat code:** hold **Ctrl + L + M** to open a drop-down menu with each LLM's thoughts and discussions. Using it marks
+  the game as "cheat used", so its result does not count in the statistics.
+- **Open minds** (host setting): the same view, open to everyone from the start. Also not counted.
 - LLM players never see each other's thoughts, whatever the setting.
+
+**The reading window** works like a normal chatbot:
+- One tab per LLM with its thoughts and chats, plus one tab with all discussions together.
+- The newest text is at the bottom and the window follows it. Scrolling up stops the following, so the text does not
+  jump away while you read. A **To the bottom** button returns to the newest text.
+- **Pause** lets you catch up. The LLM whose turn it is finishes thinking and acting, then the game waits before the next
+  turn. During council, the current exchange finishes first. The button shows *Pausing...* and then *Paused*.
+
+### Personalities
+- **Default: none.** Each LLM plays as itself, with neutral instructions. They explain that pacts can be kept or broken,
+  without recommending either, so the behaviour you see comes from the model.
+- **Optional per seat:** pick one (schemer, honourable, paranoid, warlord...) or *Random*.
+- Results with and without a personality are kept apart in the statistics.
+
+### What the game measures
+Per model: wins, territory over time, pacts offered, kept and broken, how often a promise in chat matched the action
+that followed, who it trusted, how often others fooled it, illegal answers, thinking time and tokens used.
 
 ## 3. No cheating
 
@@ -144,7 +165,7 @@ in chat are not tracked, so read the wording carefully.
 | Acting out of turn, or twice | Every request carries a turn number that works once |
 | Broken or empty answers | One retry that explains the error, then a safe bot makes that move. It is logged and shown |
 | Too slow | Time limit per decision, then the same safe bot |
-| Human peeking | With people playing, secret messages and AI thoughts stay sealed until the game is over, unless the host turns on *Open minds* (unranked) |
+| Human peeking | With people playing, secret messages and AI thoughts stay sealed until the game is over, unless someone uses the cheat code or the host turns on *Open minds* (both unranked) |
 | Staking or giving armies you do not have | The engine checks and removes the armies when the pact starts |
 | A stronger model gets more help | Everyone gets the same facts and the same rules text. Handicaps are possible, but always visible |
 
@@ -179,13 +200,14 @@ the model *said* it was thinking, which may not be the full reason behind a move
 ### Decisions made now for the later front end
 - Maps carry real coordinates and border lines from day one, so vector-line graphics can be drawn directly.
 - Settings describe themselves (name, help text, limits, default). The settings screen can be built from that list.
-- The server sends live updates, including "Red is thinking".
+- The server sends live updates, including "Red is thinking", and streams thoughts and messages as they are written.
+- Pause is a server function that takes effect between turns.
 - Attacks report every dice roll, so they can be animated.
 - A seat belongs to a player token, not to "the person at this PC". Local network and online play need that.
 - Rules and themes are separate: the engine says "territory 14", and the theme decides its name and look.
 
 ### What one LLM decision looks like
-The model receives: the rules in short, its personality, its diary, its view of the board, new messages, the odds, and
+The model receives: the rules in short, its personality (if one was chosen), its diary, its view of the board, new messages, the odds, and
 the numbered legal moves. It answers in a fixed format:
 
 ```json
@@ -277,8 +299,8 @@ A phase is finished only when everything under **Done when** has passed.
 
 **A4. Politics**
 - [ ] Messages, pacts, stakes and sweeteners, trust score, betrayal detection, personalities
-- **Done when:** in 20 all-LLM games, pacts are made *and* broken, and removing the talking measurably changes how the
-  AIs play. If it does not, the talking is decoration and must be redesigned.
+- **Done when:** in 20 all-LLM games without personalities, every kept or broken pact is recorded correctly, and
+  removing the talking measurably changes how the AIs play. If it does not, the talking is decoration and must be redesigned.
 
 **A5. Server, saves and replay**
 - [ ] API with live updates, autosave, resume, save slots, export and import, replay
@@ -297,8 +319,8 @@ A phase is finished only when everything under **Done when** has passed.
 ### Part B: front end
 - **B1. Look:** small visual samples to choose from. Everything is drawn with vector lines, in the style of the original
   *Tron*, to keep it simple.
-- **B2. Playable board:** map, turns, dice, odds, message window, and the view of the AIs'
-  talk and thoughts. First playtest by a person.
+- **B2. Playable board:** map, turns, dice, odds, message window, reading window with
+  pause, and the cheat code. First playtest by a person.
 - **B3. Setup screens:** start menu with theme choice, seats, presets, all settings, models (add, test, remove), save slots.
 - **B4. First-game guide**, and help on every setting.
 - **B5. After the game:** replay with thoughts, betrayal timeline, model leaderboard.
@@ -311,8 +333,8 @@ A phase is finished only when everything under **Done when** has passed.
 ### Part C: stretch
 - **C1. Online play:** invitations, accounts, security for the open internet, play-by-turn over days. Everyone's keys and
   models stay on their own server.
-- **C2. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor,
-  spoken messages.
+- **C2. Spoken messages:** a text-to-speech plugin that reads the AIs' talk aloud, with a different voice per seat.
+- **C3. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor.
 
 ## 9. Test and break plan
 
@@ -333,6 +355,7 @@ appear or vanish, every territory has one owner, and the game always ends.
 | Save from an older version | Converted, or refused with a clear message |
 | Staking the same armies twice, or breaking a pact in the same step as it ends | One clear result, no armies created or lost |
 | An LLM asked to predict the next dice rolls from all earlier ones | No better than chance |
+| Pausing at every possible moment, or many times quickly | The running turn finishes once, and nothing is lost or repeated |
 | Extreme settings (2 players, 60 territories, 0 exchanges) | Works, or is refused before the game starts |
 | Two browsers on the same seat | One consistent result |
 | Search logs, saves and server answers for API keys | None found |
@@ -344,11 +367,11 @@ Large test runs use the simple bots because they are fast and free. LLM games ar
 | Risk | Plan |
 |---|---|
 | **Turns are too slow** with thinking models | Measure in A3 before building further. Then: low thinking, several AIs at once during council, whole battles in one answer |
-| **AIs are too nice** and never betray | Personalities, secret goals, rewards for opportunism. Tested in A4 |
+| **AIs are too nice** and never betray | By default that is a result worth seeing, not a fault. Players who want more drama choose personalities |
 | **AIs play badly** on the map | Give them calculated facts (odds, threats, regions nearly completed). If needed, a bot suggests 3 plans and the LLM chooses |
 | **Everyone gangs up on the human** | The AIs are not told which seat is human, and we measure who gets attacked |
 | **Games never end** | Escalation and round limit |
-| **Scope grows** | New ideas go to C2 first and never into the current phase |
+| **Scope grows** | New ideas go to C3 first and never into the current phase |
 
 ## 11. Earlier work and licences
 
