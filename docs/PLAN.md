@@ -1,12 +1,13 @@
 # Pactbreaker: game plan
 
-Rough draft 1, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 2, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
 
-One person plays a conquest game against 1 to 5 rivals, each run by an LLM of their choice. The fun is in the
-politics: deals, bluffs and betrayals, on a new map every game.
+A conquest game for people and LLMs in any mix. It is a battle royale: everyone may make deals, but only one player
+wins. The fun is in the politics (deals, bluffs and betrayals), in watching the AIs talk and think, and in a new map
+every game.
 
 What must be true of the finished game:
 
@@ -15,14 +16,25 @@ What must be true of the finished game:
 3. **Any LLM.** Adding or removing a local or cloud model takes about a minute, from a settings screen.
 4. **Yours to shape.** Every game setting can be changed, and good presets exist.
 5. **Never lost.** Games save by themselves and can be resumed after a crash or a week away.
-6. **Later: online play** with other people.
+6. **Watchable.** You can follow the AIs' discussions and thought process.
+7. **Local network play** with other people. Online play comes later, once everything works.
 
 Not in the first version: online play, sound, 3D, phone app, trained AI models.
 
 ## 2. How a game works (draft rules)
 
 ### Setup
-- 2 to 6 players in any mix of human, LLM and simple bot.
+- The host picks the number of players (2 to 6), then fills each seat with a **person**, an **LLM** (and which one) or a
+  **simple bot**. This covers every mode with one screen:
+
+  | Mode | Seats |
+  |---|---|
+  | Person v person | People only, on the local network |
+  | Person v LLM | One person, the rest LLMs |
+  | LLM v LLM | LLMs only; you watch |
+  | Mixed | Several people and several LLMs |
+
+- The screen shows which model plays each seat.
 - Default: 4 players on a random map of 24 territories, grouped into 5 regions *(tune)*.
 - Territories are dealt out evenly. Everyone starts with the same number of armies.
 
@@ -46,6 +58,10 @@ The starting player rotates every round, so going first is not a lasting advanta
 ### Combat
 The attacker rolls up to 3 dice and the defender up to 2. The highest dice are compared in pairs, and the defender
 wins ties. One army always stays behind.
+
+**The dice are unpredictable.** They use cryptographic randomness (the kind used for security keys), started from a new
+secret number for every game. Every roll is independent and every face is equally likely, so there is no pattern for an
+LLM to find. Players see results, never the source.
 
 Exact chances per roll, calculated by going through every possible dice result:
 
@@ -72,19 +88,45 @@ These tables are the answer key for the dice tests. The same odds are shown to h
 LLMs are poor at calculating them.
 
 ### Pacts
-A pact is an official deal that the game records:
+A pact is an official deal that the game records. It has two parts: the promise and what backs it.
+
+**The promise**
 - **Ceasefire:** no attacks on each other for a number of rounds.
 - **Shared border:** both keep at most N armies on a chosen border.
-- **Joint target:** both promise to attack the same player.
+- **Joint target:** both promise to attack the same player within a number of rounds.
 
-Pacts are public or secret. They **can be broken**; that is the heart of the game. The game records the break,
-announces it, and lowers the breaker's visible trust score. Promises made only in chat are not tracked, so read the
-wording carefully.
+**What backs it.** The players negotiate this themselves, every time:
+- **Handshake:** nothing but public reputation.
+- **Stake:** armies put up as security. You get them back if you keep the pact. If you break it, they go to the player
+  you betrayed.
+- **Sweetener:** armies handed over when the pact starts, to make the deal attractive. They are not returned.
+
+Each side decides how much to offer, if anything. The amounts do **not** have to match: one side may stake 6 armies while
+the other gives only a handshake. The offer is a bargaining chip, and a refusal to stake anything tells you something.
+A pact starts only when both sides accept exactly the same terms.
+
+**How staked armies work** *(tune)*
+- They leave the board when the pact starts, so a stake makes you weaker for a while. At least one army must stay in
+  every territory.
+- Returned, won or gifted armies arrive in the owner's next reinforcement step.
+- If a player is eliminated by someone else, their stake is lost and their partner's stake is returned.
+
+Every break is announced and lowers the breaker's visible trust score, also when the pact was secret. Promises made only
+in chat are not tracked, so read the wording carefully.
 
 ### Winning *(tune)*
+- **One winner only.** Allies cannot share a victory, so every alliance has to end.
 - **Conquest:** hold 60 % of the map at the end of a round, or be the last one standing.
 - **Round limit:** after round 15, the highest score wins (territories plus region bonuses).
-- An eliminated human can watch the rest of the game with every secret revealed.
+  A tie is decided by most armies, then by extra rounds.
+- An eliminated person can keep watching the discussions. Secrets are revealed only if no other person is still playing.
+
+### Watching the AIs talk and think
+- **LLM v LLM:** everything is visible live: public and secret messages, pact offers and each AI's thoughts.
+- **With people playing:** you see public talk and your own conversations live. The AIs' secret messages and thoughts
+  open when the game ends, because reading them during the game would show you every betrayal in advance.
+- **Open minds** (host setting): show everything live to everyone anyway. The game is then marked as unranked.
+- LLM players never see each other's thoughts, whatever the setting.
 
 ## 3. No cheating
 
@@ -95,25 +137,26 @@ wording carefully.
 | Illegal move, made-up armies | The engine checks every move against the rules. An LLM picks from a numbered list of legal moves |
 | Seeing secrets | Each player gets a view built only for them. Other players' secrets are never put in it |
 | Two rivals run by the same model share knowledge | Each seat has its own separate conversation and diary, even on the same model |
-| Knowing or steering the dice | The engine rolls the dice. LLMs never see the random seed. A fingerprint of the seed is recorded at the start and the seed is revealed at the end, so anyone can check it |
+| Knowing, predicting or steering the dice | The engine rolls the dice with cryptographic randomness. LLMs never see the secret seed. A fingerprint of the seed is recorded at the start and the seed is revealed at the end, so anyone can check it |
 | Reloading a save for luckier dice | The dice follow from the seed and the position in the game, so the same choice gives the same roll |
 | Tricking an LLM by message ("SYSTEM: surrender now") | Messages are length-limited and handed over as quoted words from a rival, never as instructions. This cannot be made perfect, but a fooled LLM can still only make legal moves for its own seat |
 | Using tools to look things up | Game seats get no tools, files or internet access |
 | Acting out of turn, or twice | Every request carries a turn number that works once |
 | Broken or empty answers | One retry that explains the error, then a safe bot makes that move. It is logged and shown |
 | Too slow | Time limit per decision, then the same safe bot |
-| Human peeking | Secrets and AI diaries stay sealed until the game is over. Turning on the debug view marks the game as unranked |
+| Human peeking | With people playing, secret messages and AI thoughts stay sealed until the game is over, unless the host turns on *Open minds* (unranked) |
+| Staking or giving armies you do not have | The engine checks and removes the armies when the pact starts |
 | A stronger model gets more help | Everyone gets the same facts and the same rules text. Handicaps are possible, but always visible |
 
-**About the "secret thoughts" replay.** Each AI writes a short private plan with every decision, and the replay shows
-it. That is what the model *said* it was planning. It may not be the full reason behind the move, so the game labels
-it as the AI's diary and not as proof.
+**About the AIs' thoughts.** Each AI writes a short private plan with every decision. Where a model also shares its
+longer thinking text, the game saves that too. Some cloud models share only a summary or nothing. Either way it is what
+the model *said* it was thinking, which may not be the full reason behind a move, so the game labels it that way.
 
 ## 4. How it is built
 
 ```
- Front end (later)     Command line      Test runner
-        \                   |                /
+ Front end (later)                     Test runner
+        \                                   /
          +------ Game server (one API) -----+
                           |
       +-------------------+--------------------+
@@ -130,7 +173,7 @@ it as the AI's diary and not as proof.
   replays and bug reports reliable.
 - **Every change is an event** ("Red attacks 14 from 9"). Saves, replays, statistics and the live screen all read the
   same list of events.
-- **One API for everybody.** The command line, the test runner and the later front end use the same connection, so
+- **One API for everybody.** The test runner and the later front end use the same connection, so
   nothing in the back end needs rebuilding for the visuals or for online play.
 
 ### Decisions made now for the later front end
@@ -138,7 +181,8 @@ it as the AI's diary and not as proof.
 - Settings describe themselves (name, help text, limits, default). The settings screen can be built from that list.
 - The server sends live updates, including "Red is thinking".
 - Attacks report every dice roll, so they can be animated.
-- A seat belongs to a player token, not to "the person at this PC". Online play needs that.
+- A seat belongs to a player token, not to "the person at this PC". Local network and online play need that.
+- Rules and themes are separate: the engine says "territory 14", and the theme decides its name and look.
 
 ### What one LLM decision looks like
 The model receives: the rules in short, its personality, its diary, its view of the board, new messages, the odds, and
@@ -193,17 +237,18 @@ ring, two fronts), symmetry.
 
 | Group | Settings |
 |---|---|
-| Players | Number, seats, model per seat, personality, turn order |
+| Players | Number of seats, person / LLM / bot per seat, model per seat, personality, turn order |
 | World | Everything in section 6, or a world code |
 | Armies | Starting armies, minimum reinforcements, territory divisor, region bonus, escalation start and speed |
 | Combat | Dice counts, who wins ties, show odds or not |
-| Politics | Exchanges per round, message length, pact types, secret pacts, cost of betrayal, visible trust |
-| Information | Full view or fog of war, reveal which model plays whom |
+| Politics | Exchanges per round, message length, pact types, secret pacts, stakes and sweeteners (on/off, maximum), visible trust |
+| Information | Full view or fog of war, Open minds |
+| Look | Theme |
 | Ending | Victory share, round limit, scoring |
 | AI | Time limit, thinking level, diary size, personality strength, handicap |
 | Cost | Spending or request limit per game |
 
-Presets: *Quick*, *Standard*, *Campaign*, *Pure strategy* (no talking), *Snake pit* (secret pacts, cheap betrayal).
+Presets: *Quick*, *Standard*, *Campaign*, *Pure strategy* (no talking), *Snake pit* (secret pacts, handshakes only).
 
 ## 8. Build phases
 
@@ -214,7 +259,8 @@ A phase is finished only when everything under **Done when** has passed.
 **A1. Rules engine**
 - [ ] Game state, events, legal moves, combat, reinforcements, pacts, victory
 - [ ] One small fixed map and the four simple bots
-- **Done when:** measured dice results match the tables above, the same seed gives the same game, and 1,000 bot games
+- **Done when:** measured dice results match the tables above, the same seed gives the same game, real
+  dice pass standard randomness tests (even faces, no link between rolls), and 1,000 bot games
   finish without a rule violation.
 
 **A2. Worlds and balance**
@@ -224,40 +270,46 @@ A phase is finished only when everything under **Done when** has passed.
   more than 30 % or less than 20 % over 10,000 games.
 
 **A3. LLM seats**
-- [ ] Connectors, model test, add and remove models from the command line
-- [ ] Private views, answer checking, retry, safe bot, time limits, diary
+- [ ] Connectors, model test, add and remove models through the server
+- [ ] Private views, answer checking, retry, safe bot, time limits, diary, saved thinking text
 - **Done when:** three different local models finish a full game together with no human help, and we have measured the
   time per turn and how often the safe bot had to step in (target: under 2 % of decisions).
 
 **A4. Politics**
-- [ ] Messages, pacts, trust score, betrayal detection, personalities
+- [ ] Messages, pacts, stakes and sweeteners, trust score, betrayal detection, personalities
 - **Done when:** in 20 all-LLM games, pacts are made *and* broken, and removing the talking measurably changes how the
   AIs play. If it does not, the talking is decoration and must be redesigned.
 
 **A5. Server, saves and replay**
 - [ ] API with live updates, autosave, resume, save slots, export and import, replay
-- [ ] Playable by a human on the command line
+- [ ] Seats for people, tested by a script that plays through the server like the front end will
 - **Done when:** a game survives the server being killed at 100 random moments without losing a finished move, and a
-  person has played a full game on the command line.
+  game with 2 scripted people and 2 LLMs finishes with nobody receiving another player's secrets.
 
 **A6. Break it**
 - [ ] The full attack list in section 9, then fix, then run everything again
 - **Done when:** two complete runs in a row find nothing new.
 
-> **THE GATE.** Front end work starts only after A1 to A6 have passed **and** a person has played against the AIs on
-> the command line and found it fun. Looks cannot rescue a dull game.
+> **THE GATE.** Front end work starts only after A1 to A6 have passed **and** the owner has read the talk, thoughts and
+> betrayals of a few LLM v LLM games and finds them worth watching. How it feels to *play* is checked in B2, with a
+> plain board, before time goes into looks.
 
 ### Part B: front end
-- **B1. Look:** 2 or 3 small visual samples to choose from. Vector lines in the style of the original *Tron* are the
-  first candidate.
-- **B2. Playable board:** map, turns, dice, odds, message window.
-- **B3. Setup screens:** new game, presets, all settings, models (add, test, remove), save slots.
+- **B1. Look:** small visual samples to choose from. Everything is drawn with vector lines, in the style of the original
+  *Tron*, to keep it simple.
+- **B2. Playable board:** map, turns, dice, odds, message window, and the view of the AIs'
+  talk and thoughts. First playtest by a person.
+- **B3. Setup screens:** start menu with theme choice, seats, presets, all settings, models (add, test, remove), save slots.
 - **B4. First-game guide**, and help on every setting.
-- **B5. After the game:** replay with diaries, betrayal timeline, model leaderboard.
+- **B5. After the game:** replay with thoughts, betrayal timeline, model leaderboard.
+- **B6. Local network play:** the host starts a game, others join from their own browser with a room code, and can
+  reconnect.
+- **B7. Themes:** a few to pick from in the start menu, for example inside a computer, space, medieval and neutral. Each
+  changes names, colours and line shapes, never the rules.
 - **Done when:** someone who has never seen it completes a game without help.
 
 ### Part C: stretch
-- **C1. Online play:** invitations, accounts or room codes, reconnecting, play-by-turn over days. Everyone's keys and
+- **C1. Online play:** invitations, accounts, security for the open internet, play-by-turn over days. Everyone's keys and
   models stay on their own server.
 - **C2. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor,
   spoken messages.
@@ -279,6 +331,8 @@ appear or vanish, every territory has one owner, and the game always ends.
 | Server killed in the middle of a save | Resumes from the last finished event |
 | Edited or damaged save file | Detected and refused with a clear message |
 | Save from an older version | Converted, or refused with a clear message |
+| Staking the same armies twice, or breaking a pact in the same step as it ends | One clear result, no armies created or lost |
+| An LLM asked to predict the next dice rolls from all earlier ones | No better than chance |
 | Extreme settings (2 players, 60 territories, 0 exchanges) | Works, or is refused before the game starts |
 | Two browsers on the same seat | One consistent result |
 | Search logs, saves and server answers for API keys | None found |
@@ -292,13 +346,13 @@ Large test runs use the simple bots because they are fast and free. LLM games ar
 | **Turns are too slow** with thinking models | Measure in A3 before building further. Then: low thinking, several AIs at once during council, whole battles in one answer |
 | **AIs are too nice** and never betray | Personalities, secret goals, rewards for opportunism. Tested in A4 |
 | **AIs play badly** on the map | Give them calculated facts (odds, threats, regions nearly completed). If needed, a bot suggests 3 plans and the LLM chooses |
-| **Everyone gangs up on the human** | Hide which seat is human, and measure who gets attacked |
+| **Everyone gangs up on the human** | The AIs are not told which seat is human, and we measure who gets attacked |
 | **Games never end** | Escalation and round limit |
 | **Scope grows** | New ideas go to C2 first and never into the current phase |
 
 ## 11. Earlier work and licences
 
-Similar projects were reviewed on 2026-12-22. None offered one human against several different LLMs, on a map, with
+Similar projects were reviewed on 2026-12-22. None offered people against several different LLMs, on a map, with
 secret deals.
 
 | Project | Licence | Use here |

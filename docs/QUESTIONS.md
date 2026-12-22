@@ -1,25 +1,27 @@
-# Open questions
+# Decisions and open questions
 
-Each question has a suggested answer. That suggestion is used if nothing else is decided.
+## Decided (2026-12-22)
+| Topic | Decision |
+|---|---|
+| Betrayal | Negotiated in each pact: handshake (reputation), staked armies, sweeteners. Amounts may differ per side |
+| Combat | Classic dice, with randomness nobody can predict |
+| Pieces | Only armies at first |
+| Rivals | Which model plays which seat is visible |
+| Winning | Battle royale: one winner, no shared victory |
+| Players | The host sets the number of seats and who or what fills each one |
+| Watching | The AIs' discussions and thoughts can be viewed |
+| Multiplayer | Local network first, online as a stretch goal |
+| Theme | Chosen in the start menu. Everything uses vector lines for now |
+| Command line | No command-line player |
 
-## Needed before A1 (rules engine)
-1. **Game length?** Suggested: Standard takes one evening sitting, Quick is shorter, Campaign runs over days. Real times
-   are only known after A3.
-2. **What does betrayal cost?** Suggested: only reputation (public announcement and lower trust). Alternatives: lose
-   some reinforcements for a round, or no cost at all.
-3. **How random is combat?** Suggested: classic dice. Alternative: little or no luck, more like chess.
-4. **Only armies, or more?** Suggested: only armies at first. Later perhaps forts, ships, money or special cards.
+## Open
+Each has a suggested answer, which is used if nothing else is decided.
 
-## Needed before A3/A4 (LLMs and politics)
-5. **Do you know which model is behind which rival?** Suggested: hidden until the end, with a setting to show it.
-6. **Do the AIs know who the human is?** Suggested: no.
-7. **Personalities?** Suggested: random from a list (schemer, honourable, paranoid, warlord...), or chosen per seat.
-8. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-
-## Needed before Part B
-9. **Where do you play?** Suggested: PC browser first, tablet and phone later.
-10. **Setting?** Neutral, science fiction inside a computer (fits the vector look), medieval, or space.
-
-## Project
-11. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-12. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **Live thoughts when people are playing?** Suggested: sealed until the game ends, with a host setting to open them.
+2. **Game length?** Undecided. We measure real turn times in A3 and choose then.
+3. **Are the AIs told which seat is a person?** Suggested: no.
+4. **Personalities?** Suggested: random from a list (schemer, honourable, paranoid, warlord...), or chosen per seat.
+5. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+6. **Where do you play?** Suggested: PC browser first, tablet and phone later.
+7. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+8. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
