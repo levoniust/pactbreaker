@@ -279,8 +279,10 @@ data, never placed where instructions stand.
 ```python
 class LlmSeat:  # keeps the diary; one retry, then None so the caller uses Game.fallback
     def __init__(self, model: ChatModel, settings, personality=None, time_limit=600)
-    def decide(self, game: Game, seat: int, waiting: dict) -> list[dict] | None
+    def decide(self, game: Game, seat: int, waiting: dict, error: str | None = None, on_text=None, on_thinking=None) -> list[dict] | None
+    last_thinking: str; last_diary: str; last_reply: Reply | None    # of the latest decide(), for the replay
 ```
+`error`: the engine refused the previous answer with this reason; decide() then makes exactly one attempt and tells the model.
 
 ### simulate.py
 ```python
@@ -316,6 +318,11 @@ class Runner:   # plays one game in its own thread: asks bots and LlmSeats, wait
 Seat spec: `{"kind": "person"|"llm"|"bot", "name", "bot", "model_id", "effort", "personality", "time_limit"}`. A model that raises
 `Offline`: save, state `offline`, try again every 60 s, go on when it is back. Time ran out or two bad answers: `game.fallback`.
 `publish(kind, data)` is called for `event`, `text`, `thinking`, `diary`, `status`.
+
+How an LLM answer is played: actions run in order while it is still this seat's move and nothing is open. An action refused before
+anything of the answer was played: ask once more with `error`, then `game.fallback`. Refused later: drop the rest and ask
+afresh. A message leaves something open: drop the rest, collect the answers, ask afresh. People: `time_limit` seconds per turn and
+`reply_limit` per reply in their seat spec (None = no limit), then `game.fallback`. Pausing only when `state.turn_no` has changed.
 
 ### models.py
 ```python
