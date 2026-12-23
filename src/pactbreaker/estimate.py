@@ -1,0 +1,132 @@
+"""Time estimate before a game starts (CONTRACTS.md, estimate.py).
+
+A clear formula from the settings: expected number of LLM decisions times the average time the
+seats need per decision. More players, a bigger map, more messages and slower models never make
+the estimate shorter. Measured games, when there are any, replace the guesses via `measured`.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .model import Settings
+
+CORE_DECISIONS = 3  # place armies, attack, move/end turn
+MESSAGE_SHARE = 0.5  # on average about half of the message budget is used per turn
+LOW_FACTOR = 0.5
+HIGH_FACTOR = 2.0
+
+__all__ = ["decisions", "duration"]
+
+
+def _size_factor(territories: int) -> float:
+    """Bigger map: more front, more attacks and moves per turn. 12 territories = 1.0, 60 = 2.0."""
+    return 1.0 + (territories - 12) / 48.0
+
+
+def _plague_rounds(settings: Settings, armies: float) -> int:
+    """Rounds K after the start until a player holding `armies` armies is wiped out.
+
+    The loss in round k after the start is plague_first * plague_growth ** k, added up over the
+    rounds; the player receives income = max(min_reinforcement, territories / players /
+    territory_divisor) + escalation_amount each round. With plague_growth 1 the sum is linear.
+    """
+    if settings.plague_first <= 0:
+        return 10_000  # no losses, no end: no cap
+    income = (
+        max(settings.min_reinforcement, settings.territories / settings.players / settings.territory_divisor)
+        + settings.escalation_amount
+    )
+    cum = 0.0
+    for k in range(1, 10_001):
+        cum += settings.plague_first * settings.plague_growth**k
+        if cum >= armies + income * k:
+            return k
+    return 10_000
+
+
+def _rounds(settings: Settings) -> tuple[float, float, float]:
+    """Low, expected, high number of rounds for the way to win."""
+    players = settings.players
+    if settings.win_mode == "round_limit":
+        if settings.round_limit < 1:
+            raise ValueError("round_limit must be at least 1 for win_mode 'round_limit'")
+        base = float(settings.round_limit)
+        low, expected, high = base, base, base
+    else:
+        base = (10.0 if settings.win_mode == "last_standing" else 8.0) + 2.0 * (players - 2)
+        if settings.win_mode == "domination":
+            base *= settings.domination_share / 0.6
+        expected = base
+        low, high = expected * LOW_FACTOR, expected * HIGH_FACTOR
+    if 0 < settings.final_plague_round:
+        # the Final Plague guarantees an end: the losses must exceed what a player holds
+        per_player = settings.territories / settings.players
+        k_expected = _plague_rounds(settings, per_player * 4)
+        k_high = _plague_rounds(settings, per_player * 4 * 3)
+        expected = min(expected, settings.final_plague_round + k_expected)
+        high = min(high, settings.final_plague_round + k_high)
+        low = min(low, expected)
+    return low, expected, high
+
+
+def decisions(settings: Settings, measured: dict[str, Any] | None = None) -> tuple[float, float, float]:
+    """Low, expected, high number of LLM decisions for the whole game, from the settings.
+
+    Turns = rounds * players; decisions per turn = core actions plus messages, scaled by map size.
+    `measured`: dict with "decisions": (low, expected, high) from finished games replaces the guess.
+    """
+    if measured and "decisions" in measured:
+        low, expected, high = (float(x) for x in measured["decisions"])
+        return low, expected, high
+    if settings.players < 2:
+        raise ValueError("players must be at least 2")
+    if settings.territories < 1:
+        raise ValueError("territories must be at least 1")
+    if settings.messages_per_turn < 0:
+        raise ValueError("messages_per_turn must not be negative")
+    per_turn = (CORE_DECISIONS + MESSAGE_SHARE * settings.messages_per_turn) * _size_factor(settings.territories)
+    low_r, exp_r, high_r = _rounds(settings)
+    turns = settings.players
+    return low_r * turns * per_turn, exp_r * turns * per_turn, high_r * turns * per_turn
+
+
+def duration(
+    settings: Settings, seats: list[dict], measured: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """{"low", "expected", "high" seconds, "slowest": name} for the whole game.
+
+    `seats`: one dict per seat with "seconds" (time per decision, missing means 0, as for people
+    and bots) and optional "name"; "server" is optional and unused. Only one player acts at a
+    time, so the total is the number of decisions times the average seconds of the seats.
+    `measured` may hold "decisions" (see decisions()) and/or "seconds" (one number replacing
+    every seat's seconds), both from finished games.
+    """
+    if not seats:
+        raise ValueError("seats must not be empty")
+    per_seat: list[float] = []
+    for i, seat in enumerate(seats):
+        seconds = seat.get("seconds")
+        if seconds is None:
+            per_seat.append(0.0)  # people and bots: no thinking time
+            continue
+        try:
+            seconds = float(seconds)
+        except (TypeError, ValueError):
+            raise ValueError(f"seat {i}: 'seconds' must be a number") from None
+        if seconds < 0:
+            raise ValueError(f"seat {i}: seconds must not be negative")
+        per_seat.append(seconds)
+    if measured and "seconds" in measured:
+        seconds = float(measured["seconds"])
+        per_seat = [seconds] * len(seats)
+    average = sum(per_seat) / len(per_seat)
+    low_d, exp_d, high_d = decisions(settings, measured)
+    slowest = max(range(len(seats)), key=lambda i: per_seat[i])
+    name = seats[slowest].get("name") or f"seat {slowest}"
+    return {
+        "low": low_d * average,
+        "expected": exp_d * average,
+        "high": high_d * average,
+        "slowest": name,
+    }
