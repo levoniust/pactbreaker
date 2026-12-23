@@ -578,3 +578,16 @@ def test_the_real_engine_accepts_every_offer_example_from_every_seat(seat):
     assert kinds == ["ceasefire", "shared_border", "joint_target", "end_pact"]
     for offer in offers[:3]:  # there is no pact yet that could be ended
         assert game().act(seat, {"type": "offer", **offer})
+
+
+def test_models_are_told_that_offers_and_answers_can_carry_words():
+    """In the first real game nobody wrote a word with an offer: the format never mentioned it."""
+    from pactbreaker.llm import protocol
+
+    table = {"me": 0, "other": 1, "third": 2, "mine": 0, "border": [0, 1]}
+    for kind in ("turn", "attack", "move"):
+        assert '"text": <optional words to that player>' in " ".join(protocol._kind_prompt(kind, {}, table)[1])
+    assert "words to the player who made the offer" in " ".join(protocol._kind_prompt("answer", {}, table)[1])
+    offer = '{"diary": "x", "offer": {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2, "secret": false, "stakes": {}, ' \
+            '"sweeteners": {}}, "sources": [], "text": "Leave me the north."}}'
+    assert protocol.parse(offer, "turn")[0][0]["text"] == "Leave me the north."

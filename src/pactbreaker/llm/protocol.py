@@ -814,7 +814,8 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
     """(title, description lines, example) for one kind, gated by the settings."""
     pacts_on = bool(_setting(settings, "pacts", True))
     talk = 'one "message": {"to": <seat or "all">, "text": "..."}' + (
-        ', or one "offer": {"to": <seat>, "terms": {...}, "sources": [{"territory": <id>, "armies": <count>}]}'
+        ', or one "offer": {"to": <seat>, "terms": {...}, "sources": [{"territory": <id>, "armies": <count>}], '
+        '"text": <optional words to that player>}'
         if pacts_on else "")
     if kind == "placement":
         return ("Place your starting armies.",
@@ -854,7 +855,7 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
     # answer
     desc = ['Use "id" with the id of the waiting offer shown at the top and "answer": "accept", '
             '"refuse" or "counter". accept and counter need "sources"; counter also needs "terms"; '
-            '"text" is optional. Accept with "sources": [] when you give nothing. '
+            '"text" is optional: words to the player who made the offer. Accept with "sources": [] when you give nothing. '
             'Do not use the id from the example.']
     return ("Answer the offer addressed to you.", desc + _pact_format(settings, table),
             '{"diary": "How I want to answer this offer.", "id": 0, "answer": "refuse"}')
