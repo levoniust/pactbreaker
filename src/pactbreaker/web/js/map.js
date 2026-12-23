@@ -356,7 +356,7 @@ export function createMap(container, worldInput, themeInput) {
     const shape = svgEl("polygon", { class: "pb-land-shape", points: pointsString(territory.polygon), "clip-path": "url(#" + clipBase + territory.id + ")" });
     const inner = svgEl("polygon", { class: "pb-land-inner", points: pointsString(insetPoints(territory.polygon, centre, 0.86)) });
     const nameText = svgEl("text", { class: "pb-land-name", x: centre.x, y: centre.y - 22 }, territory.name);
-    const armyText = svgEl("text", { class: "pb-land-army", x: centre.x, y: centre.y + 8 }, "0");
+    const armyText = svgEl("text", { class: "pb-land-army", x: centre.x, y: centre.y + 8 }, "");
     const ownerText = svgEl("text", { class: "pb-land-owner", x: centre.x, y: centre.y + 30 }, "");
     const reservedText = svgEl("text", { class: "pb-land-reserved", x: centre.x, y: centre.y + 48 }, "");
     group.append(hit, glow, shape, inner, nameText, armyText, ownerText, reservedText);
