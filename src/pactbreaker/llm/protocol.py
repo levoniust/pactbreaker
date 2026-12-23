@@ -1416,22 +1416,25 @@ def _pact_duties(view: dict, facts: dict, kind: str) -> list[str]:
         partner = pact["b"] if pact["a"] == me else pact["a"]
         terms, until = _dict(pact.get("terms")), pact.get("last_round")
         if terms.get("kind") == "ceasefire":
-            line = f"You have a ceasefire with seat {partner} until the end of round {until}."
+            # First what was agreed, then the choice. "Attacking 8 breaks it" was read as a task by a small model:
+            # it broke the pact in 26 of 36 tries, with this wording in 6 of 36.
+            line = f"You and seat {partner} agreed on a ceasefire: neither attacks the other until the end of round {until}."
             if kind == "attack":
                 hit = sorted({a["to"] for a in _dict(facts).get("attacks") or [] if a.get("owner") == partner})
                 if hit:
                     staked = _dict(terms.get("stakes")).get(str(me), _dict(terms.get("stakes")).get(me)) or 0
-                    line += (f" Attacking {', '.join(map(str, hit))} breaks it: these belong to seat {partner}."
-                             + (f" Seat {partner} would get your stake of {staked}, and" if staked else " Then")
-                             + " all players see that you broke a pact. Keeping or breaking it is your decision.")
+                    line += (f" It covers {', '.join(map(str, hit))}, which belong to seat {partner}. You are free to keep your word "
+                             "or not: an attack there would break the pact, "
+                             + (f"seat {partner} would get your stake of {staked}, " if staked else "")
+                             + "and all players would see it.")
             lines.append(line)
         elif terms.get("kind") == "shared_border":
             mine = {t.get("id") for t in _world_and_territories(view)[2] if t.get("owner") == me}
             borders = [t for t in terms.get("borders") or [] if t in mine]
             if borders:
-                lines.append(f"Your shared_border pact with seat {partner} (until the end of round {until}) is broken if at the end "
-                             f"of your turn one of these territories holds more than {terms.get('max_armies')} armies: "
-                             f"{', '.join(map(str, borders))}.")
+                lines.append(f"You and seat {partner} agreed on a shared border until the end of round {until}: at the end of your turn "
+                             f"each of these territories holds at most {terms.get('max_armies')} armies: "
+                             f"{', '.join(map(str, borders))}. With more in one of them the pact would be broken.")
         elif terms.get("kind") == "joint_target":
             lines.append(f"You agreed with seat {partner} on a joint target: a real try against seat {terms.get('target')} "
                          f"by the end of round {until}.")

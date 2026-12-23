@@ -490,16 +490,17 @@ def test_a_player_is_told_which_attacks_would_break_its_ceasefire():
     game, seat, partner = _with_pact({"kind": "ceasefire"})
     game.state.phase = Phase.ATTACK
     attacks = views.facts(game, seat)["attacks"]
-    assert {a["owner"] for a in attacks if a.get("breaks_ceasefire")} == {partner}
-    assert all("breaks_ceasefire" not in a for a in attacks if a["owner"] != partner)
+    assert {a["owner"] for a in attacks if a.get("under_your_ceasefire")} == {partner}
+    assert all("under_your_ceasefire" not in a for a in attacks if a["owner"] != partner)
     text = request(views.view(game, seat), views.facts(game, seat), "attack", [])
     hit = ", ".join(map(str, sorted({a["to"] for a in attacks if a["owner"] == partner})))
-    assert (f"You have a ceasefire with seat {partner} until the end of round 3. Attacking {hit} breaks it: these belong to seat "
-            f"{partner}. Seat {partner} would get your stake of 1, and all players see that you broke a pact.") in text
+    assert (f"agreed on a ceasefire: neither attacks the other until the end of round 3. It covers {hit}, which belong to seat "
+            f"{partner}. You are free to keep your word or not: an attack there would break the pact, seat {partner} would get "
+            "your stake of 1, and all players would see it.") in text
     third = next(p.seat for p in game.state.players if p.seat not in (seat, partner))
-    assert "breaks_ceasefire" not in json.dumps(views.facts(game, third))  # secret: nobody else learns of it
+    assert "under_your_ceasefire" not in json.dumps(views.facts(game, third))  # secret: nobody else learns of it
     game.state.pacts[0].status = "ended"
-    assert "You have a ceasefire" not in request(views.view(game, seat), views.facts(game, seat), "attack", [])
+    assert "agreed on a ceasefire" not in request(views.view(game, seat), views.facts(game, seat), "attack", [])
 
 
 def test_a_player_is_reminded_of_its_other_pacts():
@@ -511,7 +512,7 @@ def test_a_player_is_reminded_of_its_other_pacts():
     game, seat, partner = _with_pact({"kind": "shared_border", "max_armies": 2, "borders": []})
     game.state.pacts[0].terms["borders"] = [game.state.owned(seat)[0], game.state.owned(partner)[0]]
     text = request(views.view(game, seat), views.facts(game, seat), "move", [])
-    assert f"holds more than 2 armies: {game.state.owned(seat)[0]}." in text
+    assert f"holds at most 2 armies: {game.state.owned(seat)[0]}." in text
 
 
 def test_the_move_question_lists_exactly_the_moves_the_engine_accepts():

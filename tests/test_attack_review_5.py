@@ -272,7 +272,7 @@ def test_pact_duties_quote_the_pact_fields_the_engine_enforces():
     facts = views.facts(game, 0)
     text = " ".join(protocol._pact_duties(view, facts, "turn"))
     assert "until the end of round 4" in text, text
-    assert "more than 5 armies" in text, text
+    assert "at most 5 armies" in text, text
     assert "a real try against seat 2" in text, text
 
 

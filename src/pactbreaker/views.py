@@ -223,7 +223,7 @@ def _attacks(game: Any, seat: int) -> list[dict[str, Any]]:
 def _marked(state: GameState, seat: int, attacks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Attacks on a ceasefire partner say so: a betrayal is a decision, not an oversight."""
     partners = {p.b if p.a == seat else p.a for p in state.active_pacts(seat) if p.terms.get("kind") == "ceasefire"}
-    return [{**a, "breaks_ceasefire": True} if a.get("owner") in partners else a for a in attacks]
+    return [{**a, "under_your_ceasefire": True} if a.get("owner") in partners else a for a in attacks]
 
 
 def _own_pacts(state: GameState, seat: int) -> list[dict[str, Any]]:
