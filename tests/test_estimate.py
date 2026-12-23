@@ -48,10 +48,10 @@ def test_final_plague_caps_the_high():
 
 def test_final_plague_growth_one_is_linear():
     s = dataclasses.replace(BASE, final_plague_round=5, plague_growth=1, plague_first=8)
-    # losses 8 per round: 8K >= 24 + 4K at K=6 -> cap 11; high armies 72: K=18 -> cap 23
+    # losses 8 per round, the first in round 5: 8n >= 24 + 4n at the 6th loss -> round 10; high armies 72: 18th -> 22
     low, expected, high = decisions(s)
-    assert expected == pytest.approx(11 * 4 * 7.5)
-    assert high == pytest.approx(23 * 4 * 7.5)
+    assert expected == pytest.approx(10 * 4 * 7.5)
+    assert high == pytest.approx(22 * 4 * 7.5)
 
 
 def test_duration_hand_computed():

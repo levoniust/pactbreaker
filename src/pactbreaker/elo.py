@@ -7,9 +7,11 @@ The scoreboard is one JSON file, written safely: a new file, then os.replace ove
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -51,9 +53,14 @@ def update(ratings: dict[str, float], ranking: list[list[str]], k: float = 24) -
     return out
 
 
+def _escape_field(value: Any) -> str:
+    """Escape backslash and pipe inside one field, so ordinary keys stay as they are."""
+    return str(value).replace("\\", "\\\\").replace("|", "\\|")
+
+
 def setup_key(model: str, thinking: str, personality: str | None) -> str:
     """One rating entry per setup: the same model at another thinking level or personality is a new key."""
-    return f"{model}|{thinking}|{personality or ''}"
+    return f"{_escape_field(model)}|{_escape_field(thinking)}|{_escape_field(personality or '')}"
 
 
 class Scoreboard:
@@ -67,9 +74,17 @@ class Scoreboard:
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
+        self._lock = threading.RLock()
         self._data: dict[str, Any] = {"ratings": {}, "stats": {}, "log": []}
         if self.path.exists():
-            self._data = json.loads(self.path.read_text(encoding="utf-8"))
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"scoreboard file is damaged: {self.path}") from exc
+            if not isinstance(data, dict) or not isinstance(data.get("ratings"), dict) \
+                    or not isinstance(data.get("stats"), dict) or not isinstance(data.get("log"), list):
+                raise ValueError(f"scoreboard file is damaged: {self.path}")
+            self._data = data
 
     def record(self, result: dict[str, Any]) -> None:
         ranking = result.get("ranking")
@@ -81,67 +96,77 @@ class Scoreboard:
                     raise ValueError("ranking entries must be setup key strings")
         counted = bool(result.get("counted", True))
         reason = str(result.get("reason", ""))
-        entry: dict[str, Any] = {
-            "game": len(self._data["log"]) + 1,
-            "ranking": ranking,
-            "counted": counted,
-            "reason": reason,
-        }
-        if counted:
-            new = update(self._data["ratings"], ranking)
+        with self._lock:
+            before = copy.deepcopy(self._data)
+            entry: dict[str, Any] = {
+                "game": len(self._data["log"]) + 1,
+                "ranking": ranking,
+                "counted": counted,
+                "reason": reason,
+            }
             setups = {key for group in ranking for key in group}
-            for key in setups:
-                stats = self._data["stats"].setdefault(key, {"games": 0, "wins": 0, "losses": 0, "ties": 0})
-                stats["games"] += 1
-            stats = self._data["stats"]
-            for i in range(len(ranking)):
-                for j in range(i + 1, len(ranking)):
-                    for key_a in ranking[i]:
-                        if key_a not in ranking[j]:
-                            stats[key_a]["wins"] += 1
-                    for key_b in ranking[j]:
-                        if key_b not in ranking[i]:
-                            stats[key_b]["losses"] += 1
-                for key in ranking[i]:  # every duel with another setup in the same place; none against itself
-                    stats[key]["ties"] += sum(other != key for other in ranking[i])
-            entry["after"] = {key: new[key] for key in sorted(setups)}
-            self._data["ratings"] = {key: new[key] for key in sorted(new)}
-        self._data["log"].append(entry)
-        self._save()
+            for key in setups:  # seen even in an uncounted game; counters move only when counted
+                self._data["stats"].setdefault(key, {"games": 0, "wins": 0, "losses": 0, "ties": 0})
+            if counted:
+                new = update(self._data["ratings"], ranking)
+                for key in setups:
+                    self._data["stats"][key]["games"] += 1
+                stats = self._data["stats"]
+                for i in range(len(ranking)):
+                    for j in range(i + 1, len(ranking)):
+                        for key_a in ranking[i]:
+                            if key_a not in ranking[j]:
+                                stats[key_a]["wins"] += 1
+                        for key_b in ranking[j]:
+                            if key_b not in ranking[i]:
+                                stats[key_b]["losses"] += 1
+                    for key in ranking[i]:  # every duel with another setup in the same place; none against itself
+                        stats[key]["ties"] += sum(other != key for other in ranking[i])
+                entry["after"] = {key: new[key] for key in sorted(setups)}
+                self._data["ratings"] = {key: new[key] for key in sorted(new)}
+            self._data["log"].append(entry)
+            try:
+                self._save()
+            except BaseException:
+                self._data = before  # memory and file stay the same, the game can be recorded again
+                raise
 
     def table(self) -> list[dict[str, Any]]:
         """One row per setup seen so far, best rating first: setup, rating, games, wins, losses, ties."""
-        rows = []
-        for key, stats in self._data["stats"].items():
-            rows.append(
-                {
-                    "setup": key,
-                    "rating": self._data["ratings"].get(key, START_RATING),
-                    **stats,
-                }
-            )
-        rows.sort(key=lambda r: (-r["rating"], r["setup"]))
-        return rows
+        with self._lock:
+            rows = []
+            for key, stats in self._data["stats"].items():
+                rows.append(
+                    {
+                        "setup": key,
+                        "rating": self._data["ratings"].get(key, START_RATING),
+                        **stats,
+                    }
+                )
+            rows.sort(key=lambda r: (-r["rating"], r["setup"]))
+            return rows
 
     def history(self, setup: str) -> list[dict[str, Any]]:
         """Rating of one setup after every counted game it appeared in: [{"game": n, "rating": x}, ...]."""
-        out = []
-        for entry in self._data["log"]:
-            if entry["counted"] and setup in entry.get("after", {}):
-                out.append({"game": entry["game"], "rating": entry["after"][setup]})
-        return out
+        with self._lock:
+            out = []
+            for entry in self._data["log"]:
+                if entry["counted"] and setup in entry.get("after", {}):
+                    out.append({"game": entry["game"], "rating": entry["after"][setup]})
+            return out
 
     def _save(self) -> None:
         """Write a new file, then replace: the old file survives any kill at any moment."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self._data, f, indent=1, sort_keys=True)
-            os.replace(tmp, self.path)
-        except BaseException:
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(self._data, f, indent=1, sort_keys=True)
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise

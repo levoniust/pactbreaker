@@ -75,6 +75,7 @@ function event(e){const d=e.data,s=e.seat;switch(e.type){
  case"turn_ended":return d.idle?line("No real attack this turn ("+d.idle_streak+" in a row)."):null;
  case"game_over":return line("🏆 "+(d.winner==null?"The game is over without a single winner":who(d.winner)+" ("+board.labels[d.winner]+") wins")+". Order: "+d.ranking.map(who).join(", ")+".",1,e);
  case"dice_revealed":return line("The dice key is public now. The rolls can be checked.");
+ case"pact_conflict":return line("Conflict warning: pact(s) "+(d.pact_ids||[]).join(", ")+".",1,e);
  default:return null}}
 function thought(r){const d=el("details",r.kind);d.style.setProperty("--c",color(r.seat));d.open=!replay;d.append(el("summary"),el("div"));return d}
 function draw(r){if(r.kind==="event"){if(!shown.has(r.no)){latest=r;const n=event(r.event);shown.set(r.no,n);if(n){log.append(n);if(n.classList.contains("social"))$("none").classList.remove("social")}}return}

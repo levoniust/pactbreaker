@@ -224,6 +224,7 @@ class Series:
         self._failed: list[dict[str, Any]] = []
         self._running: Any = None
         self._lock = threading.Lock()
+        self._run_lock = threading.Lock()
 
     # -- loading and appending results ---------------------------------------------------
 
@@ -271,6 +272,16 @@ class Series:
             with open(self.results_path, "r+b") as handle:
                 handle.truncate(truncated)
         self.folder.mkdir(parents=True, exist_ok=True)
+        if self.results_path.exists() and self.results_path.stat().st_size > 0:
+            with open(self.results_path, "rb") as handle:
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    # A complete record lost only its newline: keep it valid
+                    # instead of merging the next record into its line.
+                    with open(self.results_path, "ab") as tail:
+                        tail.write(b"\n")
+                        tail.flush()
+                        os.fsync(tail.fileno())
         with open(self.results_path, "a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(record, sort_keys=True) + "\n")
             handle.flush()
@@ -288,6 +299,14 @@ class Series:
 
     def run(self, max_games: int | None = None, stop: threading.Event | None = None) -> None:
         """Play remaining games in order; `max_games` counts games attempted this call."""
+        if not self._run_lock.acquire(blocking=False):
+            raise RuntimeError("Series.run() is already running")
+        try:
+            self._run_locked(max_games, stop)
+        finally:
+            self._run_lock.release()
+
+    def _run_locked(self, max_games: int | None = None, stop: threading.Event | None = None) -> None:
         if max_games is not None and (not _is_int(max_games) or max_games < 0):
             raise ValueError("max_games must be a non-negative int or None")
         attempted = 0
@@ -415,9 +434,13 @@ class Series:
 
         game_places: list[dict[str, int]] = []
         paired: dict[tuple[str, str], dict[str, list[int]]] = {}  # (table, entrant) -> variant -> places
-        land: dict[tuple[str, str], list[float]] = {}  # ("entrant"|variant, key) -> per-game land values
+        land: dict[tuple[str, ...], list[float]] = {}  # ("entrant", key) or ("variant", variant, key)
+        uncounted_games = 0
 
         for record in records:
+            if not record.get("counted", True):
+                uncounted_games += 1
+                continue
             variant_key = _variant_key(record.get("variant"))
             vstat = variant_stats.setdefault(variant_key, {"games": 0, "entrants": {
                 k: _empty_entrant_stats() for k in entrants}})
@@ -451,7 +474,7 @@ class Series:
                     land_value = entry.get("land_over_time")
                     if isinstance(land_value, (int, float)) and not isinstance(land_value, bool):
                         land.setdefault(("entrant", key), []).append(float(land_value))
-                        land.setdefault(("variant", key), []).append(float(land_value))
+                        land.setdefault(("variant", variant_key, key), []).append(float(land_value))
             if places_for_game:
                 game_places.append(places_for_game)
             table = json.dumps([record.get("world_seed"), [_key_for(e, key_map) for e in seats]])
@@ -464,11 +487,11 @@ class Series:
                 values["win_rate"] = (values["wins"] / values["games"]) if values["games"] else None
                 land_values = land.get((scope, key), [])
                 values["land_over_time"] = _sample_mean(land_values)
-        for vstat in variant_stats.values():
+        for variant_key, vstat in variant_stats.items():
             for key, values in vstat["entrants"].items():
                 values["mean_place"] = _sample_mean([float(p) for p in values["places"]])
                 values["win_rate"] = (values["wins"] / values["games"]) if values["games"] else None
-                land_values = land.get(("variant", key), [])
+                land_values = land.get(("variant", variant_key, key), [])
                 values["land_over_time"] = _sample_mean(land_values)
 
         done = sum(1 for index, game in enumerate(self.games) if isinstance(game, dict)
@@ -476,6 +499,7 @@ class Series:
         return {
             "total": len(self.games),
             "done": done,
+            "uncounted_games": uncounted_games,
             "entrants": entrants,
             "variants": variant_stats,
             "differences": {

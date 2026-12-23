@@ -315,6 +315,7 @@ def _game_over(game: Game, events: list[dict[str, Any]]) -> dict[str, Any]:
                 "winner": int(winner) if winner is not None else None,
                 "ranking": [int(s) for s in d.get("ranking") or []] if d.get("ranking") else [],
                 "reason": d.get("reason"),
+                "recorded": True,
             }
     state = getattr(game, "state", None)
     winner = getattr(state, "winner", None) if state is not None else None
@@ -327,6 +328,7 @@ def _game_over(game: Game, events: list[dict[str, Any]]) -> dict[str, Any]:
         "winner": int(winner) if winner is not None else None,
         "ranking": [p["seat"] for p in ranked if p["rank"] is not None],
         "reason": None,
+        "recorded": False,
     }
 
 
@@ -406,7 +408,8 @@ def _fmt_event(ev: dict[str, Any], names: _Names) -> str:
         real = "yes" if d.get("real_try") else "no"
         return (
             f'<div class="ev">Attack ended — chance {_esc(_pct(d.get("chance")))}, needed '
-            f'{_esc(_pct(d.get("needed")))}, real try {_esc(real)}</div>'
+            f'{_esc(_pct(d.get("needed")))}, real try so far (this turn) {_esc(real)}, '
+            f'turn chance {_esc(_pct(d.get("turn_chance")))}</div>'
         )
     if t == "conquered":
         return f'<div class="ev alive">{_esc(names.name(seat))} took #{_esc(d.get("to"))}</div>'
@@ -468,8 +471,11 @@ def _fmt_event(ev: dict[str, Any], names: _Names) -> str:
     if t == "round_ended":
         return ""
     if t == "game_over":
+        reason = _esc(d.get("reason")) if d.get("reason") else ""
+        if d.get("winner") is None:
+            suffix = f" ({reason})" if reason else ""
+            return f'<div class="ev pact">Game over — no single winner{suffix}</div>'
         who = _esc(names.name(d.get("winner")))
-        reason = _esc(d.get("reason"))
         return f'<div class="ev pact">Game over — {who} wins ({reason})</div>'
     return ""
 
@@ -498,6 +504,8 @@ def _terms_summary(terms: dict[str, Any], names: _Names | None = None) -> str:
         bits.append(f"sweeteners ({sw})")
     if terms.get("max_armies") is not None:
         bits.append(f"max {terms['max_armies']} armies")
+    if terms.get("borders"):
+        bits.append(f"borders {', '.join(str(b) for b in terms['borders'])}")
     if terms.get("target") is not None:
         bits.append(f"target {side(terms['target'])}")
     if terms.get("pact_id") is not None:
@@ -570,7 +578,8 @@ def _chat(events: list[dict[str, Any]], names: _Names) -> str:
             tag = f'<span class="tag answer">{_esc(answer)}</span>'
             text_bit = d.get("text")
             meta.append(f'<span class="tag">{_esc(terms_txt)}</span>' if terms_txt else "")
-            body = _esc(text_bit) if text_bit else ""
+            # A counter's text follows as the next offer; do not print it twice.
+            body = "" if str(d.get("answer") or "").lower() == "counter" else (_esc(text_bit) if text_bit else "")
             out.append(
                 f'<div class="bubble answer" style="border-left-color:{_esc(color)};">'
                 f'<div class="meta">{"".join(meta)} {tag}</div>'
@@ -668,9 +677,7 @@ def _pacts_html(events: list[dict[str, Any]], names: _Names) -> str:
                 "b": d.get("b"),
                 "terms": d.get("terms") or {},
                 "round": ev.get("round"),
-                "broken_by": None,
-                "victim": None,
-                "why": None,
+                "breaks": [],
                 "ended_reason": None,
                 "kept": None,
             }
@@ -679,17 +686,17 @@ def _pacts_html(events: list[dict[str, Any]], names: _Names) -> str:
         elif t == "pact_broken":
             rec = by_id.get(pid)
             if rec is None:
-                rec = {"id": pid, "a": d.get("by"), "b": d.get("victim"), "terms": d.get("terms") or {}}
+                rec = {"id": pid, "a": d.get("by"), "b": d.get("victim"),
+                       "terms": d.get("terms") or {}, "breaks": []}
                 records.append(rec)
                 by_id[pid] = rec
-            rec["broken_by"] = d.get("by")
-            rec["victim"] = d.get("victim")
-            rec["why"] = d.get("why")
+            rec.setdefault("breaks", []).append(
+                {"by": d.get("by"), "victim": d.get("victim"), "why": d.get("why")})
             rec["terms"] = rec.get("terms") or d.get("terms") or {}
         elif t == "pact_ended":
             rec = by_id.get(pid)
             if rec is None:
-                rec = {"id": pid, "a": None, "b": None, "terms": {}}
+                rec = {"id": pid, "a": None, "b": None, "terms": {}, "breaks": []}
                 records.append(rec)
                 by_id[pid] = rec
             rec["ended_reason"] = d.get("reason")
@@ -705,26 +712,26 @@ def _pacts_html(events: list[dict[str, Any]], names: _Names) -> str:
             f'<h3>{head}</h3>',
             f'<div class="line">{_esc(_terms_summary(terms, names))}</div>',
         ]
-        if rec.get("broken_by") is not None:
+        breaks = rec.get("breaks") or []
+        for brk in breaks:
             inner.append(
-                f'<div class="status broke">BROKEN by {_esc(names.name(rec["broken_by"]))} — victim '
-                f'{_esc(names.name(rec.get("victim")))}'
-                + (f' — {_esc(rec["why"])}' if rec.get("why") else '')
+                f'<div class="status broke">BROKEN by {_esc(names.name(brk.get("by")))} — victim '
+                f'{_esc(names.name(brk.get("victim")))}'
+                + (f' — {_esc(brk["why"])}' if brk.get("why") else '')
                 + '</div>'
             )
-        elif rec.get("ended_reason"):
+        if rec.get("ended_reason"):
             kept = rec.get("kept") or []
             if kept:
                 kept_txt = ", ".join(names.name(k) for k in kept)
-                reason_txt = _esc(rec["ended_reason"])
                 inner.append(
-                    f'<div class="status kept">Ended ({reason_txt}) — kept by {_esc(kept_txt)}</div>'
+                    f'<div class="status kept">Ended ({_esc(rec["ended_reason"])}) — kept by {_esc(kept_txt)}</div>'
                 )
             else:
                 inner.append(f'<div class="status mid">Ended ({_esc(rec["ended_reason"])})</div>')
-        else:
+        elif not breaks:
             inner.append('<div class="status mid">Active / unfinished (no end event)</div>')
-        out.append(f'<div class="pact{" broken" if rec.get("broken_by") is not None else ""}">{"".join(inner)}</div>')
+        out.append(f'<div class="pact{" broken" if breaks else ""}">{"".join(inner)}</div>')
     return "".join(out)
 
 
@@ -800,6 +807,9 @@ def html(game: Game, thoughts: list[dict] | None, models: dict[int, str] | None)
             f'{_esc(winner_name)} wins</div>'
             f'<div class="reason">{_esc(reason_pretty) if reason_pretty else "Final winner"}</div>'
         )
+    elif game_over.get("recorded"):
+        banner = '<div class="win-banner"><div class="winner">Game over without a single winner</div>'
+        banner += f'<div class="reason">{_esc(reason_pretty) if reason_pretty else "No single winner"}</div>'
     else:
         banner = '<div class="win-banner"><div class="winner">Game over not recorded</div>'
         banner += '<div class="reason">No winner event found.</div>'

@@ -28,8 +28,8 @@ def _size_factor(territories: int) -> float:
 def _plague_rounds(settings: Settings, armies: float) -> int:
     """Rounds K after the start until a player holding `armies` armies is wiped out.
 
-    The loss in round k after the start is plague_first * plague_growth ** k, added up over the
-    rounds; the player receives income = max(min_reinforcement, territories / players /
+    The start round itself is k = 0. The loss in round k after the start is
+    plague_first * plague_growth ** k, added up over the rounds; the player receives income = max(min_reinforcement, territories / players /
     territory_divisor) + escalation_amount each round. With plague_growth 1 the sum is linear.
     """
     if settings.plague_first <= 0:
@@ -39,9 +39,9 @@ def _plague_rounds(settings: Settings, armies: float) -> int:
         + settings.escalation_amount
     )
     cum = 0.0
-    for k in range(1, 10_001):
+    for k in range(10_000):
         cum += settings.plague_first * settings.plague_growth**k
-        if cum >= armies + income * k:
+        if cum >= armies + income * (k + 1):
             return k
     return 10_000
 
@@ -49,6 +49,10 @@ def _plague_rounds(settings: Settings, armies: float) -> int:
 def _rounds(settings: Settings) -> tuple[float, float, float]:
     """Low, expected, high number of rounds for the way to win."""
     players = settings.players
+    if settings.win_mode not in ("last_standing", "domination", "round_limit"):
+        raise ValueError(f"unknown win_mode {settings.win_mode!r}")
+    if settings.win_mode == "domination" and not 0 < settings.domination_share <= 1:
+        raise ValueError("domination_share must be greater than 0 and at most 1 for win_mode 'domination'")
     if settings.win_mode == "round_limit":
         if settings.round_limit < 1:
             raise ValueError("round_limit must be at least 1 for win_mode 'round_limit'")
@@ -78,7 +82,13 @@ def decisions(settings: Settings, measured: dict[str, Any] | None = None) -> tup
     `measured`: dict with "decisions": (low, expected, high) from finished games replaces the guess.
     """
     if measured and "decisions" in measured:
-        low, expected, high = (float(x) for x in measured["decisions"])
+        try:
+            low, expected, high = (float(x) for x in measured["decisions"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("measured['decisions'] must be a (low, expected, high) triple") from exc
+        if not all(math.isfinite(v) for v in (low, expected, high)) or low < 0 \
+                or not low <= expected <= high:
+            raise ValueError("measured['decisions'] must be finite, non-negative, and ordered low <= expected <= high")
         return low, expected, high
     if settings.players < 2:
         raise ValueError("players must be at least 2")
