@@ -604,6 +604,32 @@ def _candidates(text: str) -> list[Any]:
     return found
 
 
+def _tail(text: str) -> str:
+    """What follows the last complete JSON value, from its first bracket on ("" when nothing was begun)."""
+    stack: list[str] = []
+    start, in_string, escaped = -1, False, False
+    for i, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "{[":
+            if not stack:
+                start = i
+            stack.append(ch)
+        elif ch in "]}":
+            if stack and stack[-1] == ("[" if ch == "]" else "{"):
+                stack.pop()
+            else:
+                stack.clear()
+    return text[start:] if stack else ""
+
+
 def parse(text: str, kind: str) -> tuple[list[dict], str]:
     """Parse one model answer into (actions for `Game.act`, diary line)."""
     if not isinstance(kind, str) or kind not in KINDS:
@@ -613,18 +639,22 @@ def parse(text: str, kind: str) -> tuple[list[dict], str]:
     text = _strip_think(text.lstrip("\ufeff"))
     if not text.strip():
         raise BadAnswer("no complete JSON object found in answer")
+    if text.rstrip().endswith("}") and _tail(text) and not _tail(text.rstrip() + "}"):
+        text = text.rstrip() + "}"  # only the very last bracket was forgotten
     candidates = _candidates(text)
-    if not candidates and text.rstrip().endswith("}"):  # only the very last bracket was forgotten
-        candidates = _candidates(text.rstrip() + "}")
     if not candidates:
         raise BadAnswer("no complete JSON object found in answer")
     last_reason: str | None = None
-    for candidate in reversed(candidates):  # models draft first: take the LAST valid one
+    if '"diary"' in _tail(text):  # cut off while correcting itself: never play the draft it gave up
+        raise BadAnswer("the last JSON object is not complete")
+    for candidate in reversed(candidates):  # models draft first: the LAST answer counts, other JSON is skipped
         try:
             return _validate_candidate(candidate, kind)
         except BadAnswer as exc:
             if last_reason is None:
                 last_reason = exc.reason
+            if isinstance(candidate, dict) and "diary" in candidate:
+                raise  # this was meant as the answer; asking again is better than playing an older draft
     raise BadAnswer(last_reason or "no valid JSON answer found")
 
 

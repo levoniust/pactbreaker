@@ -225,9 +225,12 @@ def test_parse_takes_last_valid_of_several_blocks():
     assert parse('{"diary": "first", "placements": [{"territory": 0, "armies": 1}]} '
                  '{"diary": "second", "placements": [{"territory": 1, "armies": 1}]}',
                  "placement")[1] == "second"
-    # A draft followed by a final answer, and the final one broken: the draft wins.
-    assert parse('{"diary": "draft", "placements": [{"territory": 0, "armies": 1}]} '
-                 '{"diary": "broken", "placements": "no"}', "placement")[1] == "draft"
+    # A draft followed by a final answer, and the final one broken: ask again, never play the older draft.
+    draft = '{"diary": "draft", "placements": [{"territory": 0, "armies": 1}]} '
+    with pytest.raises(BadAnswer):
+        parse(draft + '{"diary": "broken", "placements": "no"}', "placement")
+    # Other JSON after the answer is not an answer.
+    assert parse(draft + 'sources: [{"territory": 3}] {"x": 1} {', "placement")[1] == "draft"
 
 
 def test_parse_ignores_think_blocks():

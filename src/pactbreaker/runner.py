@@ -66,10 +66,8 @@ class Runner:
         self._spin_key: Any = None  # the awaiting entry seen so often without a new event
         self._spin_events = -1
         self._spin_tries = 0
-        self._state = "running"
-        self._seat: int | None = None
-        self._since = clock()
-        self._message = "not started"
+        # (state, seat, since, message): always replaced as a whole, so status() can read it without the lock
+        self._shown: tuple[str, int | None, float, str] = ("running", None, clock(), "not started")
         self._error: str | None = None
 
     # -- public API ------------------------------------------------------------------
@@ -107,23 +105,28 @@ class Runner:
         self._stopped = True
         self._poke = True
         deadline = time.monotonic() + STOP_JOIN_SECONDS
-        if self._cv.acquire(timeout=STOP_JOIN_SECONDS):  # free unless a save is stuck: then nobody is waiting
-            try:
-                self._cv.notify_all()
-            finally:
-                self._cv.release()
+        self._wake()
         thread = self._thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
+    def _wake(self) -> None:
+        """Wake waiting threads, without waiting for a stuck save: whoever holds the lock then wakes them itself."""
+        if self._cv.acquire(timeout=STOP_JOIN_SECONDS):
+            try:
+                self._cv.notify_all()
+            finally:
+                self._cv.release()
+
     def pause(self, on: bool) -> None:
-        """Pause takes effect between turns: the turn running when pause was asked finishes first."""
+        """Pause takes effect between turns: the turn running when pause was asked finishes first.
+        Going on never waits for a stuck save, like stop()."""
+        if not on:
+            self._pause_on = False
+            self._wake()
+            return
         with self._cv:
-            if not on:
-                self._pause_on = False
-                self._pause_ack = False
-                self._pause_turn_no = None
-            elif not self._pause_on:
+            if not self._pause_on:
                 # Defer only if this turn has begun, also between its steps; a pause asked
                 # between turns, or before start(), takes effect at the next loop entry.
                 now = self.game.state.turn_no
@@ -148,6 +151,7 @@ class Runner:
             try:
                 events = self._commit(lambda: self.game.act(seat, action))
             except SaveFailed:
+                self._cv.notify_all()  # a stop may have come while the save was stuck
                 raise RuleError("save_failed",
                                 "the game could not be saved; the move was not lost, send the same action again") from None
             self._report(events)
@@ -170,17 +174,16 @@ class Runner:
             self.counted = False
             self._keep_thought({"no": len(self.game.events), "seat": seat, "turn_no": self.game.state.turn_no,
                                 "kind": "replaced", "text": ""})  # the new player does not get the old diary
-            self._message = "a seat was replaced: the game no longer counts"
+            self._shown = (*self._shown[:3], "a seat was replaced: the game no longer counts")
             self._poke = True
             self._cv.notify_all()
 
     def status(self) -> dict[str, Any]:
         """{"state": running|pausing|paused|offline|waiting|error|over, "seat", "since", "message"}."""
-        with self._cv:
-            state = self._state
-            if state not in ("over", "error") and self._pause_on:
-                state = "paused" if self._pause_ack else "pausing"
-            return {"state": state, "seat": self._seat, "since": self._since, "message": self._message}
+        state, seat, since, message = self._shown  # no lock: a stuck save must not stall every request
+        if state not in ("over", "error") and self._pause_on:
+            state = "paused" if self._pause_ack else "pausing"
+        return {"state": state, "seat": seat, "since": since, "message": message}
 
     def read(self, look: Callable[[Any], Any]) -> Any:
         """`look(game)` between two actions: never half an action, and never one that is not saved yet."""
@@ -197,9 +200,7 @@ class Runner:
                 if epoch != self._epoch:
                     return  # a newer start() superseded this thread
                 self._error = repr(exc)
-                self._state = "error"
-                self._message = f"runner stopped with an error: {exc!r}"
-                self._since = self._clock()
+                self._shown = ("error", self._shown[1], self._clock(), f"runner stopped with an error: {exc!r}")
                 self._emit("status", self.status())  # the error is seen before anything else ...
                 with suppress(Exception):  # ... then the save is tried; a broken store must not hide it
                     self._save([])
@@ -565,8 +566,5 @@ class Runner:
 
     def _set_state(self, state: str, seat: int | None, message: str) -> None:
         """Inside the lock: change the status and tell the listener about it."""
-        self._state = state
-        self._seat = seat
-        self._message = message
-        self._since = self._clock()
+        self._shown = (state, seat, self._clock(), message)
         self._emit("status", self.status())
