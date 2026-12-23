@@ -58,6 +58,13 @@ function idList(value) {
   return out;
 }
 function armiesWord(n) { return `${n} ${n === 1 ? "army" : "armies"}`; }
+const SUMMARY_TYPES = new Set(["conquered", "pact_signed", "pact_broken", "pact_ended", "eliminated", "black_death", "final_plague"]);
+const KIND_SENTENCES = {
+  ceasefire: "Neither side may attack the other.",
+  shared_border: "Neither side may keep too many armies on the named border lands.",
+  joint_target: "Both sides promise to attack the same player.",
+  end_pact: "The named pact ends early and its deposits come back.",
+};
 
 export function createChat(container, options) {
   ensureCss();
@@ -65,6 +72,7 @@ export function createChat(container, options) {
   const game = isObject(opts.game) ? opts.game : {};
   const api = isObject(opts.api) ? opts.api : null;
   const onSend = typeof opts.onSend === "function" ? opts.onSend : null;
+  const speechFn = typeof opts.speech === "function" ? opts.speech : null;
 
   let destroyed = false;
   let entries = [];
@@ -75,15 +83,21 @@ export function createChat(container, options) {
   let draftByKey = new Map(); // "text|seat|turn_no" -> entry (live streams)
   let currentBoard = null;
   let mindsOpen = !!(game.you && game.you.minds_open === true);
+  let showThoughts = true;
   let activeTab = "all";
   let following = true;
   let unseen = 0;
   let waiting = [];
   let sending = false;
-  let composerBlocked = false;
   let pendingTurn = { started: false, turn_no: null, round: null, seat: null, lines: [] };
   let tabSeatCount = -1;
   let composerSignature = "";
+  let composerSeatSig = "";
+  let offerOpen = false;
+  let lastTop = 0;
+  let followTries = 0;
+  let verifyPending = false;
+  let followFrame = 0;
 
   const mySeat = (() => {
     if (game.you && seatInt(game.you.seat) !== null) return seatInt(game.you.seat);
@@ -101,7 +115,7 @@ export function createChat(container, options) {
     const n = seatInt(seat);
     if (n === null) return { seat: null, name: "Someone", mark: "?", alive: true };
     const found = seatSources().find((s) => isObject(s) && seatInt(s.seat) === n);
-    const fallbackMarks = ["●", "◆", "▲", "■", "★", "✚"];
+    const fallbackMarks = ["●", "◆", "▲", "■", "★", "✦"];
     const letter = String.fromCharCode(65 + (n % 26));
     return {
       seat: n,
@@ -135,16 +149,21 @@ export function createChat(container, options) {
     if (currentBoard && Array.isArray(currentBoard.owner)) {
       return currentBoard.owner.map((owner, id) => ({
         id, owner: seatInt(owner), armies: intOr(currentBoard.armies && currentBoard.armies[id], 0),
+        reserved: intOr(currentBoard.reserved && currentBoard.reserved[id], 0),
       }));
     }
     if (Array.isArray(game.territories)) {
       return game.territories.filter(isObject).map((t) => ({
-        id: seatInt(t.id), owner: seatInt(t.owner), armies: intOr(t.armies, 0),
+        id: seatInt(t.id), owner: seatInt(t.owner), armies: intOr(t.armies, 0), reserved: intOr(t.reserved, 0),
       })).filter((t) => t.id !== null);
     }
     return [];
   }
   function myTerritories() { return territoryList().filter((t) => t.owner === mySeat); }
+  function bestFreeLand() {
+    const lands = myTerritories().slice().sort((a, b) => ((b.armies - b.reserved) - (a.armies - a.reserved)) || (a.id - b.id));
+    return lands[0] || null;
+  }
   function livingSeats(except) {
     const seen = new Set();
     const out = [];
@@ -162,69 +181,75 @@ export function createChat(container, options) {
     if (isInt(game.turn && game.turn.round)) return game.turn.round;
     return null;
   }
+  function worldEdges() {
+    const worlds = [currentBoard && currentBoard.world, game.world];
+    for (const world of worlds) {
+      if (world && Array.isArray(world.edges)) return world.edges;
+    }
+    return null;
+  }
 
   // ----- plain words for pact terms ----------------------------------------
   function kindLabel(kind) {
     if (kind === "ceasefire") return "Ceasefire";
-    if (kind === "shared_border") return "Shared border";
-    if (kind === "joint_target") return "Joint target";
+    if (kind === "shared_border") return "Limit armies on our border";
+    if (kind === "joint_target") return "Attack someone together";
     if (kind === "end_pact") return "End a pact";
     return "Pact";
   }
-  function promiseSentence(terms, a, b) {
-    const t = isObject(terms) ? terms : {};
-    if (t.kind === "ceasefire") return `Neither side may attack the other.`;
-    if (t.kind === "shared_border") {
-      const max = intOr(t.max_armies, 1);
-      return `Neither side may keep more than ${armiesWord(max)} on the named border lands at the end of their turn.`;
-    }
-    if (t.kind === "joint_target") {
-      const target = seatInt(t.target);
-      return target === null ? "Both sides promise to attack the same player." :
-        `Both sides promise to attack ${seatName(target)}.`;
-    }
-    if (t.kind === "end_pact") return "The named pact ends early and its deposits come back.";
-    return "Both sides promise what the pact says.";
-  }
+  function promiseSentence(terms, a, b) { return KIND_SENTENCES[isObject(terms) ? terms.kind : ""] || "Both sides promise what the pact says."; }
   function breakSentence(terms) {
-    if (isObject(terms) && terms.kind === "end_pact") {
-      return "If both sides agree, the deposits come back and nothing is lost.";
-    }
+    if (isObject(terms) && terms.kind === "end_pact") return "If both sides agree, the deposits come back and nothing is lost.";
     return "If a side breaks it, that side's deposit goes to the other side, and the break stays on the breaker's record.";
   }
-  // One sentence, as asked for before sending or accepting an offer.
+  // One sentence saying exactly what is being offered.
   function summarySentence(terms, fromSeat, toSeat, perspective) {
     const t = isObject(terms) ? terms : {};
-    const from = seatName(fromSeat), to = seatName(toSeat);
-    const me = seatInt(perspective);
-    const other = me === seatInt(fromSeat) ? seatInt(toSeat) : seatInt(fromSeat);
+    const from = seatInt(fromSeat), to = seatInt(toSeat), me = seatInt(perspective);
+    const other = me === from ? to : from;
     const myDeposit = amount(t.stakes, me), otherDeposit = amount(t.stakes, other);
     const myGift = amount(t.sweeteners, me), otherGift = amount(t.sweeteners, other);
     if (t.kind === "end_pact") {
-      return `This ends the pact between ${from} and ${to} early, and the deposits come back.`;
+      return `This ends the pact between ${seatName(from)} and ${seatName(to)} early, and the deposits come back.`;
     }
     const rounds = intOr(t.rounds, 1);
-    const who = me === seatInt(fromSeat) ? "You offer" : "This offers";
-    const parts = [
-      `${who} ${toSeat === me ? "them" : to} ${kindLabel(t.kind).toLowerCase()} for ${rounds} ${rounds === 1 ? "round" : "rounds"}${t.secret ? " (secret)" : ""}`,
-      `you put up ${armiesWord(myDeposit)} as a deposit and give ${armiesWord(myGift)}`,
-      `${other === null ? "they" : seatName(other)} put up ${armiesWord(otherDeposit)} and give ${armiesWord(otherGift)}`,
-    ];
-    return parts.join(", ") + `, and if a side breaks it, that side's deposit goes to the other side.`;
+    const roundWord = `${rounds} ${rounds === 1 ? "round" : "rounds"}${t.secret ? " (secret)" : ""}`;
+    let main;
+    if (t.kind === "shared_border") {
+      const borders = idList(t.borders);
+      const where = borders.length ? ` (${borders.map(landName).join(", ")})` : "";
+      main = `limit armies on the border lands${where} to at most ${armiesWord(intOr(t.max_armies, 1))} for ${roundWord}`;
+    } else if (t.kind === "joint_target") {
+      const target = seatInt(t.target);
+      main = `attack ${target === null ? "someone" : seatName(target)} together for ${roundWord}`;
+    } else if (t.kind === "ceasefire") {
+      main = `a ceasefire for ${roundWord}`;
+    } else {
+      main = `a pact for ${roundWord}`;
+    }
+    let head;
+    if (me === from) head = `You offer ${seatName(to)} ${main}`;
+    else if (me === to) head = `${seatName(from)} offers you ${main}`;
+    else head = `${seatName(from)} offers ${seatName(to)} ${main}`;
+    const parts = [head];
+    if (myDeposit || myGift) parts.push(`you put up ${armiesWord(myDeposit)} as a deposit and give ${armiesWord(myGift)}`);
+    if (otherDeposit || otherGift) parts.push(`${other === null ? "they" : seatName(other)} put up ${armiesWord(otherDeposit)} and give ${armiesWord(otherGift)}`);
+    parts.push(`and if a side breaks it, that side's deposit goes to the other side`);
+    return parts.join(", ") + ".";
   }
-  function sideLines(terms, seat, headingName) {
+  function sideBlock(terms, seat, heading) {
     const deposit = amount(terms && terms.stakes, seat);
     const gift = amount(terms && terms.sweeteners, seat);
-    const lines = [el("p", { class: "c-side-head" }, headingName)];
-    lines.push(deposit > 0 ? el("p", {}, `Deposit: ${armiesWord(deposit)}`) : el("p", {}, "No deposit"));
-    lines.push(gift > 0 ? el("p", {}, `Gift: ${armiesWord(gift)}`) : el("p", {}, "No gift"));
-    return el("div", { class: "c-offer-side" }, lines);
+    if (!deposit && !gift) return null;
+    const kids = [el("p", { class: "c-side-head" }, heading)];
+    if (deposit) kids.push(el("p", {}, `Deposit: ${armiesWord(deposit)}`));
+    if (gift) kids.push(el("p", {}, `Gift: ${armiesWord(gift)}`));
+    return el("div", { class: "c-offer-side" }, kids);
   }
   function offerCardNode(data) {
     const terms = isObject(data.terms) ? data.terms : {};
     const from = seatInt(data.seat ?? data.from), to = seatInt(data.to);
-    const meta = [];
-    meta.push(kindLabel(terms.kind));
+    const meta = [kindLabel(terms.kind)];
     if (terms.kind !== "end_pact") meta.push(`${intOr(terms.rounds, 1)} ${intOr(terms.rounds, 1) === 1 ? "round" : "rounds"}`);
     meta.push(terms.secret ? "Secret" : "Public");
     if (terms.kind === "shared_border") {
@@ -237,34 +262,75 @@ export function createChat(container, options) {
     const children = [
       el("p", { class: "c-offer-meta" }, meta.join(" · ")),
       el("p", { class: "c-offer-promise" }, promiseSentence(terms, from, to)),
-      el("div", { class: "c-offer-grid" },
-        sideLines(terms, from, `${seatName(from)} promise`),
-        sideLines(terms, to, `${seatName(to)} promise`)),
-      el("p", { class: "c-offer-break" }, breakSentence(terms)),
     ];
+    const sides = [sideBlock(terms, from, `${seatName(from)} promise`), sideBlock(terms, to, `${seatName(to)} promise`)].filter(Boolean);
+    if (sides.length) children.push(el("div", { class: "c-offer-grid" }, sides));
+    children.push(el("p", { class: "c-offer-break" }, breakSentence(terms)));
     if (typeof data.text === "string" && data.text.trim()) {
-      children.push(el("p", { class: "c-offer-note" }, data.text));
+      const note = el("p", { class: "c-offer-note" }, data.text);
+      children.push(note);
+      const listen = listenButton(data.text, from);
+      if (listen) children.push(listen);
     }
     return el("div", { class: "c-offer-card" }, children);
+  }
+  function listenButton(text, seat) {
+    if (!speechFn || typeof text !== "string" || !text) return null;
+    const btn = el("button", { type: "button", class: "c-listen", "aria-label": "Listen" }, "Listen");
+    btn.addEventListener("click", () => {
+      try { speechFn(text, seatInt(seat)); } catch { toast("Could not play the sound.", "error"); }
+    });
+    return btn;
   }
 
   // ----- DOM ---------------------------------------------------------------
   const root = el("section", { class: "c-chat", "aria-label": "Chat" });
+  const toolbarEl = el("div", { class: "c-toolbar" });
+  const thoughtsSwitch = el("input", { type: "checkbox", class: "c-switch", id: "c-show-thoughts", checked: true, "aria-label": "Show thoughts" });
+  thoughtsSwitch.addEventListener("change", () => {
+    showThoughts = !!thoughtsSwitch.checked;
+    renderList();
+    if (following) scrollToBottom();
+  });
+  toolbarEl.appendChild(el("label", { class: "c-switch-label", for: "c-show-thoughts" }, thoughtsSwitch, "Show thoughts"));
   const tabsNav = el("div", { class: "c-tabs", role: "tablist", "aria-label": "Chat tabs" });
   const bodyWrap = el("div", { class: "c-body" });
   const scrollEl = el("div", { class: "c-scroll", tabindex: "0", role: "log", "aria-label": "Messages" });
-  const listEl = el("div", { class: "c-list" });
+  const listEl = el("div", { class: "c-list", id: "c-list" });
   scrollEl.appendChild(listEl);
-  const toBottomBtn = el("button", { type: "button", class: "c-to-bottom", hidden: true },
-    "To the bottom");
+  const toBottomBtn = el("button", { type: "button", class: "c-to-bottom", hidden: true }, "To the bottom");
+  const offerHost = el("div", { class: "c-offer-host", hidden: true });
   bodyWrap.appendChild(scrollEl);
   bodyWrap.appendChild(toBottomBtn);
+  bodyWrap.appendChild(offerHost);
   const composerEl = el("div", { class: "c-composer", "aria-label": "Write" });
+  toolbarEl.hidden = !mindsOpen; // no switch for something this player cannot see
+  root.appendChild(toolbarEl);
   root.appendChild(tabsNav);
   root.appendChild(bodyWrap);
   root.appendChild(composerEl);
   if (container && typeof container.appendChild === "function") container.appendChild(root);
 
+  function activePactCount() {
+    let count = 0;
+    for (const pact of pactById.values()) if (pact.status === "active") count += 1;
+    return count;
+  }
+  function updatePactsTabLabel() {
+    const tab = tabsNav.querySelector('.c-tab[data-tab="pacts"]');
+    if (!tab) return;
+    const label = `Pacts (${activePactCount()})`;
+    tab.textContent = label;
+    tab.setAttribute("aria-label", label);
+  }
+  function measureTabs() {
+    if (!tabsNav.firstChild) return;
+    tabsNav.classList.remove("c-tabs-compact");
+    const gap = 4;
+    let total = 0;
+    for (const tab of tabsNav.querySelectorAll(".c-tab")) total += tab.offsetWidth + gap;
+    if (total > tabsNav.clientWidth * 1.8 && tabsNav.clientWidth > 0) tabsNav.classList.add("c-tabs-compact");
+  }
   function buildTabs() {
     clear(tabsNav);
     const seats = [];
@@ -275,19 +341,27 @@ export function createChat(container, options) {
       seen.add(n); seats.push(n);
     }
     tabSeatCount = seats.length;
-    const makeTab = (key, label) => {
-      const btn = el("button", {
-        type: "button", class: "c-tab", role: "tab", id: `c-tab-${key}`,
+    if (activeTab.startsWith("seat:") && !seats.includes(Number(activeTab.slice(5)))) activeTab = "all";
+    const makeTab = (key, label, playerSeat) => {
+      const attrs = {
+        type: "button", class: "c-tab" + (playerSeat !== undefined ? " c-player-tab" : ""),
+        role: "tab", id: `c-tab-${key}`,
         "aria-selected": activeTab === key ? "true" : "false",
         "aria-controls": "c-list", "data-tab": key, tabindex: activeTab === key ? "0" : "-1",
-      }, label);
+      };
+      if (playerSeat !== undefined) { attrs.title = label; attrs["aria-label"] = label; }
+      const kids = playerSeat !== undefined
+        ? [el("span", { class: "c-tab-mark", "aria-hidden": "true" }, seatInfo(playerSeat).mark.split(" ")[0]),
+           el("span", { class: "c-tab-name" }, label)]
+        : [el("span", { class: "c-tab-name" }, label)];
+      const btn = el("button", attrs, kids);
       btn.addEventListener("click", () => selectTab(key));
       return btn;
     };
     tabsNav.appendChild(makeTab("all", "All talk"));
-    for (const n of seats) tabsNav.appendChild(makeTab(`seat:${n}`, seatName(n)));
-    tabsNav.appendChild(makeTab("pacts", "Pacts"));
-    if (!seats.includes(parseInt(activeTab.slice(5), 10)) && activeTab.startsWith("seat:")) activeTab = "all";
+    for (const n of seats) tabsNav.appendChild(makeTab(`seat:${n}`, seatName(n), n));
+    tabsNav.appendChild(makeTab("pacts", `Pacts (${activePactCount()})`));
+    measureTabs();
   }
   function selectTab(key) {
     if (destroyed) return;
@@ -309,6 +383,9 @@ export function createChat(container, options) {
     selectTab(next.getAttribute("data-tab"));
     next.focus();
   });
+  if (typeof ResizeObserver === "function") {
+    try { new ResizeObserver(() => measureTabs()).observe(tabsNav); } catch { /* measuring is a nicety */ }
+  }
 
   function scrollToBottom() {
     if (!scrollEl) return;
@@ -317,20 +394,28 @@ export function createChat(container, options) {
     lastTop = scrollEl.scrollTop;
     unseen = 0;
     updateToBottom();
+    // Lines get their true height only when they come into view, so the end
+    // may move once more after layout. Re-check on the next frame.
+    if (!verifyPending) {
+      verifyPending = true;
+      // A delay, not just a frame: entries take a moment to take their true
+      // height when they come into view, and the end moves with them.
+      setTimeout(() => {
+        verifyPending = false;
+        if (destroyed || !following) return;
+        if (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight > 2 && followTries < 20) {
+          followTries += 1;
+          scrollToBottom();
+        } else followTries = 0;
+      }, 80);
+    }
   }
   // Once per frame, however many lines arrive: each scroll makes the browser lay out the whole list.
-  let followFrame = 0;
-  let lastTop = 0;
-  let followTries = 0;
   function followSoon() {
     if (followFrame) return;
     followFrame = requestAnimationFrame(() => {
       followFrame = 0;
-      if (destroyed || !following) return;
-      scrollToBottom();
-      // lines get their true height only when they come into view, so the end may move once more
-      if (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight > 2 && followTries < 5) { followTries += 1; followSoon(); }
-      else followTries = 0;
+      if (!destroyed && following) scrollToBottom();
     });
   }
   function updateToBottom() {
@@ -357,18 +442,48 @@ export function createChat(container, options) {
     const info = seatInfo(entry.seat);
     const kids = [
       el("span", { class: `c-mark c-seat-${info.seat}`, "aria-hidden": "true" }, info.mark),
-      el("span", { class: "c-name" }, info.name),
+      el("span", { class: `c-name c-seat-${info.seat}` }, info.name),
     ];
     const metaParts = [];
-    if (entry.to !== undefined && entry.to !== null) {
-      metaParts.push(entry.to === "all" ? "to Everyone" : `to ${seatName(entry.to)}`);
+    const to = entry.to;
+    const involvesMe = mySeat !== null && (seatInt(entry.seat) === mySeat || seatInt(to) === mySeat);
+    if (to !== undefined && to !== null) {
+      if (to === "all") metaParts.push("Everyone");
+      else if (entry.visibility === "Private" && involvesMe) {
+        const other = seatInt(entry.seat) === mySeat ? seatInt(to) : seatInt(entry.seat);
+        metaParts.push(`Private: only you and ${seatName(other)}`);
+      } else if (entry.visibility === "Private") {
+        metaParts.push(`Private to ${seatName(to)}`);
+      } else {
+        metaParts.push(`to ${seatName(to)}`);
+      }
     }
-    if (entry.visibility) metaParts.push(entry.visibility);
-    if (isInt(entry.round)) metaParts.push(`Round ${entry.round}`);
+    if (isInt(entry.round)) metaParts.push(`R${entry.round}`);
     if (metaParts.length) kids.push(el("span", { class: "c-meta" }, metaParts.join(" · ")));
     return el("p", { class: "c-head" }, kids);
   }
 
+  function thoughtMoreButton(node, entry) {
+    const existing = node.querySelector(".c-more");
+    if (existing) return existing;
+    if (!entry.text || entry.text.length <= 180) return null;
+    const btn = el("button", { type: "button", class: "c-more" }, "more");
+    btn.addEventListener("click", () => {
+      const open = node.classList.toggle("c-expanded");
+      btn.textContent = open ? "less" : "more";
+    });
+    node.appendChild(btn);
+    return btn;
+  }
+  function talkedText(entry) {
+    const from = seatInt(entry.seat), to = seatInt(entry.to);
+    const count = entry.count && entry.count > 1 ? ` (×${entry.count})` : "";
+    if (mySeat !== null && (from === mySeat || to === mySeat)) {
+      const other = from === mySeat ? to : from;
+      return `Private: only you and ${seatName(other)}${count}`;
+    }
+    return `${seatName(from)} and ${seatName(to)} talk in private${count}`;
+  }
   function entryNode(entry) {
     const cls = ["c-entry"];
     if (entry.kind) cls.push(`c-${entry.kind}`);
@@ -379,18 +494,23 @@ export function createChat(container, options) {
     let node;
     switch (entry.kind) {
       case "message":
-      case "reply":
-        node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-text" }, entry.kind === "reply" && !entry.text ? "No reply was sent." : entry.text));
+      case "reply": {
+        const kids = [headerNode(entry),
+          el("p", { class: "c-text" }, entry.kind === "reply" && !entry.text ? "No reply was sent." : entry.text)];
+        const listen = entry.text ? listenButton(entry.text, entry.seat) : null;
+        if (listen) kids.push(listen);
+        node = el("article", attrs, kids);
         break;
-      case "live":
-        node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-text" }, entry.text || ""),
-          el("p", { class: "c-live-note" }, "writing…"));
+      }
+      case "live": {
+        const kids = [headerNode(entry), el("p", { class: "c-text" }, entry.text || ""), el("p", { class: "c-live-note" }, "writing…")];
+        const listen = entry.text ? listenButton(entry.text, entry.seat) : null;
+        if (listen) kids.push(listen);
+        node = el("article", attrs, kids);
         break;
+      }
       case "talked":
-        node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-text" }, `${seatName(entry.seat)} is talking privately with ${seatName(entry.to)}.`));
+        node = el("article", attrs, el("p", { class: "c-text" }, talkedText(entry)));
         break;
       case "offer":
         node = el("article", attrs, headerNode(entry), offerCardNode(entry));
@@ -409,11 +529,11 @@ export function createChat(container, options) {
           el("p", { class: "c-text" }, `${promiseSentence(entry.terms, entry.a, entry.b)} ${seatName(entry.a)} and ${seatName(entry.b)} signed it${isInt(entry.last_round) ? `, until round ${entry.last_round}` : ""}.`));
         break;
       case "pact_broken": {
-        const why = entry.why === "attack" ? "after attacking" :
-          entry.why === "joint_target" ? "after not attacking the target" :
-          entry.why === "shared_border" ? "after keeping too many armies on a border land" : "";
+        const why = entry.why === "attack" ? " by attacking" :
+          entry.why === "joint_target" ? " by not attacking the target" :
+          entry.why === "shared_border" ? " by keeping too many armies on a border land" : "";
         node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-text" }, `${seatName(entry.seat)} broke a pact with ${seatName(entry.to)}${why ? ` ${why}` : ""}.`));
+          el("p", { class: "c-text" }, `${seatName(entry.seat)} broke a pact with ${seatName(entry.to)}${why}.`));
         break;
       }
       case "pact_ended": {
@@ -431,15 +551,14 @@ export function createChat(container, options) {
         node = el("article", attrs, el("p", { class: "c-summary-text" }, entry.text));
         break;
       case "thinking":
+      case "diary": {
+        const label = entry.kind === "thinking" ? "thinks:" : "diary:";
         node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-thought-label" }, "Thinking"),
-          el("p", { class: "c-text" }, entry.text || ""));
+          el("p", { class: "c-thought-label" }, label),
+          el("p", { class: "c-text c-thought-text" }, entry.text || ""));
+        thoughtMoreButton(node, entry);
         break;
-      case "diary":
-        node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-thought-label" }, "Diary"),
-          el("p", { class: "c-text" }, entry.text || ""));
-        break;
+      }
       case "game_over": {
         const winner = seatInt(entry.winner);
         node = el("article", attrs, el("p", { class: "c-text" },
@@ -452,23 +571,24 @@ export function createChat(container, options) {
     return node;
   }
 
+  function waitingAnswerIds() {
+    const ids = new Set();
+    for (const w of waiting) if (w.kind === "answer" && isInt(w.id)) ids.add(w.id);
+    return ids;
+  }
   function matches(entry, tab) {
     if (tab === "pacts") return false;
+    if (entry.kind === "offer" && isInt(entry.id) && waitingAnswerIds().has(entry.id)) return false;
     if (tab === "all") {
       return ["message", "reply", "offer", "answer", "talked", "pact_signed", "pact_broken", "pact_ended",
         "pact_conflict", "summary", "game_over", "live"].includes(entry.kind);
     }
     if (tab.startsWith("seat:")) {
       const n = Number(tab.slice(5));
-      if (entry.kind === "thinking" || entry.kind === "diary" || entry.kind === "live") {
-        return entry.seat === n && (entry.kind === "live" ? true : mindsOpen);
-      }
-      if (["message", "reply", "offer", "answer", "talked"].includes(entry.kind)) {
-        return entry.seat === n || seatInt(entry.to) === n;
-      }
-      if (["pact_signed", "pact_broken", "pact_ended"].includes(entry.kind)) {
-        return entry.seat === n || entry.to === n || entry.a === n || entry.b === n;
-      }
+      if (entry.kind === "thinking" || entry.kind === "diary") return entry.seat === n && mindsOpen && showThoughts;
+      if (entry.kind === "live") return entry.seat === n;
+      if (["message", "reply", "offer", "answer", "talked"].includes(entry.kind)) return entry.seat === n || seatInt(entry.to) === n;
+      if (["pact_signed", "pact_broken", "pact_ended"].includes(entry.kind)) return entry.seat === n || entry.to === n || entry.a === n || entry.b === n;
       if (entry.kind === "pact_conflict") return entry.seat === n;
       return false;
     }
@@ -478,7 +598,8 @@ export function createChat(container, options) {
   function renderPactsList() {
     clear(listEl);
     const pacts = Array.from(pactById.values()).sort((x, y) => (x.id || 0) - (y.id || 0));
-    if (!pacts.length && !entries.some((e) => e.kind === "offer")) {
+    const pending = entries.filter((e) => e.kind === "offer" && !(isInt(e.id) && waitingAnswerIds().has(e.id)));
+    if (!pacts.length && !pending.length) {
       listEl.appendChild(el("p", { class: "c-empty" }, "No pacts yet."));
       return;
     }
@@ -497,12 +618,10 @@ export function createChat(container, options) {
         listEl.appendChild(el("article", { class: "c-pact", "data-pact-id": String(pact.id ?? "") }, bits));
       }
     }
-    const pending = entries.filter((e) => e.kind === "offer");
     if (pending.length) {
       listEl.appendChild(el("h3", { class: "c-pacts-head" }, "Offers"));
       for (const offer of pending) {
-        const node = el("article", { class: "c-entry c-offer", "data-kind": "offer" }, headerNode(offer), offerCardNode(offer));
-        listEl.appendChild(node);
+        listEl.appendChild(el("article", { class: "c-entry c-offer", "data-kind": "offer" }, headerNode(offer), offerCardNode(offer)));
       }
     }
   }
@@ -572,6 +691,7 @@ export function createChat(container, options) {
   }
   function setComposerBusy(busy) {
     for (const btn of composerEl.querySelectorAll("button")) btn.disabled = busy;
+    for (const btn of offerHost.querySelectorAll("button")) btn.disabled = busy;
   }
   function readIntInput(node, fallback) { return nonNegInt(node && node.value, fallback); }
   function fieldRow(label, input, help) {
@@ -581,37 +701,45 @@ export function createChat(container, options) {
     return el("div", { class: "c-field" }, kids);
   }
   function numberInput(id, value, label) {
-    const input = el("input", { id, type: "number", min: "0", step: "1", value: String(value), "aria-label": label });
-    return input;
+    return el("input", { id, type: "number", min: "0", step: "1", value: String(value), "aria-label": label });
   }
-  function textArea(id, label, placeholder) {
-    return el("textarea", { id, rows: "3", "aria-label": label, placeholder: placeholder || "" });
+  function textArea(id, label, placeholder, rows) {
+    return el("textarea", { id, rows: String(rows || 2), "aria-label": label, placeholder: placeholder || "" });
   }
   function selectNode(id, label, options, selected) {
     const node = el("select", { id, "aria-label": label });
-    for (const option of options) {
-      node.appendChild(el("option", { value: String(option.value) }, option.label));
-    }
-    node.value = String(selected);
+    for (const option of options) node.appendChild(el("option", { value: String(option.value) }, option.label));
+    if (selected !== undefined && selected !== null) node.value = String(selected);
     return node;
   }
-  function sourceRow(territory, armies, onRemove) {
+  function radioGroup(name, label, options, selected) {
+    const fieldset = el("fieldset", { class: "c-radio-group" }, el("legend", {}, label));
+    for (const option of options) {
+      const input = el("input", { type: "radio", name, value: String(option.value), ...(String(option.value) === String(selected) ? { checked: true } : {}) });
+      const kids = [input, el("span", { class: "c-radio-text" }, option.label)];
+      if (option.desc) kids.push(el("span", { class: "c-radio-desc" }, option.desc));
+      fieldset.appendChild(el("label", { class: "c-radio-label" }, kids));
+    }
+    return fieldset;
+  }
+  function groupValue(group) {
+    const checked = group && group.querySelector("input[type=radio]:checked");
+    return checked ? checked.value : null;
+  }
+  function sourceRow(territory, armies) {
     const lands = myTerritories();
     let first;
     if (lands.length) {
       first = selectNode("", "Land for the deposit or gift",
         lands.map((t) => ({ value: t.id, label: `${landName(t.id)} (${armiesWord(t.armies)})` })),
-        territory ?? lands[0].id);
+        territory ?? bestFreeLand()?.id ?? lands[0].id);
     } else {
       first = el("input", { type: "number", min: "0", step: "1", value: String(territory ?? 0), "aria-label": "Land number" });
     }
     const input = numberInput("", armies ?? 0, "Armies from this land");
     const remove = el("button", { type: "button", class: "c-small-btn" }, "Remove");
     const row = el("div", { class: "c-source-row" }, first, input, remove);
-    remove.addEventListener("click", () => {
-      if (typeof onRemove === "function") onRemove();
-      row.remove();
-    });
+    remove.addEventListener("click", () => row.remove());
     return row;
   }
   function readSourceRows(container) {
@@ -625,21 +753,32 @@ export function createChat(container, options) {
     }
     return rows;
   }
+  function autoGrow(textarea) {
+    if (!textarea || textarea.tagName !== "TEXTAREA") return;
+    const charsPerLine = Math.max(10, Math.floor((textarea.clientWidth || 200) / 8));
+    let lines = 0;
+    for (const part of textarea.value.split("\n")) lines += Math.max(1, Math.ceil(part.length / charsPerLine));
+    textarea.rows = Math.min(4, Math.max(1, lines));
+  }
 
-  // Offer form shared by a new offer and a counter-offer.
-  function buildOfferForm({ fixedTo = null, initialTerms = null, counterId = null, heading }) {
+  // ----- offer panel (new offer and counter-offer) --------------------------
+  function buildOfferForm({ fixedTo = null, initialTerms = null, counterId = null, heading, onCancel = null }) {
     const terms0 = isObject(initialTerms) ? initialTerms : {};
     const recipients = fixedTo === null ? livingSeats(mySeat) : [fixedTo];
     const recipientSelect = fixedTo === null
-      ? selectNode("c-offer-to", "Offer to", recipients.map((n) => ({ value: n, label: seatName(n) })), recipients[0] ?? "")
+      ? selectNode("c-offer-to", "Offer to",
+          recipients.map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })), recipients[0] ?? "")
       : null;
-    const kindSelect = selectNode("c-offer-kind", "Kind of pact", [
-      { value: "ceasefire", label: "Ceasefire" }, { value: "shared_border", label: "Shared border" },
-      { value: "joint_target", label: "Joint target" }, { value: "end_pact", label: "End a pact" },
+    const kindGroup = radioGroup("c-offer-kind", "2. What kind of pact?", [
+      { value: "ceasefire", label: "Ceasefire", desc: KIND_SENTENCES.ceasefire },
+      { value: "shared_border", label: "Limit armies on our border", desc: KIND_SENTENCES.shared_border },
+      { value: "joint_target", label: "Attack someone together", desc: KIND_SENTENCES.joint_target },
+      { value: "end_pact", label: "End a pact", desc: KIND_SENTENCES.end_pact },
     ], terms0.kind || "ceasefire");
     const roundsInput = numberInput("c-offer-rounds", intOr(terms0.rounds, 3), "Rounds");
-    const visibilitySelect = selectNode("c-offer-secret", "Secret or public", [
-      { value: "public", label: "Public" }, { value: "secret", label: "Secret" },
+    const visibilityGroup = radioGroup("c-offer-secret", "4. Public or secret?", [
+      { value: "public", label: "Public", desc: "Everyone can see it." },
+      { value: "secret", label: "Secret", desc: "Only you and them can see it." },
     ], terms0.secret ? "secret" : "public");
     const myStake = numberInput("c-offer-my-stake", amount(terms0.stakes, mySeat), "Your deposit");
     const theirStake = numberInput("c-offer-their-stake", amount(terms0.stakes, fixedTo ?? recipients[0]), "Their deposit");
@@ -649,25 +788,43 @@ export function createChat(container, options) {
     const targetSelect = selectNode("c-offer-target", "Target", [], "");
     const pactSelect = selectNode("c-offer-pact", "Pact to end", [], "");
     const bordersBox = el("div", { class: "c-borders", "aria-label": "Border lands" });
-    const note = textArea("c-offer-note", "Note (optional)", "Say why, if you like.");
+    const note = textArea("c-offer-note", "Note (optional)", "Say why, if you like.", 1);
     const summary = el("p", { class: "c-offer-summary", "aria-live": "polite" }, "");
-    const errorBox = el("p", { class: "c-form-error", hidden: true }, "");
+    const errorBox = el("p", { class: "c-form-error", hidden: true, role: "alert" }, "");
     const sourcesBox = el("div", { class: "c-sources" });
-    const sourcesHelp = el("p", { class: "c-help" }, "Name the lands your deposit and gift come from. At least one army stays in each land.");
     const addSourceBtn = el("button", { type: "button", class: "c-small-btn" }, "Add another land");
     const submitBtn = el("button", { type: "button", class: "primary" }, counterId === null ? "Send offer" : "Send counter-offer");
+    const cancelBtn = el("button", { type: "button" }, "Cancel");
+    const details = el("details", { class: "c-deposit-details" },
+      el("summary", {}, "Add a deposit or a gift"),
+      el("div", { class: "c-deposit-grid" },
+        el("div", { class: "c-deposit-side" },
+          el("p", { class: "c-side-head" }, "You"),
+          fieldRow("Your deposit", myStake), fieldRow("Your gift", myGift)),
+        el("div", { class: "c-deposit-side" },
+          el("p", { class: "c-side-head" }, "Them"),
+          fieldRow("Their deposit", theirStake), fieldRow("Their gift", theirGift))),
+      el("div", { class: "c-field" },
+        el("span", { class: "c-field-label" }, "Your lands for the deposit and gift"),
+        el("p", { class: "c-help" }, "The land with the most free armies is chosen for you. Change it if you like. At least one army stays in each land."),
+        sourcesBox, addSourceBtn));
+    let sourcesTouched = false;
+    sourcesBox.addEventListener("input", () => { sourcesTouched = true; });
+    sourcesBox.addEventListener("change", () => { sourcesTouched = true; });
 
+    function currentTo() { return fixedTo ?? (recipientSelect ? seatInt(recipientSelect.value) : null); }
     function refreshTargetOptions() {
-      const to = fixedTo ?? seatInt(recipientSelect && recipientSelect.value);
+      const to = currentTo();
       const options = livingSeats(mySeat).filter((n) => n !== to).map((n) => ({ value: n, label: seatName(n) }));
       clear(targetSelect);
       for (const option of options) targetSelect.appendChild(el("option", { value: String(option.value) }, option.label));
-      if (seatInt(terms0.target) !== null && options.some((o) => o.value === seatInt(terms0.target))) targetSelect.value = String(terms0.target);
+      const wanted = seatInt(terms0.target);
+      if (wanted !== null && options.some((o) => o.value === wanted)) targetSelect.value = String(wanted);
     }
     function refreshPactOptions() {
-      const to = fixedTo ?? seatInt(recipientSelect && recipientSelect.value);
+      const to = currentTo();
       const options = Array.from(pactById.values())
-        .filter((p) => p.status === "active" && seatInt(p.a) === mySeat || p.status === "active" && seatInt(p.b) === mySeat)
+        .filter((p) => p.status === "active" && (seatInt(p.a) === mySeat || seatInt(p.b) === mySeat))
         .filter((p) => to === null || seatInt(p.a) === to || seatInt(p.b) === to)
         .map((p) => ({ value: p.id, label: `Pact ${p.id} with ${seatName(seatInt(p.a) === mySeat ? p.b : p.a)}` }));
       clear(pactSelect);
@@ -675,21 +832,22 @@ export function createChat(container, options) {
     }
     function refreshBorders() {
       clear(bordersBox);
-      const to = fixedTo ?? seatInt(recipientSelect && recipientSelect.value);
+      const to = currentTo();
+      const edges = worldEdges();
       const lands = territoryList().filter((t) => t.owner === mySeat || t.owner === to);
-      for (const land of lands) {
-        const label = el("label", { class: "c-border-label" },
-          el("input", { type: "checkbox", value: String(land.id) }), ` ${landName(land.id)}`);
-        bordersBox.appendChild(label);
+      const borderLands = edges
+        ? lands.filter((t) => edges.some((edge) => (edge[0] === t.id && territoryList()[edge[1]]?.owner !== t.owner) || (edge[1] === t.id && territoryList()[edge[0]]?.owner !== t.owner)))
+        : lands;
+      for (const land of borderLands) {
+        const input = el("input", { type: "checkbox", value: String(land.id), ...(idList(terms0.borders).includes(land.id) ? { checked: true } : {}) });
+        bordersBox.appendChild(el("label", { class: "c-border-label" }, input, ` ${landName(land.id)}`));
       }
     }
-    function addSourceRow(territory, armies) {
-      sourcesBox.appendChild(sourceRow(territory, armies));
-    }
+    function addSourceRow(territory, armies) { sourcesBox.appendChild(sourceRow(territory, armies)); }
     function readTerms() {
-      const to = fixedTo ?? seatInt(recipientSelect && recipientSelect.value);
-      const kind = kindSelect.value;
-      const terms = { kind, secret: visibilitySelect.value === "secret" };
+      const to = currentTo();
+      const kind = groupValue(kindGroup) || "ceasefire";
+      const terms = { kind, secret: groupValue(visibilityGroup) === "secret" };
       if (kind !== "end_pact") {
         terms.rounds = readIntInput(roundsInput, 1);
         const stakes = {}; const sweeteners = {};
@@ -711,111 +869,153 @@ export function createChat(container, options) {
     function refresh() {
       const { terms, to } = readTerms();
       summary.textContent = summarySentence(terms, mySeat, to, mySeat);
-      const kind = kindSelect.value;
-      roundsInput.closest(".c-field").style.display = kind === "end_pact" ? "none" : "";
-      for (const input of [myStake, theirStake, myGift, theirGift]) {
-        input.closest(".c-field").style.display = kind === "end_pact" ? "none" : "";
+      const kind = terms.kind;
+      const show = (node, on) => { if (node) node.style.display = on ? "" : "none"; };
+      show(roundsField, kind !== "end_pact");
+      show(details, kind !== "end_pact");
+      show(maxField, kind === "shared_border");
+      show(bordersField, kind === "shared_border");
+      show(targetField, kind === "joint_target");
+      show(pactField, kind === "end_pact");
+      if (kind !== "end_pact") {
+        const due = readIntInput(myStake, 0) + readIntInput(myGift, 0);
+        const rows = sourcesBox.querySelectorAll(".c-source-row");
+        if (due > 0 && !rows.length && myTerritories().length) {
+          const best = bestFreeLand();
+          if (best) addSourceRow(best.id, due);
+        } else if (due > 0 && rows.length === 1 && !sourcesTouched) {
+          const input = rows[0].querySelector("input[type='number']");
+          if (input && seatInt(input.value) !== due) input.value = String(due);
+        }
       }
-      maxArmies.closest(".c-field").style.display = kind === "shared_border" ? "" : "none";
-      bordersBox.closest(".c-field").style.display = kind === "shared_border" ? "" : "none";
-      targetSelect.closest(".c-field").style.display = kind === "joint_target" ? "" : "none";
-      pactSelect.closest(".c-field").style.display = kind === "end_pact" ? "" : "none";
-      sourcesBox.closest(".c-field").style.display = kind === "end_pact" ? "none" : "";
-      sourcesHelp.style.display = kind === "end_pact" ? "none" : "";
-      addSourceBtn.style.display = kind === "end_pact" ? "none" : "";
     }
+    function fail(text) { errorBox.hidden = false; errorBox.textContent = text; toast(text, "error"); }
     async function submit() {
       errorBox.hidden = true; errorBox.textContent = "";
       const { terms, to } = readTerms();
-      if (to === null || to === mySeat) { errorBox.hidden = false; errorBox.textContent = "Choose someone else to offer to."; toast("Choose someone else to offer to.", "error"); return; }
-      if (terms.kind !== "end_pact" && (!isInt(terms.rounds) || terms.rounds < 1)) { errorBox.hidden = false; errorBox.textContent = "How many rounds? At least 1."; return; }
-      if (terms.kind === "shared_border" && (!terms.borders || !terms.borders.length)) { errorBox.hidden = false; errorBox.textContent = "Choose at least one border land."; return; }
-      if (terms.kind === "joint_target" && seatInt(terms.target) === null) { errorBox.hidden = false; errorBox.textContent = "Choose a target."; return; }
-      if (terms.kind === "end_pact" && seatInt(terms.pact_id) === null) { errorBox.hidden = false; errorBox.textContent = "Choose a pact to end."; return; }
+      if (to === null || to === mySeat) return fail("Choose someone else to offer to.");
+      if (terms.kind !== "end_pact" && (!isInt(terms.rounds) || terms.rounds < 1)) return fail("How many rounds? At least 1.");
+      if (terms.kind === "shared_border" && (!terms.borders || !terms.borders.length)) return fail("Choose at least one border land.");
+      if (terms.kind === "joint_target" && seatInt(terms.target) === null) return fail("Choose a target.");
+      if (terms.kind === "end_pact" && seatInt(terms.pact_id) === null) return fail("Choose a pact to end.");
       const sources = terms.kind === "end_pact" ? [] : readSourceRows(sourcesBox);
       if (terms.kind !== "end_pact") {
         const due = readIntInput(myStake, 0) + readIntInput(myGift, 0);
         const total = sources.reduce((sum, s) => sum + s.armies, 0);
-        if (total !== due) { errorBox.hidden = false; errorBox.textContent = `Your deposit and gift add up to ${due} armies, but the lands you named give ${total}.`; toast(errorBox.textContent, "error"); return; }
+        if (total !== due) return fail(`Your deposit and gift add up to ${due} armies, but the lands you named give ${total}.`);
       }
       const text = note.value.trim();
       const action = counterId === null
         ? { type: "offer", to, terms, sources, ...(text ? { text } : {}) }
         : { type: "answer", id: counterId, answer: "counter", terms, sources, ...(text ? { text } : {}) };
       if (await send(action)) {
-        if (counterId !== null) waiting = waiting.filter((w) => !(w.kind === "answer" && w.id === counterId));
-        composerBlocked = true;
-        note.value = "";
-        renderComposer();
+        if (counterId !== null) {
+          waiting = waiting.filter((w) => !(w.kind === "answer" && w.id === counterId));
+          renderComposer();
+        } else {
+          closeOfferPanel();
+        }
       }
     }
+    const roundsField = el("div", { class: "c-field" }, el("p", { class: "c-step" }, "3. How many rounds?"), roundsInput);
+    const maxField = fieldRow("Most armies on a border land", maxArmies);
+    const bordersField = fieldRow("Border lands", bordersBox);
+    const targetField = fieldRow("Who should you both attack?", targetSelect);
+    const pactField = fieldRow("Pact to end", pactSelect);
     refreshTargetOptions();
     refreshPactOptions();
     refreshBorders();
-    const due0 = amount(terms0.stakes, mySeat) + amount(terms0.sweeteners, mySeat);
-    if (due0 > 0 && myTerritories().length) addSourceRow(myTerritories()[0].id, due0);
     addSourceBtn.addEventListener("click", () => {
-      const lands = myTerritories();
-      addSourceRow(lands.length ? lands[lands.length - 1].id : 0, 0);
+      const best = bestFreeLand();
+      addSourceRow(best ? best.id : 0, 0);
     });
     submitBtn.addEventListener("click", submit);
-    for (const node of [kindSelect, visibilitySelect, roundsInput, myStake, theirStake, myGift, theirGift, maxArmies, targetSelect, pactSelect]) {
+    cancelBtn.addEventListener("click", () => {
+      if (counterId !== null && typeof onCancel === "function") onCancel();
+      else closeOfferPanel();
+    });
+    for (const node of [roundsInput, myStake, theirStake, myGift, theirGift, maxArmies, targetSelect, pactSelect]) {
       node.addEventListener("input", refresh);
       node.addEventListener("change", refresh);
     }
+    kindGroup.addEventListener("change", refresh);
+    visibilityGroup.addEventListener("change", refresh);
     if (recipientSelect) {
       recipientSelect.addEventListener("change", () => { refreshTargetOptions(); refreshPactOptions(); refreshBorders(); refresh(); });
     }
-    const kids = [el("h3", { class: "c-form-head" }, heading)];
-    if (recipientSelect) kids.push(fieldRow("Offer to", recipientSelect));
-    kids.push(
-      fieldRow("Kind of pact", kindSelect),
-      fieldRow("Rounds", roundsInput),
-      fieldRow("Secret or public", visibilitySelect),
-      fieldRow("Your deposit", myStake),
-      fieldRow("Their deposit", theirStake),
-      fieldRow("Your gift", myGift),
-      fieldRow("Their gift", theirGift),
-      fieldRow("Most armies on a border land", maxArmies),
-      fieldRow("Border lands", bordersBox),
-      fieldRow("Target", targetSelect),
-      fieldRow("Pact to end", pactSelect),
-    );
-    kids.push(summary);
-    kids.push(el("div", { class: "c-field" },
-      el("span", { class: "c-field-label", id: "c-sources-label" }, "Your lands for the deposit and gift"),
-      sourcesHelp, sourcesBox, addSourceBtn));
+    const kids = [el("h3", { class: "c-panel-head" }, heading)];
+    if (recipientSelect) kids.push(el("div", { class: "c-field" }, el("p", { class: "c-step" }, "1. With whom?"), recipientSelect));
+    kids.push(kindGroup);
+    kids.push(maxField, bordersField, targetField, pactField);
+    kids.push(roundsField);
+    kids.push(visibilityGroup);
+    kids.push(el("div", { class: "c-field" }, el("p", { class: "c-step" }, "5. Add a deposit or a gift?"), details));
     kids.push(fieldRow("Note (optional)", note));
-    kids.push(errorBox, submitBtn);
+    kids.push(errorBox);
+    kids.push(summary);
+    const scrollPart = el("div", { class: "c-panel-scroll" }, kids);
+    const form = el("form", { class: "c-form c-offer-form c-offer-panel" + (counterId === null ? " c-offer-panel--overlay" : ""),
+      onsubmit: (e) => { e.preventDefault(); submit(); } },
+      scrollPart, el("div", { class: "c-panel-footer" }, submitBtn, cancelBtn));
+    // Conditional fields belong with step 2, but keep them easy to find.
     refresh();
-    return el("form", { class: "c-form c-offer-form", onsubmit: (e) => { e.preventDefault(); submit(); } }, kids);
+    return form;
+  }
+
+  function openOfferPanel() {
+    if (offerOpen || destroyed) return;
+    offerOpen = true;
+    clear(offerHost);
+    offerHost.hidden = false;
+    bodyWrap.classList.add("c-has-offer");
+    root.classList.add("c-offering"); // the offer has the whole chat to itself
+    offerHost.appendChild(buildOfferForm({ heading: "Make an offer" }));
+    const first = offerHost.querySelector("select, input");
+    if (first) first.focus();
+  }
+  function closeOfferPanel(silent) {
+    if (!offerOpen) return;
+    offerOpen = false;
+    clear(offerHost);
+    offerHost.hidden = true;
+    bodyWrap.classList.remove("c-has-offer");
+    root.classList.remove("c-offering");
+    if (!silent) {
+      const btn = composerEl.querySelector(".c-offer-btn");
+      if (btn) btn.focus();
+    }
   }
 
   function buildMessageForm() {
     const recipient = selectNode("c-msg-to", "Send to", [
       { value: "all", label: "Everyone" },
-      ...livingSeats(mySeat).map((n) => ({ value: n, label: seatName(n) })),
+      ...livingSeats(mySeat).map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })),
     ], "all");
-    const text = textArea("c-msg-text", "Message", "Write a message…");
+    const text = textArea("c-msg-text", "Message", "Write…", 1);
     const errorBox = el("p", { class: "c-form-error", hidden: true }, "");
-    const submitBtn = el("button", { type: "button", class: "primary" }, "Send message");
+    const submitBtn = el("button", { type: "button", class: "primary" }, "Send");
+    submitBtn.setAttribute("aria-label", "Send message");
+    const offerBtn = el("button", { type: "button", class: "c-offer-btn" }, "Offer a pact");
     async function submit() {
       const value = text.value.trim();
       if (!value) { errorBox.hidden = false; errorBox.textContent = "Write something first."; toast("Write something first.", "error"); return; }
       const to = recipient.value === "all" ? "all" : seatInt(recipient.value);
       if (to === null && recipient.value !== "all") { errorBox.hidden = false; errorBox.textContent = "Choose who to send this to."; return; }
       if (await send({ type: "message", to, text: value })) {
-        composerBlocked = true;
         text.value = "";
-        renderComposer();
+        autoGrow(text);
+        text.focus();
       }
     }
     submitBtn.addEventListener("click", submit);
-    const form = el("form", { class: "c-form c-message-form", onsubmit: (e) => { e.preventDefault(); submit(); } },
-      el("h3", { class: "c-form-head" }, "Write a message"),
-      fieldRow("Send to", recipient),
-      fieldRow("Message", text),
-      errorBox, submitBtn);
+    offerBtn.addEventListener("click", openOfferPanel);
+    text.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
+    });
+    text.addEventListener("input", () => autoGrow(text));
+    const form = el("form", { class: "c-form c-message-form c-composer-row", onsubmit: (e) => { e.preventDefault(); submit(); } },
+      text, errorBox, recipient, submitBtn, offerBtn);
+    autoGrow(text);
     return form;
   }
 
@@ -824,14 +1024,17 @@ export function createChat(container, options) {
     const card = el("div", { class: "c-waiting-card", "data-kind": "reply", "data-id": String(entry.id ?? "") },
       el("h3", { class: "c-form-head" }, `Message from ${seatName(from)}`),
       typeof entry.text === "string" && entry.text ? el("p", { class: "c-waiting-text" }, entry.text) : el("p", { class: "c-waiting-text" }, "A message is waiting for your reply."));
-    const text = textArea("c-reply-text", "Your reply");
+    if (typeof entry.text === "string" && entry.text) {
+      const listen = listenButton(entry.text, from);
+      if (listen) card.appendChild(listen);
+    }
+    const text = textArea("c-reply-text", "Your reply", "", 2);
     card.appendChild(fieldRow("Your reply", text));
     const errorBox = el("p", { class: "c-form-error", hidden: true }, "");
     card.appendChild(errorBox);
     const sendBtn = el("button", { type: "button", class: "primary" }, "Send reply");
     const silentBtn = el("button", { type: "button" }, "Say nothing");
-    const row = el("div", { class: "c-btn-row" }, sendBtn, silentBtn);
-    card.appendChild(row);
+    card.appendChild(el("div", { class: "c-btn-row" }, sendBtn, silentBtn));
     sendBtn.addEventListener("click", async () => {
       const value = text.value.trim();
       if (!value) { errorBox.hidden = false; errorBox.textContent = "Write something, or choose Say nothing."; return; }
@@ -853,38 +1056,53 @@ export function createChat(container, options) {
     const from = seatInt(entry.from);
     const terms = isObject(entry.terms) ? entry.terms : {};
     const card = el("div", { class: "c-waiting-card c-answer-card", "data-kind": "answer", "data-id": String(entry.id ?? "") },
-      el("h3", { class: "c-form-head" }, `Offer from ${seatName(from)}`),
-      offerCardNode(entry),
+      el("h3", { class: "c-form-head" },
+        "Offer from ",
+        el("span", { class: `c-mark c-seat-${from}`, "aria-hidden": "true" }, seatInfo(from).mark),
+        ` ${seatName(from)}`),
       el("p", { class: "c-offer-summary", "aria-live": "polite" }, summarySentence(terms, from, mySeat, mySeat)));
+    const sideLines = [];
+    for (const [seat, isMe] of [[mySeat, true], [from, false]]) {
+      const deposit = amount(terms.stakes, seat), gift = amount(terms.sweeteners, seat);
+      if (!deposit && !gift) continue;
+      const parts = [];
+      if (deposit) parts.push(`deposit ${armiesWord(deposit)}`);
+      if (gift) parts.push(`gift ${armiesWord(gift)}`);
+      sideLines.push(el("p", { class: "c-answer-side" }, `${isMe ? "You" : seatName(seat)}: ${parts.join(", ")}`));
+    }
+    if (sideLines.length) card.appendChild(el("div", { class: "c-answer-sides" }, sideLines));
     const due = amount(terms.stakes, mySeat) + amount(terms.sweeteners, mySeat);
     const sourcesBox = el("div", { class: "c-sources" });
     if (terms.kind !== "end_pact" && due > 0) {
-      const lands = myTerritories();
-      if (lands.length) {
-        const row = sourceRow(lands[0].id, due, () => row.remove());
-        sourcesBox.appendChild(row);
-      }
-    }
-    const addBtn = el("button", { type: "button", class: "c-small-btn" }, "Add another land");
-      addBtn.addEventListener("click", () => {
-      const lands = myTerritories();
-      sourcesBox.appendChild(sourceRow(lands.length ? lands[lands.length - 1].id : 0, 0));
-    });
-    if (terms.kind !== "end_pact") {
+      if (myTerritories().length) sourcesBox.appendChild(sourceRow(bestFreeLand().id, due));
       card.appendChild(el("div", { class: "c-field" },
         el("span", { class: "c-field-label" }, "Your lands for the deposit and gift"),
         el("p", { class: "c-help" }, `Your deposit and gift add up to ${due} armies. Name the lands they come from.`),
-        sourcesBox, addBtn));
+        sourcesBox,
+        el("button", { type: "button", class: "c-small-btn" }, "Add another land")));
+      card.lastChild.querySelector(".c-small-btn").addEventListener("click", () => {
+        const best = bestFreeLand();
+        sourcesBox.appendChild(sourceRow(best ? best.id : 0, 0));
+      });
     }
-    const note = textArea("c-answer-text", "Note (optional)", "Say why, if you like.");
-    card.appendChild(fieldRow("Note (optional)", note));
+    const noteWrap = el("div", { class: "c-field", hidden: true },
+      el("span", { class: "c-field-label" }, "Note (optional)"),
+      textArea("c-answer-text", "Note (optional)", "Say why, if you like.", 2));
+    const noteLink = el("button", { type: "button", class: "c-note-link" }, "Add a note");
+    noteLink.addEventListener("click", () => {
+      const nowHidden = noteWrap.hidden;
+      noteWrap.hidden = !nowHidden;
+      noteLink.textContent = nowHidden ? "Hide note" : "Add a note";
+      if (nowHidden) noteWrap.querySelector("textarea").focus();
+    });
+    card.appendChild(noteWrap);
+    card.appendChild(noteLink);
     const errorBox = el("p", { class: "c-form-error", hidden: true }, "");
     card.appendChild(errorBox);
     const acceptBtn = el("button", { type: "button", class: "primary" }, "Accept");
     const refuseBtn = el("button", { type: "button", class: "danger" }, "Refuse");
-    const counterBtn = el("button", { type: "button" }, "Counter-offer");
-    const row = el("div", { class: "c-btn-row" }, acceptBtn, refuseBtn, counterBtn);
-    card.appendChild(row);
+    const counterBtn = el("button", { type: "button" }, "Change it");
+    card.appendChild(el("div", { class: "c-btn-row" }, acceptBtn, refuseBtn, counterBtn));
     const counterBox = el("div", { class: "c-counter-box", hidden: true });
     card.appendChild(counterBox);
     acceptBtn.addEventListener("click", async () => {
@@ -895,14 +1113,14 @@ export function createChat(container, options) {
         errorBox.hidden = false; errorBox.textContent = `Your deposit and gift add up to ${due} armies, but the lands you named give ${total}.`;
         toast(errorBox.textContent, "error"); return;
       }
-      const text = note.value.trim();
+      const text = noteWrap.querySelector("textarea").value.trim();
       if (await send({ type: "answer", id: entry.id, answer: "accept", sources, ...(text ? { text } : {}) })) {
         waiting = waiting.filter((w) => !(w.kind === "answer" && w.id === entry.id));
         renderComposer();
       }
     });
     refuseBtn.addEventListener("click", async () => {
-      const text = note.value.trim();
+      const text = noteWrap.querySelector("textarea").value.trim();
       if (await send({ type: "answer", id: entry.id, answer: "refuse", ...(text ? { text } : {}) })) {
         waiting = waiting.filter((w) => !(w.kind === "answer" && w.id === entry.id));
         renderComposer();
@@ -912,7 +1130,8 @@ export function createChat(container, options) {
       clear(counterBox);
       counterBox.hidden = false;
       counterBox.appendChild(buildOfferForm({
-        fixedTo: from, initialTerms: terms, counterId: entry.id, heading: "Counter-offer",
+        fixedTo: from, initialTerms: terms, counterId: entry.id, heading: "Change the offer",
+        onCancel: () => { clear(counterBox); counterBox.hidden = true; },
       }));
     });
     return card;
@@ -923,52 +1142,68 @@ export function createChat(container, options) {
     if (game.turn && seatInt(game.turn.seat) === mySeat) return true;
     return false;
   }
+  function canWrite() {
+    return waiting.some((w) => w.kind === "turn") || myTurnNow() ||
+      (waiting.length === 0 && !isInt(game.turn && game.turn.seat) && !isInt(currentBoard && currentBoard.turn));
+  }
+  function snapshotComposer() {
+    const data = {};
+    for (const node of composerEl.querySelectorAll("[id]")) {
+      if (node.tagName === "TEXTAREA" || node.tagName === "SELECT") data[node.id] = node.value;
+      else if (node.tagName === "INPUT" && node.type !== "radio" && node.type !== "checkbox") data[node.id] = node.value;
+    }
+    return data;
+  }
+  function seatSignature() {
+    return JSON.stringify(seatSources().map((s) => [seatInt(s && s.seat), s && s.name, s && s.alive !== false]));
+  }
   function renderComposer() {
     if (destroyed) return;
+    composerSeatSig = seatSignature();
+    const saved = snapshotComposer();
     clear(composerEl);
     const pending = waiting.filter((w) => w.kind === "reply" || w.kind === "answer");
     if (pending.length) {
       composerEl.appendChild(el("p", { class: "c-waiting-head" }, "Answer these first."));
-      for (const entry of pending) {
-        composerEl.appendChild(entry.kind === "reply" ? buildReplyCard(entry) : buildAnswerCard(entry));
-      }
-      return;
-    }
-    if (composerBlocked) {
-      composerEl.appendChild(el("p", { class: "c-status" }, "Waiting for an answer."));
-      return;
-    }
-    if (mySeat === null) {
+      for (const entry of pending) composerEl.appendChild(entry.kind === "reply" ? buildReplyCard(entry) : buildAnswerCard(entry));
+    } else if (mySeat === null) {
       composerEl.appendChild(el("p", { class: "c-status" }, "You are watching this game. You cannot write."));
-      return;
-    }
-    if (waiting.some((w) => w.kind === "turn") || myTurnNow() || waiting.length === 0 && !isInt(game.turn && game.turn.seat) && !isInt(currentBoard && currentBoard.turn)) {
+    } else if (canWrite()) {
       composerEl.appendChild(buildMessageForm());
-      composerEl.appendChild(buildOfferForm({ heading: "Make an offer" }));
-      return;
+    } else {
+      composerEl.appendChild(el("p", { class: "c-status" }, "Not your turn. You can write when it is your turn."));
     }
-    composerEl.appendChild(el("p", { class: "c-status" }, "Not your turn. You can write when it is your turn."));
+    for (const [id, value] of Object.entries(saved)) {
+      const node = composerEl.querySelector(`#${CSS.escape(id)}`);
+      if (node && node.value !== value) { node.value = value; autoGrow(node); }
+    }
+    const msg = composerEl.querySelector("#c-msg-text");
+    if (msg) autoGrow(msg);
+    renderList();
   }
 
   function compose(next) {
     if (destroyed) return;
-    composerBlocked = false;
     const list = Array.isArray(next) ? next : (next ? [next] : []);
-    waiting = [];
+    const parsed = [];
     for (const w of list) {
       if (!isObject(w)) continue;
-      if (w.kind === "turn") { waiting.push({ kind: "turn", seat: seatInt(w.seat) }); continue; }
+      if (w.kind === "turn") { parsed.push({ kind: "turn", seat: seatInt(w.seat) }); continue; }
       const id = seatInt(w.id);
       const stored = id !== null ? entriesByTalkId.get(id) : null;
       if (w.kind === "reply" || w.kind === "answer") {
-        waiting.push(stored ? { ...stored, kind: w.kind, id } : { kind: w.kind, id, from: null, to: mySeat, text: "", terms: null });
+        parsed.push(stored ? { ...stored, kind: w.kind, id } : { kind: w.kind, id, from: null, to: mySeat, text: "", terms: null });
       } else if (w.kind === "message" || w.kind === "offer") {
         const entry = stored || w;
-        waiting.push({ ...entry, kind: w.kind === "message" ? "reply" : "answer", id: id ?? entry.id });
+        parsed.push({ ...entry, kind: w.kind === "message" ? "reply" : "answer", id: id ?? entry.id });
       }
     }
+    waiting = parsed;
+    if (offerOpen && (waiting.some((w) => w.kind === "reply" || w.kind === "answer") || mySeat === null || !canWrite())) closeOfferPanel(true);
     // the same question again: nothing is drawn anew, or half-written words would be lost
-    const signature = JSON.stringify([waiting.map((w) => [w.kind, w.id, Boolean(w.terms || w.text)]), myTurnNow()]);
+    const category = waiting.some((w) => w.kind === "reply" || w.kind === "answer") ? "waiting"
+      : mySeat === null ? "watch" : canWrite() ? "write" : "noturn";
+    const signature = JSON.stringify([waiting.map((w) => [w.kind, w.id]), category]);
     if (signature === composerSignature && composerEl.firstChild) return;
     composerSignature = signature;
     renderComposer();
@@ -977,17 +1212,17 @@ export function createChat(container, options) {
   // ----- events and streams ---------------------------------------------------
   function flushSummary() {
     if (!pendingTurn.started && !pendingTurn.lines.length) return;
-    const round = pendingTurn.round, turnNo = pendingTurn.turn_no, seat = pendingTurn.seat;
-    const text = pendingTurn.lines.length
-      ? `Round ${round}, turn ${turnNo}: ${pendingTurn.lines.join(" ")}`
-      : `Round ${round}, turn ${turnNo}: ${seatName(seat)} played a turn.`;
+    const { round, turn_no: turnNo, seat } = pendingTurn;
+    if (pendingTurn.lines.length) {
+      const head = isInt(turnNo) ? `Round ${round}, turn ${turnNo}:` : `Round ${round}:`;
+      appendEntry({ kind: "summary", seat: null, round, turn_no: turnNo, text: `${head} ${pendingTurn.lines.join(" ")}` });
+    }
     pendingTurn = { started: false, turn_no: null, round: null, seat: null, lines: [] };
-    appendEntry({ kind: "summary", seat: null, round, turn_no: turnNo, text });
   }
   function noteImportant(e) {
-    try {
-      if (!important(e)) return;
-    } catch { return; }
+    if (!SUMMARY_TYPES.has(e.type)) return;
+    try { if (!important(e) && !["pact_ended", "eliminated", "black_death", "final_plague"].includes(e.type)) return; }
+    catch { return; }
     let line = "";
     try { line = describe(e, currentBoard ?? { world: game.world, seats: seatSources() }, seatNames()); } catch { line = ""; }
     if (typeof line === "string" && line.trim()) {
@@ -1019,6 +1254,7 @@ export function createChat(container, options) {
     const round = isInt(e.round) ? e.round : currentRound();
     const turnNo = isInt(e.turn_no) ? e.turn_no : null;
     const seat = seatInt(e.seat);
+    if (SUMMARY_TYPES.has(type)) noteImportant(e);
     switch (type) {
       case "turn_started":
         flushSummary();
@@ -1036,14 +1272,14 @@ export function createChat(container, options) {
         rememberTalk(data, "message");
         dropLiveDrafts(data.from, turnNo);
         appendEntry({ kind: "message", seat: seatInt(data.from), to: data.to === "all" ? "all" : seatInt(data.to),
-          visibility: data.to === "all" ? "Public" : "Private", round, turn_no: turnNo, no: e.no, text: str(data.text) });
+          visibility: data.to === "all" ? "Public" : "Private", round, turn_no: turnNo, no: e.no, id: seatInt(data.id), text: str(data.text) });
         break;
       case "reply": {
         const original = entriesByTalkId.get(seatInt(data.id));
         rememberTalk(data, "reply");
         waiting = waiting.filter((w) => w.id !== seatInt(data.id));
         dropLiveDrafts(data.from, turnNo);
-        appendEntry({ kind: "reply", seat: seatInt(data.from), to: seatInt(data.to),
+        appendEntry({ kind: "reply", seat: seatInt(data.from), to: seatInt(data.to), id: seatInt(data.id),
           visibility: original && original.public ? "Public" : "Private", round, turn_no: turnNo, no: e.no,
           text: typeof data.text === "string" ? data.text : null });
         renderComposer();
@@ -1053,7 +1289,7 @@ export function createChat(container, options) {
         rememberTalk(data, "offer");
         dropLiveDrafts(data.from, turnNo);
         appendEntry({ kind: "offer", seat: seatInt(data.from), to: seatInt(data.to), visibility: "Private",
-          round, turn_no: turnNo, no: e.no, terms: isObject(data.terms) ? data.terms : {}, text: typeof data.text === "string" ? data.text : "" });
+          round, turn_no: turnNo, no: e.no, id: seatInt(data.id), terms: isObject(data.terms) ? data.terms : {}, text: typeof data.text === "string" ? data.text : "" });
         break;
       case "answer":
         waiting = waiting.filter((w) => w.id !== seatInt(data.id));
@@ -1061,19 +1297,27 @@ export function createChat(container, options) {
         appendEntry({ kind: "answer", seat: seatInt(data.from), to: seatInt(data.to), visibility: "Private",
           round, turn_no: turnNo, no: e.no, answer: typeof data.answer === "string" ? data.answer : "",
           text: typeof data.text === "string" ? data.text : "" });
-        composerBlocked = false;
         renderComposer();
         break;
-      case "talked":
-        appendEntry({ kind: "talked", seat: seatInt(data.from), to: seatInt(data.to), visibility: "Private",
-          round, turn_no: turnNo, no: e.no });
+      case "talked": {
+        const from = seatInt(data.from), to = seatInt(data.to);
+        const last = entries[entries.length - 1];
+        if (last && last.kind === "talked" && ((last.seat === from && seatInt(last.to) === to) || (last.seat === to && seatInt(last.to) === from))) {
+          last.count = (last.count || 1) + 1;
+          const body = last._node && last._node.querySelector(".c-text");
+          if (body) body.textContent = talkedText(last);
+          return;
+        }
+        appendEntry({ kind: "talked", seat: from, to, visibility: "Private", round, turn_no: turnNo, no: e.no });
         break;
+      }
       case "pact_signed": {
         const terms = isObject(data.terms) ? data.terms : {};
         const pact = { id: seatInt(data.pact_id), a: seatInt(data.a), b: seatInt(data.b), terms,
           signed_round: round, last_round: isInt(data.last_round) ? data.last_round : (isInt(terms.rounds) && isInt(round) ? round + terms.rounds : null),
           status: "active", broken_by: null };
         if (pact.id !== null) pactById.set(pact.id, pact);
+        updatePactsTabLabel();
         appendEntry({ kind: "pact_signed", seat: seatInt(data.a), a: pact.a, b: pact.b, terms,
           last_round: pact.last_round, round, turn_no: turnNo, no: e.no });
         break;
@@ -1082,6 +1326,7 @@ export function createChat(container, options) {
         const existing = seatInt(data.pact_id) !== null ? pactById.get(seatInt(data.pact_id)) : null;
         const terms = isObject(data.terms) ? data.terms : (existing && existing.terms) || {};
         if (existing) { existing.status = "broken"; existing.broken_by = seatInt(data.by); }
+        updatePactsTabLabel();
         appendEntry({ kind: "pact_broken", seat: seatInt(data.by), to: seatInt(data.victim),
           a: seatInt(data.by), b: seatInt(data.victim), terms, why: typeof data.why === "string" ? data.why : "",
           round, turn_no: turnNo, no: e.no });
@@ -1090,6 +1335,7 @@ export function createChat(container, options) {
       case "pact_ended": {
         const existing = seatInt(data.pact_id) !== null ? pactById.get(seatInt(data.pact_id)) : null;
         if (existing) { existing.status = "ended"; existing.reason = typeof data.reason === "string" ? data.reason : ""; existing.kept = idList(data.kept); }
+        updatePactsTabLabel();
         appendEntry({ kind: "pact_ended", seat: null, a: existing ? existing.a : null, b: existing ? existing.b : null,
           why: typeof data.reason === "string" ? data.reason : "", round, turn_no: turnNo, no: e.no });
         break;
@@ -1098,7 +1344,7 @@ export function createChat(container, options) {
         appendEntry({ kind: "pact_conflict", seat, round, turn_no: turnNo, no: e.no });
         break;
       default:
-        noteImportant(e);
+        break;
     }
   }
 
@@ -1126,6 +1372,7 @@ export function createChat(container, options) {
     if (entry._node) {
       const body = entry._node.querySelector(".c-text");
       if (body) body.textContent = entry.text;
+      if (entry.kind === "thinking") thoughtMoreButton(entry._node, entry);
     }
   }
   function text(p) { streamText(p, "text"); }
@@ -1145,6 +1392,7 @@ export function createChat(container, options) {
     if (destroyed || !isObject(board)) return;
     currentBoard = board;
     if (Array.isArray(board.seats) && board.seats.length !== tabSeatCount) buildTabs();
+    else updatePactsTabLabel();
     const pacts = board.pacts instanceof Map ? Array.from(board.pacts.values())
       : Array.isArray(board.pacts) ? board.pacts
       : isObject(board.pacts) ? Object.values(board.pacts) : [];
@@ -1162,13 +1410,17 @@ export function createChat(container, options) {
         reason: typeof pact.reason === "string" ? pact.reason : (existing ? existing.reason : ""),
       });
     }
+    if (pacts.length) updatePactsTabLabel();
     if (activeTab === "pacts") renderPactsList();
+    // A player died or a name changed: the composer recipient list must follow.
+    if (composerEl.firstChild && seatSignature() !== composerSeatSig) renderComposer();
   }
   function setOpen(minds) {
     if (destroyed) return;
     const next = !!minds;
     if (next === mindsOpen) return;
     mindsOpen = next;
+    toolbarEl.hidden = !mindsOpen;
     renderList();
     if (following) scrollToBottom();
   }
@@ -1187,6 +1439,7 @@ export function createChat(container, options) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    if (followFrame) cancelAnimationFrame(followFrame);
     if (root.parentNode) root.remove();
   }
   return { event, text, thinking, diary, setBoard, setOpen, compose, destroy };

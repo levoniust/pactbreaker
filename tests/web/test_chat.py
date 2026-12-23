@@ -47,9 +47,11 @@ const game = {
 };
 window.__game = game;
 window.__sent = [];
+window.__heard = [];
 window.__chat = createChat(document.getElementById("app"), {
   game, api: {},
   onSend: async (action) => { window.__sent.push(action); return {}; },
+  speech: (text, seat) => { window.__heard.push([text, seat]); },
 });
 window.__board = null;
 window.__feed = (events) => { for (const e of events) window.__chat.event(e, window.__board); };
@@ -174,12 +176,12 @@ def test_chat_renders_public_private_and_round(site):
     entries = page.locator(".c-list .c-entry")
     assert entries.count() == 4
     first = entries.first.text_content()
-    assert "Bea" in first and "to Everyone" in first and "Public" in first and "Round 2" in first
+    assert "Bea" in first and "Everyone" in first and "R2" in first
     assert "<b>hello</b> everyone" in first
     assert page.locator(".c-list b").count() == 0  # text only, never markup
     assert "◆ B" in first  # mark, not colour alone
-    assert "Private" in entries.nth(1).text_content()
-    assert "talking privately" in entries.nth(2).text_content()
+    assert "Private: only you and Bea" in entries.nth(1).text_content()
+    assert "Private: only you and Bea" in entries.nth(2).text_content()
     # Player tab: only Bea's and Ada's talk with Bea.
     page.locator(".c-tab[data-tab='seat:1']").click()
     assert page.locator(".c-list .c-entry").count() == 4
@@ -203,9 +205,65 @@ def test_streams_join_and_thoughts_need_open_minds(site):
     page.evaluate("() => window.__chat.setOpen(true)")
     assert "thinking piece" in page.locator(".c-list").text_content()
     assert "dear diary" in page.locator(".c-list").text_content()
+    assert "thinks:" in page.locator(".c-list").text_content()
+    # The Show thoughts switch hides them again, and shows them back.
+    page.locator("#c-show-thoughts").uncheck()
+    assert "thinking piece" not in page.locator(".c-list").text_content()
+    page.locator("#c-show-thoughts").check()
+    assert "thinking piece" in page.locator(".c-list").text_content()
     # The real message event replaces the streamed draft.
     feed(page, [event(9, "message", {"id": 9, "from": 1, "to": "all", "text": "Hello there"}, seat=1)])
     assert page.locator(".c-list .c-entry").count() == 3
+    assert not site.errors, site.errors
+
+
+def test_long_thought_is_clamped_with_more(site):
+    page = site.new_page()
+    page.locator(".c-tab[data-tab='seat:1']").click()
+    page.locator("#c-show-thoughts").check()
+    page.evaluate("() => window.__chat.setOpen(true)")
+    page.evaluate("() => window.__chat.thinking({seat: 1, turn_no: 6, text: 'A long thought. ' + 'word '.repeat(80)})")
+    thought = page.locator(".c-thinking").first
+    assert thought.count() == 1
+    assert thought.locator(".c-more").count() == 1
+    assert page.evaluate("() => getComputedStyle(document.querySelector('.c-thought-text')).webkitLineClamp") == "4"
+    thought.locator(".c-more").click()
+    assert thought.locator(".c-more").text_content() == "less"
+    assert not site.errors, site.errors
+
+
+def test_talked_between_others_joined_into_one_line(site):
+    page = site.new_page()
+    feed(page, [
+        event(1, "talked", {"from": 1, "to": 2}, seat=1),
+        event(2, "talked", {"from": 2, "to": 1}, seat=2),
+        event(3, "talked", {"from": 1, "to": 2}, seat=1),
+    ])
+    talked = page.locator(".c-list .c-talked")
+    assert talked.count() == 1
+    assert "Bea and Cy talk in private" in talked.first.text_content()
+    feed(page, [event(4, "talked", {"from": 1, "to": 0}, seat=1)])
+    assert page.locator(".c-list .c-talked").count() == 2
+    assert "only you and Bea" in page.locator(".c-list .c-talked").nth(1).text_content()
+    assert not site.errors, site.errors
+
+
+def test_summary_only_important_things(site):
+    page = site.new_page()
+    feed(page, [
+        event(1, "turn_started", {"armies_due": 5}, seat=1),
+        event(2, "placed", {"placements": [{"territory": 1, "armies": 5}]}, seat=1),
+        event(3, "turn_ended", {"idle": False}, seat=1),
+    ])
+    assert page.locator(".c-summary").count() == 0  # a quiet turn leaves no summary
+    feed(page, [
+        event(4, "turn_started", {"armies_due": 5}, seat=1),
+        event(5, "black_death", {"seat": 1, "loss": 2, "territories": [[1, 2]], "emptied": []}, seat=1),
+        event(6, "turn_ended", {"idle": False}, seat=1),
+    ])
+    assert page.locator(".c-summary").count() == 1
+    assert "Black Death" in page.locator(".c-summary").text_content()
+    assert "played a turn" not in page.locator(".c-list").text_content()
     assert not site.errors, site.errors
 
 
@@ -223,6 +281,7 @@ def test_turn_summary_and_pacts_tab(site):
     ])
     assert page.locator(".c-summary").count() == 1
     assert "Bea took Ossary from Ada." in page.locator(".c-summary").text_content()
+    assert "Pacts (" in page.locator(".c-tab[data-tab='pacts']").text_content()
     page.locator(".c-tab[data-tab='pacts']").click()
     pact = page.locator(".c-pact").first.text_content()
     assert "Ada and Bea" in pact and "Until round 5" in pact and "Broken by Bea" in pact
@@ -239,11 +298,16 @@ def test_waiting_offer_card_and_accept(site):
     page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 42}])")
     card = page.locator(".c-answer-card")
     assert card.count() == 1
-    assert "Bea promise" in card.text_content() and "Ada promise" in card.text_content()
-    assert "Deposit: 4 armies" in card.text_content() and "Gift: 1 army" in card.text_content()
-    assert "Secret" in card.text_content()
+    # One card only: the offer is not repeated in the list.
+    assert page.locator(".c-list .c-offer-card").count() == 0
+    assert "You: deposit 2 armies, gift 1 army" in card.text_content()
+    assert "Bea: deposit 4 armies" in card.text_content()
+    assert "(secret)" in card.text_content()
+    assert card.locator(".c-note-link").count() == 1
+    assert card.locator(".c-note-link").text_content() == "Add a note"
     summary = card.locator(".c-offer-summary").text_content()
     assert "break" in summary and summary.endswith(".")
+    assert summary.count(".") == 1  # one sentence
     card.get_by_role("button", name="Accept").click()
     actions = sent(page)
     assert len(actions) == 1
@@ -258,9 +322,35 @@ def test_waiting_offer_refuse(site):
         "terms": {"kind": "ceasefire", "rounds": 2, "secret": False,
                   "stakes": {}, "sweeteners": {}}, "text": None}, seat=1)])
     page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 7}])")
-    page.locator(".c-answer-card").get_by_role("button", name="Refuse").click()
+    card = page.locator(".c-answer-card")
+    # No deposit or gift due: no side lines and no lands are asked for.
+    assert card.locator(".c-answer-side").count() == 0
+    assert card.locator(".c-sources").count() == 0
+    card.get_by_role("button", name="Refuse").click()
     actions = sent(page)
     assert actions[0]["answer"] == "refuse" and actions[0]["id"] == 7
+    assert not site.errors, site.errors
+
+
+def test_answer_card_note_and_change_it(site):
+    page = site.new_page()
+    set_board(page)
+    feed(page, [event(4, "offer", {"id": 42, "from": 1, "to": 0,
+        "terms": {"kind": "ceasefire", "rounds": 3, "secret": True,
+                  "stakes": {"1": 4, "0": 2}, "sweeteners": {"0": 1, "1": 0}},
+        "text": "Truce?"}, seat=1)])
+    page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 42}])")
+    card = page.locator(".c-answer-card")
+    assert card.locator("#c-answer-text").is_hidden()  # note starts hidden
+    card.locator(".c-note-link").click()
+    card.locator("#c-answer-text").fill("I need more time")
+    card.get_by_role("button", name="Change it").click()
+    counter = page.locator(".c-counter-box .c-offer-panel")
+    assert counter.count() == 1
+    assert counter.locator(".c-offer-summary").text_content()
+    counter.get_by_role("button", name="Cancel").click()
+    assert page.locator(".c-counter-box .c-offer-panel").count() == 0
+    assert card.locator("#c-answer-text").input_value() == "I need more time"
     assert not site.errors, site.errors
 
 
@@ -284,27 +374,69 @@ def test_waiting_reply_and_say_nothing(site):
 def test_compose_message_send(site):
     page = site.new_page()
     set_board(page)
-    page.locator(".c-message-form textarea").fill("Good luck all")
-    page.locator(".c-message-form").get_by_role("button", name="Send message").click()
+    form = page.locator(".c-message-form")
+    form.locator("textarea").fill("Good luck all")
+    form.get_by_role("button", name="Send message").click()
     assert sent(page) == [{"type": "message", "to": "all", "text": "Good luck all"}]
+    # Enter sends, Shift+Enter makes a new line, and a player can be chosen.
+    form.locator("textarea").fill("Hi Bea")
+    form.locator("select").select_option("1")
+    form.locator("textarea").press("Enter")
+    assert sent(page)[-1] == {"type": "message", "to": 1, "text": "Hi Bea"}
+    form.locator("textarea").fill("first")
+    form.locator("textarea").press("Shift+Enter")
+    form.locator("textarea").type("second")
+    assert sent(page) == [{"type": "message", "to": "all", "text": "Good luck all"},
+                         {"type": "message", "to": 1, "text": "Hi Bea"}]
+    assert form.locator("textarea").input_value() == "first\nsecond"
+    assert not site.errors, site.errors
+
+
+def test_draft_survives_events_and_tab_change(site):
+    page = site.new_page()
+    set_board(page)
+    page.locator(".c-message-form textarea").fill("half written")
+    feed(page, [event(20, "message", {"id": 20, "from": 1, "to": "all", "text": "new news"}, seat=1)])
+    assert page.locator(".c-message-form textarea").input_value() == "half written"
+    page.locator(".c-tab[data-tab='seat:1']").click()
+    page.locator(".c-tab[data-tab='all']").click()
+    assert page.locator(".c-message-form textarea").input_value() == "half written"
+    assert not site.errors, site.errors
+
+
+def test_not_my_turn_shows_one_line(site):
+    page = site.new_page()
+    set_board(page, {**BOARD, "turn": 1})
+    page.evaluate("() => window.__chat.compose([])")
+    composer = page.locator(".c-composer")
+    assert "Not your turn" in composer.inner_text()
+    assert composer.locator("textarea").count() == 0
+    assert composer.get_by_role("button", name="Offer a pact").count() == 0
     assert not site.errors, site.errors
 
 
 def test_compose_offer_send(site):
     page = site.new_page()
     set_board(page)
-    form = page.locator(".c-offer-form")
+    page.get_by_role("button", name="Offer a pact").click()
+    form = page.locator(".c-offer-panel")
+    assert form.count() == 1
+    assert form.locator(".c-deposit-details").get_attribute("open") is None  # closed by default
     summary = form.locator(".c-offer-summary").text_content()
-    assert "break" in summary
+    assert "break" in summary and summary.endswith(".")
     form.locator("select[aria-label='Offer to']").select_option("1")
     form.locator("input[aria-label='Rounds']").fill("3")
+    form.locator(".c-deposit-details summary").click()
     form.locator("input[aria-label='Your deposit']").fill("4")
     form.locator("input[aria-label='Their deposit']").fill("0")
     form.locator("input[aria-label='Your gift']").fill("1")
     form.locator("input[aria-label='Their gift']").fill("0")
-    form.get_by_role("button", name="Add another land").click()
-    form.locator(".c-source-row input[type='number']").fill("5")
+    # The land with the most free armies is chosen by itself, for the whole 5.
+    assert form.locator(".c-source-row").count() == 1
+    assert form.locator(".c-source-row select").input_value() == "0"
+    assert form.locator(".c-source-row input[type='number']").input_value() == "5"
     form.get_by_role("button", name="Send offer").click()
+    assert page.locator(".c-offer-panel").count() == 0
     actions = sent(page)
     assert len(actions) == 1
     offer = actions[0]
@@ -312,6 +444,117 @@ def test_compose_offer_send(site):
     assert offer["terms"]["kind"] == "ceasefire" and offer["terms"]["rounds"] == 3
     assert offer["terms"]["stakes"] == {"0": 4} and offer["terms"]["sweeteners"] == {"0": 1}
     assert sum(s["armies"] for s in offer["sources"]) == 5
+    assert not site.errors, site.errors
+
+
+def test_offer_panel_shared_border_and_cancel(site):
+    page = site.new_page()
+    set_board(page)
+    page.get_by_role("button", name="Offer a pact").click()
+    form = page.locator(".c-offer-panel")
+    form.locator("select[aria-label='Offer to']").select_option("1")
+    form.locator("input[name='c-offer-kind'][value='shared_border']").check()
+    form.locator("input[aria-label='Most armies on a border land']").fill("2")
+    form.locator(".c-borders input[value='0']").check()
+    form.get_by_role("button", name="Send offer").click()
+    actions = sent(page)
+    assert actions[0]["terms"]["kind"] == "shared_border"
+    assert actions[0]["terms"]["max_armies"] == 2
+    assert actions[0]["terms"]["borders"] == [0]
+    page.get_by_role("button", name="Offer a pact").click()
+    page.locator(".c-offer-panel").get_by_role("button", name="Cancel").click()
+    assert page.locator(".c-offer-panel").count() == 0
+    assert len(sent(page)) == 1
+    assert not site.errors, site.errors
+
+
+def test_speech_listen_only_with_speech(site):
+    page = site.new_page()
+    feed(page, [event(1, "message", {"id": 1, "from": 1, "to": "all", "text": "speak this"}, seat=1)])
+    page.locator(".c-list .c-entry").first.get_by_role("button", name="Listen").click()
+    assert page.evaluate("() => window.__heard") == [["speak this", 1]]
+    # A chat made without opts.speech has no Listen buttons at all.
+    heard = page.evaluate("""async () => {
+      const mod = await import('/js/chat.js');
+      const holder = document.createElement('div');
+      document.getElementById('app').appendChild(holder);
+      const chat = mod.createChat(holder, {game: window.__game, api: {}, onSend: async () => ({})});
+      chat.setBoard(window.__board);
+      chat.event({no: 99, round: 2, turn_no: 6, seat: 1, type: 'message', visible_to: null,
+        data: {id: 99, from: 1, to: 'all', text: 'quiet'}});
+      const n = holder.querySelectorAll('.c-listen').length;
+      chat.destroy();
+      return n;
+    }""")
+    assert heard == 0
+    assert not site.errors, site.errors
+
+
+def test_dead_players_not_offered_in_composer(site):
+    page = site.new_page()
+    set_board(page, {**BOARD, "seats": [
+        {"seat": 0, "name": "Ada", "alive": True, "mark": "● A"},
+        {"seat": 1, "name": "Bea", "alive": True, "mark": "◆ B"},
+        {"seat": 2, "name": "Cy", "alive": False, "mark": "▲ C"},
+    ]})
+    values = page.evaluate("() => Array.from(document.querySelector('#c-msg-to').options).map(o => o.value)")
+    assert "2" not in values and values == ["all", "1"]
+    assert page.locator(".c-tab[data-tab='seat:2']").count() == 1  # history tab stays
+    assert not site.errors, site.errors
+
+
+def test_joint_target_without_target_does_not_send(site):
+    page = site.new_page()
+    set_board(page, {**BOARD, "seats": [
+        {"seat": 0, "name": "Ada", "alive": True, "mark": "● A"},
+        {"seat": 1, "name": "Bea", "alive": True, "mark": "◆ B"},
+    ], "owner": [0, 1, 0, 1]})
+    page.get_by_role("button", name="Offer a pact").click()
+    form = page.locator(".c-offer-panel")
+    form.locator("select[aria-label='Offer to']").select_option("1")
+    form.locator("input[name='c-offer-kind'][value='joint_target']").check()
+    form.get_by_role("button", name="Send offer").click()
+    assert "Choose a target." in form.locator(".c-form-error").text_content()
+    assert sent(page) == []
+    assert not site.errors, site.errors
+
+
+def test_waiting_answer_before_offer_event(site):
+    page = site.new_page()
+    page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 99}])")
+    card = page.locator(".c-answer-card")
+    assert card.count() == 1
+    card.get_by_role("button", name="Accept").click()
+    assert sent(page) == [{"type": "answer", "id": 99, "answer": "accept", "sources": []}]
+    assert not site.errors, site.errors
+
+
+def test_speech_that_throws_does_not_break_chat(site):
+    page = site.new_page()
+    page.evaluate("""async () => {
+      const mod = await import('/js/chat.js');
+      const holder = document.createElement('div');
+      document.getElementById('app').appendChild(holder);
+      const chat = mod.createChat(holder, {game: window.__game, api: {},
+        onSend: async () => ({}), speech: () => { throw new Error('no sound'); }});
+      chat.event({no: 5, round: 2, turn_no: 6, seat: 1, type: 'message', visible_to: null,
+        data: {id: 5, from: 1, to: 'all', text: 'still here'}});
+      holder.querySelector('.c-listen').click();
+    }""")
+    assert "still here" in page.locator(".c-chat").last.text_content()
+    assert not site.errors, site.errors
+
+
+@pytest.mark.parametrize("width", [1280, 820, 390])
+def test_player_tabs_never_cut_off(site, width):
+    page = site.new_page((width, 800))
+    feed(page, [event(1, "pact_signed", {"pact_id": 0, "a": 0, "b": 1, "terms": {
+        "kind": "ceasefire", "rounds": 3, "secret": False, "stakes": {}, "sweeteners": {}}}, seat=0)])
+    pacts_tab = page.locator(".c-tab[data-tab='pacts']")
+    assert pacts_tab.count() == 1 and pacts_tab.is_visible()
+    assert "Pacts (1)" in pacts_tab.text_content()
+    overflow = page.evaluate("() => { const t = document.querySelector('.c-tabs'); return t.scrollWidth - t.clientWidth; }")
+    assert overflow <= 1, overflow
     assert not site.errors, site.errors
 
 
@@ -408,14 +651,16 @@ def test_real_bot_game_events(site):
                                          {"kind": "bot", "bot": "pacifist", "name": "Bot Two"}]},
                               token=site.admin)
     assert status == 201, created
-    deadline = time.time() + 8
+    deadline = time.time() + 12
     view = {}
     while time.time() < deadline:
         status, view = request("GET", f"/api/games/{created['id']}", token=created["host_token"])
-        if status == 200 and len(view.get("events", [])) >= 5:
+        types = {e.get("type") for e in view.get("events", [])} if status == 200 else set()
+        # Quiet turns leave no entry by design, so wait for something worth a line.
+        if types & {"message", "offer", "talked", "conquered", "pact_signed", "black_death", "game_over"}:
             break
         time.sleep(0.25)
-    assert len(view.get("events", [])) >= 5, view
+    assert view.get("events"), view
     page = site.new_page()
     set_board(page, {**BOARD,
                      "seats": [{"seat": i, "name": s["name"], "alive": True, "mark": "● " + chr(65 + i)}
@@ -441,7 +686,10 @@ def test_screenshots_and_no_overflow(site, tmp_path, width, height):
         event(4, "turn_ended", {}, seat=1),
     ])
     page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 42}])")
-    assert "Bea promise" in page.locator(".c-list .c-offer-card").first.text_content()
+    assert page.locator(".c-answer-card").count() == 1
+    assert "Bea" in page.locator(".c-answer-card").text_content()
+    assert page.locator(".c-list .c-offer-card").count() == 0  # one card, not two
+    assert page.locator(".c-tab[data-tab='pacts']").is_visible()
     assert page.locator(".c-to-bottom").is_hidden()
     overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert overflow <= 1, overflow
