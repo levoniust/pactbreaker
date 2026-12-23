@@ -580,6 +580,7 @@ export function createChat(container, options) {
     if (tab === "pacts") return false;
     if (entry.kind === "offer" && isInt(entry.id) && waitingAnswerIds().has(entry.id)) return false;
     if (tab === "all") {
+      if (entry.kind === "diary") return mindsOpen && showThoughts; // the short notes; the long thinking has the player's tab
       return ["message", "reply", "offer", "answer", "talked", "pact_signed", "pact_broken", "pact_ended",
         "pact_conflict", "summary", "game_over", "live"].includes(entry.kind);
     }
