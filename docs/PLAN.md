@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 8, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 9, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -38,7 +38,8 @@ Not in the first version: online play, sound, 3D, phone app, trained AI models.
 
 - The screen shows which model plays each seat.
 - Default: 4 players on a random map of 24 territories, grouped into 5 regions *(tune)*.
-- Territories are dealt out evenly. Everyone starts with the same number of armies, plus the small
+- Territories are dealt out evenly. Leftovers start empty and belong to nobody. Every player needs at least 3, so small maps
+  limit the number of players. Everyone starts with the same number of armies, plus the small
   turn-order correction described below.
 
 ### A turn
@@ -107,6 +108,14 @@ A pact is an official deal that the game records. It has two parts: the promise 
 - **Shared border:** both keep at most N armies on a chosen border.
 - **Joint target:** both promise to attack the same player within a number of rounds.
 
+A pact is always between two players; three allies need three pacts. Both sides also agree whether it is **public or
+secret**. With a secret pact, others may still notice staked armies leaving the board, but are not told why.
+
+**When it counts as broken**
+- Ceasefire: at the first attack on the partner.
+- Shared border: if you have more than N armies there at the end of your own turn.
+- Joint target: if you made no real try against the target before the deadline (same meaning as under Black Death).
+
 **What backs it.** The players negotiate this themselves, every time:
 - **Handshake:** nothing but public reputation.
 - **Stake:** armies put up as security. You get them back if you keep the pact. If you break it, they go to the player
@@ -138,9 +147,9 @@ A punishment for players who sit still. It keeps the game moving and puts pressu
 
 - A turn is **idle** when the player neither takes nor really tries to take a new territory. A real try is one of these:
   - the territory is taken,
-  - at least 3 armies are lost trying,
-  - the attacking territory loses at least half of its armies, or is down to its last one. *Proposed limit:* this one only
-    counts if the player had no larger army that could have attacked. Otherwise losing 1 army from a territory of 2 would
+  - at least 3 armies are lost trying, added up over the turn,
+  - the attacking territory loses at least half of its armies, or is down to its last one. This one only
+    counts if the player had no larger army that could have attacked, also counting attacks that a pact forbids. Otherwise losing 1 army from a territory of 2 would
     always be enough.
 - At the end of the **second idle turn in a row**, the Black Death starts: that player loses **2 armies**, picked at random.
 - It **never takes the last army of a territory** while the player still has a territory with more than one. Only when
@@ -162,11 +171,16 @@ Example for one player:
 | 5 | Nothing | 0 |
 | 6 | Nothing | 8 |
 
+- **The Final Plague** *(proposed)*: two friendly players can still trade small losses forever, because they receive more
+  armies than a real try costs. So from a chosen round on, the Black Death hits **every** player at the end of each turn,
+  whatever they do, and doubles each round until one player is left. This guarantees an end. The round depends on the map
+  size and is announced from the start.
 - Being blocked in by your own pacts is no excuse: break a pact, agree to end it, or pay.
 - Staking armies does not lower the number lost. The full number comes from the armies on the board.
 - Everyone sees each player's idle count and next loss. LLMs get it as a fact with every turn.
 - A person whose time runs out counts as idle. A paused or saved game does not.
-- Settings: on or off, idle turns allowed (2), first loss (2), growth (x2). A theme may rename it.
+- Settings: on or off, idle turns allowed (2), first loss (2), growth (x2), round of the Final Plague. With last one standing, the Final Plague
+  or a round limit must be on. A theme may rename it.
 
 ### Winning *(tune)*
 - **One winner only.** Allies cannot share a victory, so every alliance has to end.
@@ -358,7 +372,7 @@ ring, two fronts), symmetry.
 | Players | Number of seats, person / LLM / bot per seat, model per seat, personality, turn order |
 | World | Everything in section 6, or a world code |
 | Armies | Starting armies, minimum reinforcements, territory divisor, region bonus, escalation start and speed |
-| Black Death | On or off, idle turns allowed, first loss, growth |
+| Black Death | On or off, idle turns allowed, first loss, growth, round of the Final Plague |
 | Combat | Dice counts, who wins ties, show odds or not |
 | Politics | Messages per turn, message length, pact types, secret pacts, stakes and sweeteners (on/off, maximum), public record |
 | Information | Full view (default) or fog of war, Open minds |
@@ -469,7 +483,9 @@ appear or vanish, every territory has one owner or is empty, and the game always
 | Two browsers on the same seat | One consistent result |
 | Search logs, saves and server answers for API keys | None found |
 
-Large test runs use the simple bots because they are fast and free. LLM games are for behaviour and speed.
+Large test runs use the simple bots because they are fast and free. LLM games are for behaviour and speed. The LLM games
+required in A3 and A4 use small maps, few players and little thinking; at full length they would take weeks. A few
+full-length games at xhigh come on top.
 
 ## 10. Risks
 
@@ -479,7 +495,7 @@ Large test runs use the simple bots because they are fast and free. LLM games ar
 | **AIs are too nice** and never betray | By default that is a result worth seeing, not a fault. Players who want more drama choose personalities |
 | **AIs play badly** on the map | Give them calculated facts (odds, threats, regions nearly completed). If needed, a bot suggests 3 plans and the LLM chooses |
 | **Everyone gangs up on the human** | The AIs are not told which seat is human, and we measure who gets attacked |
-| **Games never end**, mainly with last one standing and LLMs that prefer peace | The Black Death. A1 and A2 test it with bots that never attack and bots that only make token attacks |
+| **Games never end**, mainly with last one standing and LLMs that prefer peace | The Black Death, and the Final Plague as a guarantee. A1 and A2 test it with bots that never attack and bots that only make token attacks |
 | **Scope grows** | New ideas go to C3 first and never into the current phase |
 
 ## 11. Earlier work and licences
