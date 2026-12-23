@@ -807,7 +807,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # a cloud seat without a limit, a model or effort that does not exist: a clean 400 before anything is saved
         budget = self._budget_for(seats, cloud_requests)
         runner_seats = self._resolve_models(seats, budget)  # resolved once, passed to _register
-        world_code = self._opt_str(body, "world_code", maximum=200)
+        world_code = self._opt_str(body, "world_code", maximum=2000)  # all settings changed: about 600
         open_minds = self._opt_bool(body, "open_minds")
         world = generate_world(settings, world_code)
         dice = SecretDice.fresh()

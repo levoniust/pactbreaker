@@ -12,6 +12,7 @@ JSON data (or a JSON-quoted string), never as a raw instruction.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 KINDS = ("placement", "talk", "turn", "attack", "move", "reply", "answer")
@@ -532,21 +533,34 @@ MAX_DEPTH = 20
 MAX_CANDIDATES = 100
 
 
+_THINK_OR_JSON = re.compile(r'<think(?:ing)?\b|\\.|["{}\[\]]', re.IGNORECASE | re.DOTALL)
+_THINK_END = re.compile(r"</think(?:ing)?\s*>", re.IGNORECASE)
+
+
 def _strip_think(text: str) -> str:
-    """Drop everything inside <think>...</think> (an unclosed tag drops the rest)."""
+    """Drop everything inside <think>...</think> or <thinking>...</thinking> (an unclosed tag drops the rest).
+    Inside a text of the JSON answer the same letters are only words."""
     out: list[str] = []
-    lower = text.lower()
-    i = 0
-    while True:
-        start = lower.find("<think", i)
-        if start == -1:
-            out.append(text[i:])
-            return "".join(out)
-        end = lower.find("</think>", start)
-        out.append(text[i:start])
-        if end == -1:
-            return "".join(out)
-        i = end + len("</think>")
+    kept = at = depth = 0
+    in_string = False
+    while match := _THINK_OR_JSON.search(text, at):
+        token, at = match.group(), match.end()
+        if token[0] == "<":
+            if in_string:
+                continue
+            out.append(text[kept:match.start()])
+            end = _THINK_END.search(text, at)
+            if end is None:
+                return "".join(out)
+            kept = at = end.end()
+        elif token == '"':
+            in_string = depth > 0 and not in_string  # quotes in the words around the answer mean nothing
+        elif not in_string and token in "{[":
+            depth += 1
+        elif not in_string and token in "}]":
+            depth = max(0, depth - 1)
+    out.append(text[kept:])
+    return "".join(out)
 
 
 def _reject_constant(name: str) -> None:
