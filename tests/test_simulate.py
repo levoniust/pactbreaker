@@ -181,22 +181,31 @@ def test_check_invariants_rejects_owner_and_structure_breaks():
         assert_check(make_state(), make_state(owner=(0, 1), armies=(0, 3)), [])
 
 
-def test_check_invariants_handles_pact_broken_collected_or_not():
-    terms = {"kind": "ceasefire", "rounds": 3, "stakes": {}, "sweeteners": {}}
-    uncollected = Pact(id=0, a=0, b=1, terms=terms, signed_round=1, last_round=4,
-                       stakes={0: [[0, 2]], 1: [[2, 1]]}, sweeteners={0: [[1, 1]]})
-    assert_check(make_state(owner=(0, 0, 1), armies=(4, 3, 2), n=3, pacts=[uncollected]),
-                 make_state(owner=(0, 0, 1), armies=(2, 2, 2), n=3, pacts=[uncollected]),
-                 [event("pact_broken", {"pact_id": 0, "by": 0, "victim": 1, "terms": terms, "why": "attack"})])
-    collected = copy.deepcopy(uncollected)
-    collected.collected = True
-    assert_check(make_state(owner=(0, 0, 1), armies=(4, 3, 2), n=3, pacts=[collected]),
-                 make_state(owner=(0, 0, 1), armies=(4, 3, 2), n=3, pacts=[collected]),
-                 [event("pact_broken", {"pact_id": 0, "by": 0, "victim": 1, "terms": terms, "why": "attack"})])
-    with pytest.raises(AssertionError):
-        assert_check(make_state(owner=(0, 0, 1), armies=(4, 3, 2), n=3, pacts=[uncollected]),
-                     make_state(owner=(0, 0, 1), armies=(4, 3, 2), n=3, pacts=[uncollected]),
-                     [event("pact_broken", {"pact_id": 0, "by": 0, "victim": 1, "terms": terms, "why": "attack"})])
+def test_referee_agrees_with_the_real_pacts_code():
+    from pactbreaker import pacts
+
+    for collected in (False, True):
+        state = make_state(owner=(0, 0, 1), armies=(4, 3, 3), n=3)
+        terms = {"kind": "ceasefire", "rounds": 3, "secret": True, "stakes": {0: 2, 1: 1}, "sweeteners": {0: 1}}
+        pacts.sign(state, 0, 1, terms, [{"territory": 0, "armies": 2}, {"territory": 1, "armies": 1}],
+                   [{"territory": 2, "armies": 1}], lambda *a: None)
+        events = []
+
+        def emit(type_, data, visible_to=None):
+            events.append(event(type_, data))
+
+        if collected:
+            before = copy.deepcopy(state)
+            pacts.on_turn_end(state, 0, emit)
+            assert_check(before, state, events)
+            events.clear()
+        before = copy.deepcopy(state)
+        pacts.on_attack(state, 0, 1, emit)
+        assert "pact_broken" in [e["type"] for e in events]
+        assert_check(before, state, events)
+        if not collected:  # leaving out the reason for missing armies must be noticed
+            with pytest.raises(AssertionError):
+                assert_check(before, state, [e for e in events if e["type"] != "armies_left"])
 
 
 def test_check_invariants_handles_game_started_and_unknown_events():
@@ -207,25 +216,19 @@ def test_check_invariants_handles_game_started_and_unknown_events():
 
 
 def test_cli_with_stubbed_engine(monkeypatch, tmp_path):
-    if sys.modules.get("pactbreaker.engine"):
-        pytest.skip("real engine present")
+    import pactbreaker
+
     settings_mod = types.ModuleType("pactbreaker.settings")
     settings_mod.make = lambda preset="standard", **changes: Settings(**changes)
     worldmap_mod = types.ModuleType("pactbreaker.worldmap")
     worldmap_mod.small_map = lambda: make_world(2)
 
-    class FakeDice:
-        @classmethod
-        def fresh(cls):
-            return cls()
-
-    dice_mod = types.ModuleType("pactbreaker.dice")
-    dice_mod.SecretDice = FakeDice
     engine_mod = types.ModuleType("pactbreaker.engine")
     engine_mod.Game = types.SimpleNamespace(new=lambda *a, **k: FakeGame())
     for name, module in [("pactbreaker.settings", settings_mod), ("pactbreaker.worldmap", worldmap_mod),
-                         ("pactbreaker.dice", dice_mod), ("pactbreaker.engine", engine_mod)]:
+                         ("pactbreaker.engine", engine_mod)]:
         monkeypatch.setitem(sys.modules, name, module)
+        monkeypatch.setattr(pactbreaker, name.split(".")[1], module, raising=False)
     out = tmp_path / "out.json"
     argv = ["--games", "2", "--bots", "greedy,pacifist", "--players", "2", "--json", str(out), "--seed", "1"]
     assert simulate.main(argv) == 0

@@ -154,7 +154,7 @@ class _BaseBot:
             if capacity <= 0:
                 continue
             take = min(remaining, capacity)
-            sources.append([tid, take])
+            sources.append({"territory": tid, "armies": take})
             remaining -= take
         return sources if remaining == 0 else None
 

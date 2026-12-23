@@ -273,6 +273,7 @@ def final_plague(state, dice, emit) -> None:
     for seat in alive:
         lost = take_armies(_owned_armies(state, seat), losses[seat], dice) if losses[seat] > 0 else {}
         total, emptied = _apply_losses(state, lost)
+        losses[seat] = total  # what was really lost, not what was due
         if total > 0:
             player = _player(state, seat)
             if player is not None and seat in own_plague:

@@ -159,8 +159,8 @@ def test_traitor_accepts_staked_offer_with_own_sources():
                        "stakes": {"0": 2, "1": 1}, "sweeteners": {"1": 1}}}
     action = bots.TraitorBot().act(FakeGame(make_state(open_entries=[entry], armies=(3, 3, 4, 3))), 1)
     assert action["answer"] == "accept" and action["id"] == 4
-    assert sum(n for _, n in action["sources"]) == 2
-    assert all(t in (2, 3) for t, _ in action["sources"])
+    assert sum(e["armies"] for e in action["sources"]) == 2
+    assert all(e["territory"] in (2, 3) for e in action["sources"])
 
 
 def test_traitor_refuses_when_it_cannot_fund_a_stake():

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import copy
+import hashlib
 import json
 import sys
 from collections import Counter
@@ -104,62 +104,6 @@ def _parse_territories(data: dict, key: str = "territories") -> list[tuple[int, 
     return parsed
 
 
-def _pact_amounts(pact: Any, seat: int) -> tuple[int, int]:
-    """(stake total, sweetener total) for ``seat`` from a pact (object or dict)."""
-
-    def total(key: str) -> int:
-        part = _get(pact, key, {}) or {}
-        if isinstance(part, dict):
-            entries = part.get(seat, part.get(str(seat), []))
-        else:
-            entries = []
-        if isinstance(entries, dict):
-            return int(entries.get("armies", 0) or 0)
-        return sum(int(item[1]) for item in entries if isinstance(item, (list, tuple)) and len(item) >= 2)
-
-    return total("stakes"), total("sweeteners")
-
-
-def _find_pact(pacts: Any, pact_id: Any) -> Any | None:
-    for pact in pacts or []:
-        if _get(pact, "id") == pact_id:
-            return pact
-    return None
-
-
-def _pact_broken_delta(before_pacts: Any, data: dict) -> tuple[int, list[tuple[int, int]] | None]:
-    """Board-armies delta of a break, and per-territory removals if known exactly."""
-    pact_id = data.get("pact_id")
-    by = data.get("by")
-    pact = _find_pact(before_pacts, pact_id)
-    if pact is not None:
-        if _get(pact, "collected", False):
-            return 0, []
-        stake, sweetener = _pact_amounts(pact, by) if _is_int(by) else (0, 0)
-        per_territory: list[tuple[int, int]] = []
-        for key in ("stakes", "sweeteners"):
-            part = _get(pact, key, {}) or {}
-            entries = part.get(by, part.get(str(by), [])) if isinstance(part, dict) else []
-            for item in entries if isinstance(entries, list) else []:
-                if isinstance(item, (list, tuple)) and len(item) >= 2:
-                    per_territory.append((int(item[0]), -int(item[1])))
-        return -(stake + sweetener), per_territory
-    terms = data.get("terms") if isinstance(data.get("terms"), dict) else {}
-    if _is_int(by):
-        delta = -(_amount(terms, "stakes", by) + _amount(terms, "sweeteners", by))
-    else:
-        delta = 0
-    return delta, None  # amounts only, no territory breakdown
-
-
-def _amount(terms: dict, key: str, seat: int) -> int:
-    part = terms.get(key) if isinstance(terms, dict) else None
-    if not isinstance(part, dict):
-        return 0
-    value = part.get(seat, part.get(str(seat), 0))
-    return int(value or 0)
-
-
 def _check_structure(state: Any, label: str) -> tuple[list, list]:
     owner = _get(state, "owner", None)
     armies = _get(state, "armies", None)
@@ -219,7 +163,6 @@ def check_invariants(before: dict, events: list[dict], game: Any) -> None:
     expected_delta = 0
     per_territory: dict[int, int] = {}
     per_territory_reliable = all(t in KNOWN_EVENT_TYPES for t in types)
-    before_pacts = _get(before_state, "pacts", []) or []
     for event in events:
         data = _event_data(event)
         kind = event["type"]
@@ -266,28 +209,19 @@ def check_invariants(before: dict, events: list[dict], game: Any) -> None:
                 per_territory_reliable = False
         elif kind == "final_plague":
             losses = data.get("losses")
-            if isinstance(losses, dict):
-                expected_delta -= sum(int(v or 0) for v in losses.values())
-            else:
-                parsed = _parse_territories(data)
-                expected_delta -= sum(n for _, n in parsed) if parsed else 0
+            if not isinstance(losses, dict):
+                raise AssertionError("final_plague names no losses")
+            expected_delta -= sum(int(v or 0) for v in losses.values())
             parsed = _parse_territories(data)
             if parsed is not None:
                 for tid, n in parsed:
                     per_territory[tid] = per_territory.get(tid, 0) - n
             else:
                 per_territory_reliable = False
-        elif kind == "pact_broken":
-            delta, removals = _pact_broken_delta(before_pacts, data)
-            expected_delta += delta
-            if removals is None:
-                per_territory_reliable = False
-            else:
-                for tid, delta_n in removals:
-                    per_territory[tid] = per_territory.get(tid, 0) + delta_n
         elif kind == "game_started":
             pass  # handled below as a reset
-        # Every other known event moves no armies on the board: signing and
+        # Every other known event moves no armies on the board: a break reports what
+        # leaves in its own `armies_left` event, signing and
         # ending a pact only reserve or return reserves, and turn/round
         # bookkeeping changes nothing by itself.
 
@@ -334,23 +268,14 @@ def check_invariants(before: dict, events: list[dict], game: Any) -> None:
         raise AssertionError(f"territory {tid} owner changed {old} -> {new} without a conquest or emptying event")
 
 
-def _snapshot(game: Any) -> Any:
-    to_dict = getattr(game, "to_dict", None)
-    if callable(to_dict):
-        try:
-            return copy.deepcopy(to_dict())
-        except Exception:
-            pass
+def _snapshot(game: Any) -> dict:
+    """Only what check_invariants compares: copying whole games would make long games very slow."""
     state = _state_of(game)
     return {
         "owner": list(_get(state, "owner", []) or []),
         "armies": list(_get(state, "armies", []) or []),
-        "players": copy.deepcopy(_get(state, "players", []) or []),
-        "pacts": copy.deepcopy(_get(state, "pacts", []) or []),
-        "phase": _phase_of(state),
-        "round": _get(state, "round"),
-        "turn_no": _get(state, "turn_no"),
-        "winner": _get(state, "winner"),
+        "players": [{"seat": _get(p, "seat"), "alive": _get(p, "alive", True)}
+                    for p in _get(state, "players", []) or []],
     }
 
 
@@ -439,7 +364,7 @@ def _build_game(players: int, seed: int, game_index: int):
 
         settings = Settings(players=players)
     world = worldmap.small_map()
-    dice = dice_mod.SecretDice.fresh()
+    dice = dice_mod.SecretDice(hashlib.sha256(f"{seed}:{game_index}".encode()).digest())  # same seed, same game
     names = [f"Seat {seat}" for seat in range(players)]
     return engine.Game.new(settings, world, dice, names)
 

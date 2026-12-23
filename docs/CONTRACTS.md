@@ -76,7 +76,7 @@ armies. Empty land (owner None) is taken without dice, with at least 1 army.
 | `pact_broken` | `pact_id`, `by`, `victim`, `terms`, `why` (all, also for secret pacts) |
 | `pact_ended` | `pact_id`, `reason`: `time`/`agreed`/`last_two`/`eliminated`, `kept`: seats credited (visibility as signed) |
 | `black_death` | `seat`, `loss`, `territories`: [[t, n], ...], `emptied`: [t] |
-| `final_plague` | `round`, `losses`: {seat: n}, `territories`, `emptied` |
+| `final_plague` | `round`, `losses`: {seat: n really lost}, `territories`, `emptied` |
 | `eliminated` | `seat`, `by` (seat or null), `rank` |
 | `fallback` | `seat`, `reason` |
 | `turn_ended` | `idle`, `idle_streak`, `next_loss` |
@@ -247,6 +247,8 @@ class Store:                                   # SQLite, one file, safe against 
     def append(self, game_id, game: Game, new_events: list[dict]) -> None   # one transaction: events + snapshot
     def load(self, game_id) -> tuple[Game, dict]                     # verifies the hash chain, else SaveError
     def fork(self, game_id, event_no: int) -> str                    # copy from an older snapshot, new dice, meta["counted"] = False
+    def add_thoughts(self, game_id, thoughts: list[dict]) -> None    # diary and thinking, so that report and diaries survive a restart
+    def thoughts(self, game_id) -> list[dict]
     def list(self) -> list[dict];  def delete(self, game_id) -> None
     def export(self, game_id) -> bytes;  def import_(self, data: bytes) -> str
 ```
@@ -280,7 +282,7 @@ data, never placed where instructions stand.
 ### llm/seat.py
 ```python
 class LlmSeat:  # keeps the diary; one retry, then None so the caller uses Game.fallback
-    def __init__(self, model: ChatModel, settings, personality=None, time_limit=600)
+    def __init__(self, model: ChatModel, settings, personality=None, time_limit=600, diary: list[str] | None = None)
     def decide(self, game: Game, seat: int, waiting: dict, error: str | None = None, on_text=None, on_thinking=None) -> list[dict] | None
     last_thinking: str; last_diary: str; last_reply: Reply | None    # of the latest decide(), for the replay
 ```
