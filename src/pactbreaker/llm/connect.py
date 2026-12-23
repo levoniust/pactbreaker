@@ -200,24 +200,26 @@ class ChatModel:
                 ids.append(mid)
         return ids
 
-    def efforts(self) -> list[str]:
+    def efforts(self, timeout: float = 30) -> list[str]:
         """The thinking levels this model offers, weakest first: from its entry in GET /models
         when that has `reasoning.supported_efforts`, else the default levels. Cached per object."""
         if self._efforts_cache is None:
             entry = next(
-                (item for item in self._model_entries() if isinstance(item, dict) and item.get("id") == self.model),
+                (item for item in self._model_entries(timeout)
+                 if isinstance(item, dict) and item.get("id") == self.model),
                 None,
             )
             reasoning = entry.get("reasoning") if entry else None
             levels = reasoning.get("supported_efforts") if isinstance(reasoning, dict) else None
-            if isinstance(levels, list):
-                self._efforts_cache = sorted(levels, key=_effort_rank)  # weakest first
+            valid = [level for level in levels if isinstance(level, str)] if isinstance(levels, list) else []
+            if valid:
+                self._efforts_cache = sorted(valid, key=_effort_rank)  # weakest first
             else:
                 self._efforts_cache = list(_FALLBACK_EFFORTS)
         return list(self._efforts_cache)
 
-    def _model_entries(self) -> list[Any]:
-        data = self._get_json(self.url + "/models")
+    def _model_entries(self, timeout: float = 30) -> list[Any]:
+        data = self._get_json(self.url + "/models", timeout)
         items = data.get("data") if isinstance(data, dict) else data
         if not isinstance(items, list):
             raise Offline("server did not return a list of models")
@@ -238,6 +240,7 @@ class ChatModel:
             self.budget.take()  # the limit is spent before anything is sent
         sem = _server_limit(self._server_key, self.slots)
         sem.acquire()  # waiting here does not count as time used
+        deadline = time.monotonic() + timeout
         try:
             payload: dict[str, Any] = {
                 "model": self.model,
@@ -248,7 +251,7 @@ class ChatModel:
             }
             if self.effort:
                 try:
-                    supported = self.efforts()
+                    supported = self.efforts(max(0.01, min(30, timeout)))
                 except (Offline, Refused):  # no usable model list: chat anyway with the default levels
                     supported = list(_FALLBACK_EFFORTS)
                 self.used_effort = nearest_effort(self.effort, supported)
@@ -268,7 +271,10 @@ class ChatModel:
                 headers=headers,
                 method="POST",
             )
-            return self._request(request, timeout, on_text, on_thinking)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TooSlow(f"server did not answer within {timeout}s")
+            return self._request(request, remaining, on_text, on_thinking)
         finally:
             sem.release()
 
@@ -418,6 +424,8 @@ class ChatModel:
         if obj.get("error"):
             raise Offline(f"server reported an error: {obj['error']}")
         choices = obj.get("choices") or []
+        if not isinstance(choices, list):
+            raise Offline("server sent a JSON value that is not a list of choices")
         message = choices[0].get("message") if choices and isinstance(choices[0], dict) else {}
         if not isinstance(message, dict):
             message = {}
@@ -459,20 +467,20 @@ class ChatModel:
         except (http.client.IncompleteRead, OSError) as error:
             raise Offline(f"the connection broke while reading: {error}") from error
 
-    def _get_json(self, url: str) -> Any:
+    def _get_json(self, url: str, timeout: float = 30) -> Any:
         headers = {"Accept": "application/json", "User-Agent": _UA}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         request = urllib.request.Request(url, headers=headers, method="GET")
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = response.read()
         except urllib.error.HTTPError as error:
             if _is_refusal(error.code):
                 raise Refused(f"server refused the request for {url}: HTTP {error.code}") from error
             raise Offline(f"server returned HTTP {error.code} for {url}") from error
         except TimeoutError as error:
-            raise Offline(f"server did not answer {url} within 30s") from error
+            raise Offline(f"server did not answer {url} within {timeout}s") from error
         except (urllib.error.URLError, OSError) as error:
             raise Offline(f"cannot reach server: {error}") from error
         try:

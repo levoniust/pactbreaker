@@ -138,6 +138,9 @@ def _terms(value: Any) -> dict:
         raise BadAnswer("terms.kind must be one of 'ceasefire', 'shared_border', "
                         f"'joint_target', 'end_pact', got {kind!r}")
     if kind == "end_pact":
+        # null for a field that does not belong here means absent, as in the engine
+        value = {k: v for k, v in value.items()
+                 if v is not None or k in ("kind", "pact_id", "secret")}
         _check_keys(value, {"kind", "pact_id", "secret"}, {"kind", "pact_id"}, "terms")
         out: dict = {"kind": "end_pact", "pact_id": _int(value["pact_id"], "terms.pact_id", 0, MAX_ID)}
         if "secret" in value:
@@ -175,9 +178,9 @@ def _terms(value: Any) -> dict:
         out["borders"] = norm
     if kind == "joint_target":
         out["target"] = _int(value["target"], "terms.target", 0, MAX_ID)
-    if "stakes" in value:
+    if value.get("stakes") is not None:
         out["stakes"] = _mapping(value["stakes"], "terms.stakes")
-    if "sweeteners" in value:
+    if value.get("sweeteners") is not None:
         out["sweeteners"] = _mapping(value["sweeteners"], "terms.sweeteners")
     return out
 
@@ -212,7 +215,7 @@ def _offer(value: Any) -> dict:
     _check_keys(value, {"to", "terms", "sources", "text"}, {"to", "terms", "sources"}, "offer")
     action: dict = {"type": "offer", "to": _int(value["to"], "offer.to", 0, MAX_ID),
                     "terms": _terms(value["terms"]), "sources": _sources(value["sources"])}
-    if "text" in value:
+    if value.get("text") is not None:
         action["text"] = _text(value["text"], "offer.text")
     return action
 
@@ -238,7 +241,7 @@ def _attack_from(item: Any, ctx: str) -> dict:
     action = {"type": "attack", "from": frm, "to": to, "stop_when_armies_left": 1}
     if "stop_when_armies_left" in item:
         action["stop_when_armies_left"] = _int(item["stop_when_armies_left"], f"{ctx}.stop_when_armies_left", 1)
-    if "advance" in item:
+    if item.get("advance") is not None:
         action["advance"] = _int(item["advance"], f"{ctx}.advance", 1)
     return action
 
@@ -293,7 +296,7 @@ def _answer_action(item: Any, ctx: str) -> dict:
                 raise BadAnswer(f"a counter answer is missing {needed!r}")
         action["sources"] = _sources(item["sources"])
         action["terms"] = _terms(item["terms"])
-    if "text" in item:
+    if item.get("text") is not None:
         action["text"] = _text(item["text"], f"{ctx}.text")
     return action
 
@@ -325,7 +328,7 @@ def _from_actions(value: Any, kind: str, diary: str) -> tuple[list[dict], str]:
                 raise BadAnswer(f"action type 'move' is not allowed for kind {kind!r}")
             actions.append(_move_from(item, f"actions[{i}]"))
         elif atype == "end_turn":
-            if kind != "move":
+            if kind not in ("attack", "move"):
                 raise BadAnswer(f"action type 'end_turn' is not allowed for kind {kind!r}")
             _check_keys(item, {"type"}, {"type"}, f"actions[{i}]")
             actions.append({"type": "end_turn"})
@@ -357,10 +360,15 @@ def _from_actions(value: Any, kind: str, diary: str) -> tuple[list[dict], str]:
                         "and at least one of them")
     if kind == "attack" and (types.count("end_attacks") > 1
                              or (types.count("end_attacks") and types[-1] != "end_attacks")
-                             or (not any(t in ("attack", "end_attacks") for t in types))):
-        raise BadAnswer("attack answer must contain attacks and/or a final 'end_attacks'")
-    if kind == "move" and types.count("move") + types.count("end_turn") != 1:
-        raise BadAnswer("move answer must contain exactly one of 'move' and 'end_turn'")
+                             or types.count("end_turn") > 1
+                             or (types.count("end_turn") and types[-1] != "end_turn")
+                             or (types.count("end_attacks") and types.count("end_turn"))
+                             or (not any(t in ("attack", "end_attacks", "end_turn", "message", "offer")
+                                         for t in types))):
+        raise BadAnswer("attack answer must contain attacks, a final 'end_attacks', a final 'end_turn', or talk")
+    if kind == "move" and (types.count("move") + types.count("end_turn") > 1
+                           or (not any(t in ("move", "end_turn", "message", "offer") for t in types))):
+        raise BadAnswer("move answer must contain a 'move', an 'end_turn', or talk")
     if kind == "reply" and types != ["reply"]:
         raise BadAnswer("reply answer must contain exactly one 'reply' action")
     if kind == "answer" and types != ["answer"]:
@@ -385,7 +393,7 @@ def _from_direct(data: dict, kind: str, diary: str) -> tuple[list[dict], str]:
             raise BadAnswer(f"action type 'move' is not allowed for kind {kind!r}")
         return [_move_from(sub, "answer")], diary
     if atype == "end_turn":
-        if kind != "move":
+        if kind not in ("attack", "move"):
             raise BadAnswer(f"action type 'end_turn' is not allowed for kind {kind!r}")
         _check_keys(data, {"diary", "type"}, {"diary", "type"}, "answer")
         return [{"type": "end_turn"}], diary
@@ -403,7 +411,7 @@ def _from_direct(data: dict, kind: str, diary: str) -> tuple[list[dict], str]:
             raise BadAnswer(f"action type 'answer' is not allowed for kind {kind!r}")
         return [_answer_action(sub, "answer")], diary
     if atype in ("message", "offer"):
-        if kind != "turn":
+        if kind not in ("turn", "attack", "move"):
             raise BadAnswer(f"a lone {atype!r} is not a complete answer for kind {kind!r}")
         bare = {k: v for k, v in sub.items() if k != "type"}
         return [_message(bare) if atype == "message" else _offer(bare)], diary
@@ -430,12 +438,20 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
             raise BadAnswer("turn answer must contain 'placements' or a 'message' or 'offer'")
         return talk + place, diary
     if kind == "attack":
-        _check_keys(data, {"diary", "attacks", "message", "offer", "end_attacks"}, {"diary"}, "answer")
+        _check_keys(data, {"diary", "attacks", "message", "offer", "end_attacks", "end_turn"}, {"diary"}, "answer")
         if "end_attacks" in data and type(data["end_attacks"]) is not bool:
             raise BadAnswer("end_attacks must be a boolean")
+        if "end_turn" in data and type(data["end_turn"]) is not bool:
+            raise BadAnswer("end_turn must be a boolean")
+        if data.get("end_attacks") is True and data.get("end_turn") is True:
+            raise BadAnswer("attack answer must not combine 'end_attacks' and 'end_turn'")
         if "attacks" not in data:
+            if data.get("end_turn") is True:
+                return _optional_talk(data) + [{"type": "end_turn"}], diary
             if data.get("end_attacks") is True:
                 return _optional_talk(data) + [{"type": "end_attacks"}], diary
+            if "message" in data or "offer" in data:
+                return _optional_talk(data), diary
             raise BadAnswer("attack answer is missing 'attacks'")
         attacks = data["attacks"]
         if not isinstance(attacks, list):
@@ -443,7 +459,9 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
         result = _optional_talk(data)
         if attacks:
             result += [_attack_from(item, f"attacks[{i}]") for i, item in enumerate(attacks)]
-        if not attacks or data.get("end_attacks") is True:
+        if data.get("end_turn") is True:
+            result.append({"type": "end_turn"})
+        elif not attacks or data.get("end_attacks") is True:
             result.append({"type": "end_attacks"})
         return result, diary
     if kind == "move":
@@ -463,6 +481,8 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
             main = [{"type": "end_turn"}]
         elif {"from", "to", "armies"} <= set(data):
             main = [_move_from({k: data[k] for k in ("from", "to", "armies")}, "answer")]
+        elif "message" in data or "offer" in data:
+            return _optional_talk(data), diary
         else:
             raise BadAnswer("move answer is missing 'move'")
         return _optional_talk(data) + main, diary
@@ -785,15 +805,17 @@ def _offer_examples(settings: dict, table: dict) -> list[str]:
         return {str(table["me"]): a, str(table["other"]): b}
 
     def terms(kind: str, **extra: Any) -> dict:
+        stakes = extra.pop("stakes", None)
+        sweeteners = extra.pop("sweeteners", None)
         out: dict[str, Any] = {"kind": kind}
         if kind != "end_pact":
             out["rounds"] = 3 if kind == "ceasefire" else 2
             if secret_on:
                 out["secret"] = True
             if stakes_on:
-                out["stakes"] = extra.pop("stakes", amounts(0, 0))
+                out["stakes"] = stakes if stakes is not None else amounts(0, 0)
             if sweeteners_on:
-                out["sweeteners"] = extra.pop("sweeteners", amounts(0, 0))
+                out["sweeteners"] = sweeteners if sweeteners is not None else amounts(0, 0)
         out.update(extra)
         return out
 
@@ -804,16 +826,26 @@ def _offer_examples(settings: dict, table: dict) -> list[str]:
         return [{"territory": table["mine"], "armies": armies}] if armies else []
 
     other = table["other"]
+    if stakes_on and sweeteners_on:
+        first_caption = "You stake 1 and give 1, the partner stakes 1: "
+    elif stakes_on:
+        first_caption = "You stake 1, the partner stakes 1: "
+    elif sweeteners_on:
+        first_caption = "You give 1, the partner gives nothing: "
+    else:
+        first_caption = "A ceasefire offer with no payments: "
     lines = [
         "Offer examples (full offers with invented numbers, not advice):",
-        "You stake 1 and give 1, the partner stakes 1: "
+        first_caption
         + offer(other, terms("ceasefire", stakes=amounts(1, 1), sweeteners=amounts(1, 0)),
                 from_mine(int(stakes_on) + int(sweeteners_on))),
         "Nobody pays anything: "
         + offer(other, terms("shared_border", max_armies=3, borders=table["border"]), []),
     ]
     if table["third"] is not None:
-        lines.append("You stake 1, the partner nothing: " + offer(
+        joint_caption = ("You stake 1, the partner nothing: " if stakes_on
+                         else "A joint-target offer with no stakes: ")
+        lines.append(joint_caption + offer(
             other, terms("joint_target", target=table["third"], stakes=amounts(1, 0)), from_mine(int(stakes_on))))
     return [*lines, offer(other, terms("end_pact", pact_id=0), [])]
 
@@ -842,7 +874,8 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
         desc = ['Use "attacks": a list of {"from": <id>, "to": <id>, "stop_when_armies_left": <count>, '
                 '"advance": <optional count>}. Add "end_attacks": true together with attacks to end the '
                 'attack phase in the same answer. Use an empty "attacks" list to end the attack phase '
-                f'with no attacks. Optionally add {talk} before the attacks, as in turn.']
+                f'with no attacks. Optionally add {talk} before the attacks, as in turn, or send one alone. '
+                'Add "end_turn": true as the last item to end your turn, with or without attacks.']
         return ("Make your attacks, or end the attack phase.", desc + _pact_format(settings, table)
                 + _offer_examples(settings, table),
                 '{"diary": "What I am attacking and why.", '
@@ -851,7 +884,7 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
         desc = ['Use "move": {"from": <id>, "to": <id>, "armies": <count>}, or "move": null to end your '
                 f'turn without moving. The attacks of this turn are over: a move shifts armies between two '
                 'territories you own, connected through your own land; it never enters land of another player '
-                f'or empty land. Optionally add {talk} before the move, as in turn.']
+                f'or empty land. Optionally add {talk} before the move, as in turn, or send one alone.']
         return ("Make your one move, or end your turn.", desc + _pact_format(settings, table)
                 + _offer_examples(settings, table),
                 '{"diary": "My move and why.", "move": {"from": 0, "to": 1, "armies": 2}}')
@@ -1059,7 +1092,8 @@ def _cap_text(text: Any, limit: int) -> Any:
 
 
 def _message_lines(view: dict, exclude: tuple[str, Any] | None = None) -> list[str]:
-    """Last 3 rounds, at most 40. Dedup by event number (then kind+id), never by text."""
+    """Last 3 rounds, at most 40. Dedup by event number (then kind+id), never by text;
+    an open entry already shown as an event is not added again."""
     events = [e for e in view.get("events", []) or [] if isinstance(e, dict)]
     current_round = view.get("round")
     if not _is_int(current_round):
@@ -1067,6 +1101,7 @@ def _message_lines(view: dict, exclude: tuple[str, Any] | None = None) -> list[s
     limit = _message_length(view)
     collected: list[tuple[Any, Any, str, Any, Any, Any, Any]] = []
     seen: set[Any] = set()
+    shown_talk: set[tuple[Any, Any]] = set()
 
     def add(key: Any, frm: Any, to: Any, kind: str, talk_id: Any, round_no: Any, text: Any, terms: Any) -> None:
         if key in seen:
@@ -1087,12 +1122,14 @@ def _message_lines(view: dict, exclude: tuple[str, Any] | None = None) -> list[s
         label = str(event.get("type"))
         if label == "answer" and data.get("answer") in ("accept", "refuse", "counter"):
             label = f"answer ({data['answer']})"
+        shown_talk.add((event.get("type"), data.get("id")))
         add(key, data.get("from"), data.get("to"), label, data.get("id"),
             event.get("round"), data.get("text"), data.get("terms"))
     turn = _dict(view.get("turn"))
     for entry in turn.get("open", []) or []:
         if isinstance(entry, dict) and not (exclude and entry.get("kind") == exclude[0]
-                                            and entry.get("id") == exclude[1]):
+                                            and entry.get("id") == exclude[1]) \
+                and (entry.get("kind"), entry.get("id")) not in shown_talk:
             add(("open", entry.get("kind"), entry.get("id")), entry.get("from"), entry.get("to"),
                 str(entry.get("kind", "message")), entry.get("id"), current_round,
                 entry.get("text"), entry.get("terms"))
@@ -1220,6 +1257,21 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     return lines
 
 
+def _messages_left(view: dict, kind: str) -> list[str]:
+    if kind not in ("turn", "attack", "move") or not _is_int(view.get("seat")):
+        return []
+    turn = _dict(view.get("turn"))
+    if turn.get("seat") != view.get("seat"):
+        return []
+    used, public_used = turn.get("messages"), turn.get("public_messages")
+    limit = _setting(_view_settings(view), "messages_per_turn", 6)
+    public_limit = _setting(_view_settings(view), "public_messages_per_turn", 1)
+    if not all(_is_int(v) and v >= 0 for v in (used, public_used, limit, public_limit)):
+        return []
+    return [f"Messages left: {max(0, limit - used)}, public messages left: "
+            f"{max(0, public_limit - public_used)}."]
+
+
 def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | None = None) -> str:
     """Build a compact brief for one decision kind from `views.view` / `views.facts`.
 
@@ -1238,6 +1290,7 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
         f"You are seat {me}, named {json.dumps(names.get(me), ensure_ascii=False)}. Everything marked seat {me} is yours.",
         f"Decision: {kind}. {title}",
         *_own_numbers(view, facts, kind),
+        *_messages_left(view, kind),
         *description,
         "Reply with exactly one JSON object, in this shape:",
         example,
