@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 9, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 10, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -171,10 +171,12 @@ Example for one player:
 | 5 | Nothing | 0 |
 | 6 | Nothing | 8 |
 
-- **The Final Plague** *(proposed)*: two friendly players can still trade small losses forever, because they receive more
+- **The Final Plague:** two friendly players can still trade small losses forever, because they receive more
   armies than a real try costs. So from a chosen round on, the Black Death hits **every** player at the end of each turn,
-  whatever they do, and doubles each round until one player is left. This guarantees an end. The round depends on the map
-  size and is announced from the start.
+  whatever they do, and doubles each round until one player is left. This guarantees an end. The round is
+  set before the game and announced from the start. Its default is dynamic: later than about 3 out of 4 test games with the
+  same map size, players and way to win needed to finish. Most games then end by themselves, and the setup screen shows how
+  moving the round changes the time estimate.
 - Being blocked in by your own pacts is no excuse: break a pact, agree to end it, or pay.
 - Staking armies does not lower the number lost. The full number comes from the armies on the board.
 - Everyone sees each player's idle count and next loss. LLMs get it as a fact with every turn.

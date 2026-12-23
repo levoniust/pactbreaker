@@ -28,6 +28,7 @@
 | Players who sit still | Black Death: from the second idle turn in a row 2, 4, 8... armies are lost. An attempt stops it, the level is remembered |
 | What stops the Black Death | Taking a territory, losing 3 armies trying, or losing half (or all but one) of the attacking armies if no larger army could have attacked |
 | What it takes | Last armies only when every territory of that player is down to one. Empty land belongs to nobody |
+| Final Plague | From a round set before the game, the Black Death hits everyone until one is left. Dynamic default from test games |
 | Knocking out a player | Only the land, no extra reward |
 | Last two players | All pacts end, stakes are returned |
 | Hosting | One computer hosts, the others use a browser |
@@ -42,9 +43,7 @@
 ## Open
 Each has a suggested answer, which is used if nothing else is decided.
 
-1. **Final Plague?** Suggested: yes. From a chosen round the Black Death hits everyone until one player is left, so a game
-   can never run forever.
-2. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-3. **Tablet and phone?** Suggested: PC browser first, others later.
-4. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-5. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+2. **Tablet and phone?** Suggested: PC browser first, others later.
+3. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+4. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
