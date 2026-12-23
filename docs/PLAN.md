@@ -79,7 +79,8 @@ goes in turn order, so the last player can react to all others. That also helps 
 The attacker rolls up to 3 dice and the defender up to 2. The highest dice are compared in pairs, and the defender
 wins ties. One army always stays behind in
 the attacking territory. Attacks in one answer are resolved one after another, and each is checked again first. One that
-has become impossible is skipped and logged.
+has become impossible is skipped and logged. After a conquest, at least as many armies as were
+rolled last move in, and more if the player wants.
 
 **The dice are unpredictable.** They use cryptographic randomness (the kind used for security keys), started from a new
 secret number for every game. Every roll is independent and every face is equally likely, so there is no pattern for an

@@ -1,0 +1,301 @@
+# Contracts between the parts
+
+`docs/PLAN.md` says what the game does. This file says how the parts fit together. If the two disagree about a rule,
+PLAN.md wins and you report it. Signatures here are fixed: other people build against them at the same time.
+
+## Rules for everyone who works on this
+- Python 3.12+, **standard library only** in `src/`. Tests use pytest and hypothesis.
+- Only touch the files your task names. Never change `model.py`, `docs/`, or another module. If a contract is wrong or
+  incomplete, choose the closest reading, and say so in your last message.
+- Modules you depend on may not exist yet. Import them as described here, and in your tests use small fakes
+  (`monkeypatch`/stub modules via `sys.modules` only when the real one is missing).
+- The rules engine has no clock, no network, no `random`, no global state. All chance comes from the `dice` object.
+- A refused request raises `RuleError(code, message)` and **changes nothing** (check everything first, then change).
+- Type hints, short docstrings, no dead code, lines up to 120 characters.
+- Tests are real: hand-computed examples, edge cases, and property tests for "never" rules. A test that repeats the
+  implementation proves nothing. Never weaken a test to make it pass.
+- Territory ids and seats are ints. In JSON, dict keys become strings; use the `from_dict` helpers of model.py.
+
+## Words
+*seat*: player number. *free armies*: `state.free_armies(t)`. *active player*: `state.turn.seat`.
+
+## Actions (plain dicts, from people, LLMs and bots alike)
+| type | fields | when |
+|---|---|---|
+| `place` | `placements: [{"territory": t, "armies": n}, ...]`, sum must equal what is due | PLACEMENT, REINFORCE |
+| `attack` | `from`, `to`, `stop_when_armies_left` (default 1), `advance` (optional) | ATTACK |
+| `end_attacks` | | ATTACK, goes to MOVE |
+| `move` | `from`, `to`, `armies` | MOVE, once, path through own territories |
+| `end_turn` | | ATTACK or MOVE |
+| `message` | `to`: seat or `"all"`, `text` | own turn, REINFORCE/ATTACK/MOVE |
+| `offer` | `to`: seat, `terms`, `sources`, `text` (optional) | as `message` |
+| `reply` | `id`, `text` (string or null = silence) | only the addressed seat |
+| `answer` | `id`, `answer`: `accept`/`refuse`/`counter`, `sources` (accept, counter), `terms` (counter), `text` (optional) | only the addressed seat |
+
+While `state.turn.open` is not empty, only `reply` and `answer` are allowed.
+
+**Attack.** The engine rolls until the target is taken, or `armies[from] <= stop_when_armies_left`, or no free army is
+left. Attack dice = min(attack_dice, free armies), defence dice = min(defend_dice, defenders). After a conquest `advance`
+armies move in: at least the dice of the last roll (or all free armies if fewer), at most all free armies; default all free
+armies. Empty land (owner None) is taken without dice, with at least 1 army.
+
+## Pact terms
+```json
+{"kind": "ceasefire", "rounds": 3, "secret": true, "stakes": {"0": 4, "2": 0}, "sweeteners": {"0": 0, "2": 1}}
+```
+- `kind`: `ceasefire`, `shared_border` (+ `max_armies` >= 1, `borders`: territory ids of both sides, at least one, each
+  owned by one party and adjacent to a territory of the other), `joint_target` (+ `target`: a third, living seat),
+  `end_pact` (+ `pact_id`; no rounds, no armies: ends that pact early, stakes return).
+- `rounds` >= 1. The pact holds from the signing until the end of round `signed_round + rounds`: `last_round = signed_round + rounds`.
+- `stakes`, `sweeteners`: armies per seat, missing = 0. Keys may arrive as strings; normalise to int.
+- `sources`: `[{"territory": t, "armies": n}, ...]`, the sender's own armies for its stake plus sweetener together. The sum
+  must match. Each player names only their own: the proposer in the offer, the other one in the answer. Fill the stake
+  first, in the given order, then the sweetener. Every source keeps at least 1 army besides everything reserved there.
+
+## Events
+`{"no": 17, "round": 2, "turn_no": 6, "seat": 1, "type": "roll", "visible_to": null, "data": {...}}`. `seat` = active player.
+
+| type | data |
+|---|---|
+| `game_started` | `order`, `owner`, `armies`, `names` |
+| `turn_started` | `armies_due`, `best_chance` |
+| `placed` | `placements` |
+| `attack_started` | `from`, `to`, `attacker`, `defender`, `armies`, `defenders` |
+| `roll` | `from`, `to`, `attack`: [6,4,1], `defend`: [5,3], `attack_loss`, `defend_loss` |
+| `conquered` | `from`, `to`, `armies`, `previous_owner` |
+| `attack_ended` | `from`, `to`, `lost`, `killed`, `captured`, `chance` (risk taken by this attack), `turn_chance`, `needed`, `real_try` |
+| `moved` | `from`, `to`, `armies` |
+| `talked` | `from`, `to` (seat; emitted for private talk, visible to all, without content) |
+| `message` | `id`, `from`, `to`, `text` (private: visible to both only) |
+| `reply` | `id`, `from`, `to`, `text` or null (same visibility as the message) |
+| `offer` | `id`, `from`, `to`, `terms`, `text` (visible to both) |
+| `answer` | `id`, `from`, `to`, `answer`, `text` (visible to both) |
+| `pact_signed` | `pact_id`, `a`, `b`, `terms` (public: all; secret: both) |
+| `pact_conflict` | `pact_ids` (only the player who has the conflict) |
+| `armies_left` | `seat`, `territories`: [[t, n], ...] (all; reason not told) |
+| `pact_broken` | `pact_id`, `by`, `victim`, `terms`, `why` (all, also for secret pacts) |
+| `pact_ended` | `pact_id`, `reason`: `time`/`agreed`/`last_two`/`eliminated`, `kept`: seats credited (visibility as signed) |
+| `black_death` | `seat`, `loss`, `territories`: [[t, n], ...], `emptied`: [t] |
+| `final_plague` | `round`, `losses`: {seat: n}, `territories`, `emptied` |
+| `eliminated` | `seat`, `by` (seat or null), `rank` |
+| `fallback` | `seat`, `reason` |
+| `turn_ended` | `idle`, `idle_streak`, `next_loss` |
+| `round_ended` | `round` |
+| `game_over` | `winner`, `ranking`: seats, best first, `reason` |
+
+## Modules
+All rule functions change `state` in place and report through `emit(type, data, visible_to)`.
+
+### odds.py
+```python
+def roll_distribution(attack_dice: int, defend_dice: int) -> dict[tuple[int, int], float]  # (attacker loss, defender loss) -> chance
+def capture_chance(attackers: int, defenders: int, max_loss: int | None = None, attack_dice: int = 3, defend_dice: int = 2) -> float
+def expected_losses(attackers: int, defenders: int, max_loss: int | None = None, attack_dice: int = 3, defend_dice: int = 2) -> tuple[float, float]
+```
+`attackers` = free armies (the one that stays behind is not counted). `max_loss`: stop once at least this many were lost
+(None = fight to the end). `defenders <= 0` -> 1.0. `attackers <= 0` or `max_loss <= 0` with defenders -> 0.0. The defender
+wins ties. Exact, cached, no recursion limit problems. Up to 300 v 300 exact in under a second the first time; larger
+battles may be scaled down in proportion.
+
+### dice.py
+```python
+class SecretDice:
+    def __init__(self, key: bytes, position: int = 0)   # key: exactly 32 bytes
+    @classmethod
+    def fresh(cls) -> SecretDice                         # key from the operating system
+    key: bytes; position: int
+    def fingerprint(self) -> str                         # SHA-256 of the key, hex; safe to publish
+    def below(self, n: int) -> int                       # 0..n-1, exactly uniform (rejection sampling), advances position
+    def roll(self, count: int) -> list[int]              # dice 1..6 in rolled order
+class ScriptedDice:                                      # for tests: fixed results, error when used up
+    def __init__(self, rolls: Iterable[int] = (), picks: Iterable[int] = ())   # roll() takes from rolls, below() from picks
+```
+Same key and position give the same results. Stream: HMAC-SHA256(key, counter).
+
+### worldmap.py
+```python
+def validate(world: WorldMap) -> None          # ValueError with a clear reason
+def small_map() -> WorldMap                    # hand-made: 12 territories, 3 regions, with coordinates and polygons
+def region_bonus(size: int) -> int             # half, rounded up
+def owned_regions(state, seat) -> list[int]
+```
+
+### worldgen.py
+```python
+def generate(settings: Settings, code: str | None = None) -> WorldMap   # same settings + code -> same map; None = new code
+def fairness(world: WorldMap, players: int) -> dict                      # numbers and "ok": bool with "reasons"
+def encode(settings, seed: int) -> str;  def decode(code: str) -> tuple[Settings, int]
+```
+May use `random.Random(seed)`: maps have nothing to do with the dice.
+
+### settings.py
+```python
+SPECS: dict[str, Spec]       # one per Settings field: name, group, label, help, kind, default, minimum, maximum, choices, advanced
+PRESETS: dict[str, dict]     # quick, standard, campaign, pure_strategy, snake_pit, duel
+def make(preset: str = "standard", **changes) -> Settings    # validated
+def check(settings: Settings) -> list[str]                    # problems in plain words, empty = fine
+def describe() -> list[dict]                                  # SPECS as JSON for a settings screen
+```
+
+### pacts.py
+```python
+def check_terms(state, terms, a: int, b: int) -> dict          # normalised copy, or RuleError
+def check_sources(state, seat, terms, sources) -> tuple[list, list]   # (stake [[t, n]], sweetener [[t, n]])
+def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact      # reserves armies, warns about conflicts
+def on_attack(state, attacker, defender, emit) -> None          # before the first roll: breaks ceasefires between the two
+def on_turn_end(state, seat, emit) -> None                      # checks shared_border of `seat`, then collects reserved armies
+def on_round_end(state, emit) -> None                           # settles pacts whose last_round is over
+def on_eliminated(state, seat, emit) -> None
+def on_last_two(state, emit) -> None
+def end_early(state, pact_id, emit) -> None
+```
+Breaking: status `broken`; the breaker's `pacts_broken` goes up by one. If the armies were not collected yet: the breaker's
+reserved stake and sweetener leave the board and go to the victim's `reserve`; the victim's reservation is lifted. If they were
+collected: both stakes go to the victim's `reserve`. (A victim eliminated before the next reinforcement loses the reserve.)
+Collecting: stakes and sweeteners leave the board, each sweetener goes to the partner's `reserve`.
+Ending in time, agreed or last two: each stake returns to its owner's `reserve` (not collected yet: reservation lifted); both get
+`pacts_kept` +1 only when it ran out in time. joint_target at its end: seats in `tried` are credited; seats not in `tried` but in
+`reachable` broke it (both can break it; stakes of breakers go to the partner if the partner tried, else are destroyed);
+seats in neither: neutral. Target eliminated earlier: same check at once, but nobody breaks it: seats in `tried` are credited.
+Eliminated party: pact `void`, their stake is destroyed, the partner's stake returns to the partner.
+
+### talk.py
+```python
+def send_message(state, seat, to, text, emit) -> None
+def make_offer(state, seat, to, terms, sources, text, emit) -> None
+def reply(state, seat, talk_id, text, emit) -> None
+def answer(state, seat, talk_id, answer, terms, sources, text, emit) -> None
+def awaiting(state) -> list[dict]      # [{"seat": 2, "kind": "reply" | "answer", "id": 5}]
+def silence(state, seat, emit) -> None # answers everything open for that seat with null / refuse
+```
+Entries in `turn.open`: `{"id", "kind": "message"|"offer", "from", "to", "public", "text", "terms", "sources"}`; a public message makes
+one entry per living other seat, all with the same id. An offer uses one of `messages_per_turn`. A counter replaces the
+offer (new id, addressed to the other side); when the active player answers a counter with another counter, it uses one more
+message. After `offers_per_pact` offers in one talk only accept or refuse remain. Text is cut to
+`message_length`; control characters are removed.
+
+### plague.py
+```python
+def best_chance(state, seat, armies_due: int, target: int | None = None) -> float
+def start_turn(state, seat) -> None              # fills best_chance, best_by_target and pacts' `reachable`; needs turn.armies_due
+def record_attack(state, defender: int | None, free_before: int, defenders: int, lost: int, captured: bool) -> float   # returns this attack's chance
+def turn_chance(state) -> float                  # 1 - fail_chance
+def needed(state) -> float                       # effort_share * best_chance
+def real_try(state, target: int | None = None) -> bool   # captured, or turn_chance >= needed; with target: only attacks on that seat
+def next_loss(state, seat) -> int
+def end_turn(state, seat, dice, emit) -> None    # marks `tried` in joint pacts, idle count, Black Death
+def final_plague(state, dice, emit) -> None      # at the end of round final_plague_round and every later one, all players at once
+def take_armies(armies: dict[int, int], count: int, dice) -> dict[int, int]   # {territory: lost}, last armies only when all are at 1
+```
+best_chance: over all own territories next to foreign or empty land: attackers = free armies there + armies_due, fought to the end.
+Risk taken by an attack = `capture_chance(free_before, defenders, max_loss=lost)`, captured = 1.0. An attack
+with `lost == 0` and no capture has chance 0. Losses emptying a territory set its owner to None. In a Final Plague round the
+own Black Death loss of that round is not taken twice: each player loses max(final loss, what the Black Death would take), and
+`end_turn` skips the loss in such rounds but still counts. Final loss in round r = plague_first * plague_growth ** (r - final_plague_round).
+
+### victory.py
+```python
+def score(state, seat) -> int                    # territories + bonuses of complete regions
+def eliminate_if_empty(state, seat, by, emit) -> bool   # owner of nothing -> alive False, rank set, pacts.on_eliminated, last two -> pacts.on_last_two
+def eliminate_many(state, before: dict[int, tuple[int, int]], emit) -> None   # Final Plague: before = seat -> (territories, armies); ranks by that; if all die, the best one wins
+def check_end(state, emit, round_end: bool) -> bool     # sets winner, phase OVER, all ranks, emits game_over
+```
+Rank of an eliminated player = number of players still alive after that elimination + 1.
+
+### engine.py
+```python
+class Game:
+    state: GameState; dice; events: list[dict]
+    @classmethod
+    def new(cls, settings, world, dice, names: list[str], order: list[int] | None = None, owner: list[int | None] | None = None) -> Game
+    def act(self, seat: int, action: dict) -> list[dict]      # the new events, or RuleError with nothing changed
+    def awaiting(self) -> list[dict]                           # who must do something: open replies, else {"seat", "kind": "turn"}
+    def allowed(self, seat: int) -> list[str]                  # action types possible now
+    def attacks(self, seat: int) -> list[dict]                 # {"from","to","free","defenders","owner","chance"} for every possible attack
+    def fallback(self, seat: int, reason: str) -> list[dict]   # open talk -> silence; own turn -> place on the most threatened border, end turn
+    def to_dict(self) -> dict;  @classmethod from_dict(cls, d, dice) -> Game
+def reinforcement(state, seat) -> int                          # without `reserve`
+```
+Order of a turn: `reserve` + reinforcement -> armies_due; plague.start_turn; player acts; at the end: plague.end_turn,
+pacts.on_turn_end, eliminations, check_end. After the last living player: pacts.on_round_end, check_end(round_end=True),
+final_plague + eliminate_many, check_end, `round_ended`, next round. Territories are dealt at random with `dice` when `owner`
+is None: evenly, leftovers empty.
+
+### bots.py
+```python
+class Bot(Protocol):
+    def act(self, view: Game, seat: int) -> dict               # one action for game.act; must also answer talk
+BOTS: dict[str, type]   # random, greedy, defender, opportunist, pacifist (never attacks), faker (token attacks only), traitor (signs pacts and breaks them)
+```
+Bots take their own `random.Random(seed)`. They read the game but never change it.
+
+### views.py
+```python
+def view(game: Game, seat: int) -> dict        # everything this seat may know, nothing else; JSON-ready
+def facts(game: Game, seat: int) -> dict       # the fact block from PLAN.md section 4
+def spectator(game: Game) -> dict              # everything except dice key
+def events_for(events, seat: int | None) -> list[dict]
+```
+
+### store.py
+```python
+class Store:                                   # SQLite, one file, safe against being killed at any moment
+    def __init__(self, path)
+    def create(self, game: Game, dice, meta: dict) -> str           # game id
+    def append(self, game_id, game: Game, new_events: list[dict]) -> None   # one transaction: events + snapshot
+    def load(self, game_id) -> tuple[Game, dict]                     # verifies the hash chain, else SaveError
+    def fork(self, game_id, event_no: int) -> str                    # copy from an older snapshot, new dice, meta["counted"] = False
+    def list(self) -> list[dict];  def delete(self, game_id) -> None
+    def export(self, game_id) -> bytes;  def import_(self, data: bytes) -> str
+```
+
+### elo.py
+```python
+def update(ratings: dict[str, float], ranking: list[list[str]], k: float = 24) -> dict[str, float]   # best first, inner list = tie; same setup twice: no change between them
+class Scoreboard:  # SQLite or JSON file: record(result), table(), history(setup)
+def setup_key(model: str, thinking: str, personality: str | None) -> str
+```
+
+### llm/connect.py
+```python
+@dataclass class Reply: text: str; thinking: str; seconds: float; tokens_in: int; tokens_out: int; finish: str
+class ChatModel:   # OpenAI-compatible, streaming, urllib only
+    def __init__(self, url, model, key=None, effort="xhigh", max_tokens=32000, slots=1)
+    def ask(self, messages, timeout: float, on_text=None, on_thinking=None) -> Reply   # raises Offline or TooSlow
+    def models(self) -> list[str];  def efforts(self) -> list[str]
+def nearest_effort(wanted: str, supported: list[str]) -> str
+```
+
+### llm/protocol.py
+```python
+def instructions(settings, personality: str | None = None) -> str       # neutral rules text for the system message
+def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | None = None) -> str
+def parse(text: str, kind: str) -> tuple[list[dict], str]               # (actions for Game.act in order, diary line) or BadAnswer with an exact reason
+```
+Kinds: `placement`, `turn` (place and optional message), `attack`, `move`, `reply`, `answer`. Rival text is always quoted as
+data, never placed where instructions stand.
+
+### llm/seat.py
+```python
+class LlmSeat:  # keeps the diary; one retry, then None so the caller uses Game.fallback
+    def __init__(self, model: ChatModel, settings, personality=None, time_limit=600)
+    def decide(self, game: Game, seat: int, waiting: dict) -> list[dict] | None
+```
+
+### simulate.py
+```python
+def play(game: Game, bots: dict[int, Bot], max_actions: int = 200_000) -> dict   # result summary, raises on any rule violation
+def check_invariants(before: dict, events: list[dict], game: Game) -> None         # armies never appear or vanish unexplained, owners consistent
+python -m pactbreaker.simulate --games 1000 --bots greedy,greedy,opportunist,defender --players 4 [--json out]
+```
+
+### report.py
+```python
+def html(game: Game, thoughts: list[dict], models: dict[int, str]) -> str   # one self-contained page: map, turns, talk, thoughts, pacts; all text escaped
+```
+
+### estimate.py
+```python
+def decisions(settings) -> tuple[float, float, float]                       # low, expected, high number of LLM decisions
+def duration(settings, seats: list[dict]) -> dict                            # {"low","expected","high" seconds, "slowest"}; seats: seconds per decision, server
+```
