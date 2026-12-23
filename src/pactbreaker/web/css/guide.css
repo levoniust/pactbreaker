@@ -1,0 +1,211 @@
+/* guide.css — the rules page and the first-game guide. Loaded by guide.js once.
+   Class names start with gu-. Colours come from the theme variables with safe
+   fallbacks; colour is never the only sign. */
+
+.gu {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1rem;
+  line-height: 1.5;
+  color: var(--fg, #1a1a2e);
+  overflow-wrap: break-word;
+}
+
+.gu-title {
+  font-size: 1.5rem;
+  margin: 0.5rem 0;
+}
+
+.gu-p {
+  margin: 0.5rem 0;
+}
+
+.gu-h {
+  font-size: 1.15rem;
+  margin: 1.25rem 0 0.4rem;
+  border-bottom: 1px solid var(--line, #b8c0d8);
+  padding-bottom: 0.2rem;
+  scroll-margin-top: 0.5rem;
+}
+
+.gu-sec {
+  margin-bottom: 0.75rem;
+}
+
+.gu-list {
+  margin: 0.4rem 0;
+  padding-left: 1.4rem;
+}
+
+.gu-list li {
+  margin: 0.25rem 0;
+}
+
+.gu-note {
+  margin: 0.5rem 0;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--accent, #3457d5);
+  background: var(--note-bg, rgba(52, 87, 213, 0.08));
+}
+
+.gu-toc {
+  margin: 0.6rem 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line, #b8c0d8);
+  border-radius: 6px;
+}
+
+.gu-toc ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+}
+
+.gu-toc-link {
+  color: var(--link, #24408e);
+  text-decoration: underline;
+}
+
+.gu-toc-link:hover {
+  color: var(--accent, #3457d5);
+}
+
+.gu-draw {
+  display: block;
+  width: 100%;
+  max-width: 22rem;
+  height: auto;
+  margin: 0.6rem auto;
+}
+
+.gu-tablewrap {
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
+
+.gu-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.95rem;
+}
+
+.gu-table th,
+.gu-table td {
+  border: 1px solid var(--line, #b8c0d8);
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+}
+
+.gu-foot {
+  margin-top: 1.5rem;
+  font-style: italic;
+}
+
+/* focus: always visible */
+.gu a:focus-visible,
+.gu button:focus-visible,
+.gu-h:focus {
+  outline: 3px solid var(--accent, #3457d5);
+  outline-offset: 2px;
+}
+
+.gu-h:focus {
+  outline-offset: 4px;
+}
+
+/* --- the first-game guide overlay --- */
+
+.gu-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 12, 24, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 40;
+}
+
+.gu-dialog {
+  background: var(--bg, #ffffff);
+  color: var(--fg, #1a1a2e);
+  border: 1px solid var(--line, #b8c0d8);
+  border-radius: 8px;
+  max-width: 30rem;
+  width: 100%;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 1rem 1.25rem;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+.gu-step-count {
+  margin: 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.gu-step-title {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1.2rem;
+}
+
+.gu-step-body {
+  min-height: 3rem;
+}
+
+.gu-step-buttons {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: flex-end;
+  margin-top: 0.9rem;
+}
+
+.gu-btn {
+  font: inherit;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--line, #8890a8);
+  border-radius: 6px;
+  background: var(--btn-bg, #f2f4fa);
+  color: var(--fg, #1a1a2e);
+  cursor: pointer;
+}
+
+.gu-btn:hover {
+  border-color: var(--accent, #3457d5);
+}
+
+.gu-btn[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.gu-primary {
+  background: var(--accent, #3457d5);
+  border-color: var(--accent, #3457d5);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* small screens: full width, smaller title */
+@media (max-width: 500px) {
+  .gu {
+    padding: 0.6rem;
+  }
+  .gu-title {
+    font-size: 1.25rem;
+  }
+  .gu-dialog {
+    padding: 0.75rem;
+  }
+}
+
+/* reduced motion: no smooth scrolling (the JS checks this too) */
+@media (prefers-reduced-motion: reduce) {
+  .gu-toc-link {
+    scroll-behavior: auto;
+  }
+}
