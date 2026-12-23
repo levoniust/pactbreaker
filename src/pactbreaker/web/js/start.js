@@ -3,6 +3,7 @@
 //
 // Every string a person reads comes from the server or from the fixed word lists below.
 
+import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
 import { clear, confirmDialog, dialog, duration, el, field, loadCss, store, toast } from "./ui.js";
 
@@ -11,6 +12,7 @@ import { clear, confirmDialog, dialog, duration, el, field, loadCss, store, toas
 // before a round trip (the model book, the bot names, the thinking levels).
 
 const NAME_KEY = "pactbreaker.name";
+const SEATS_KEY = "pactbreaker.new-seats"; // the table of seats, so typed names stay
 const TESTS_KEY = "pactbreaker.model-tests"; // {modelId: {verdict, why, seconds, legal, efforts, at}}
 const SECONDS_KEY = "pactbreaker.model-seconds"; // {modelId: seconds} — what the time estimate uses
 const ADMIN_KEY = "pactbreaker.admin"; // the same key api.js keeps the admin token under
@@ -19,6 +21,10 @@ const QUICK_TEST_MS = 25 * 1000; // Play now waits at most this long per model
 const DEFAULT_LLM_SECONDS = 10; // a guess for a model that was never tested; a test replaces it
 
 const EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const BOT_WAYS = {
+  greedy: "Attacks a lot", opportunist: "Waits for its chance", defender: "Defends", random: "Plays by chance",
+  pacifist: "Peaceful", faker: "Only pretends to attack", traitor: "Makes pacts and breaks them",
+};
 const BOT_NAMES = ["greedy", "opportunist", "defender", "random", "pacifist", "faker", "traitor"];
 // names at the table: they must never tell which model or bot sits there
 const TABLE_NAMES = ["Ada", "Ben", "Cleo", "Dan", "Eve", "Finn", "Gus", "Hana"];
@@ -36,16 +42,23 @@ const GROUP_LABELS = {
   Politics: "Talk and pacts", "Black Death": "The Black Death", Ending: "How the game ends",
 };
 const WIN_LABELS = {
-  last_standing: "Last one standing — play until one player holds every land.",
-  domination: "Domination — end a round holding enough of the map.",
-  round_limit: "Round limit — after a fixed number of rounds the highest score wins.",
+  last_standing: "Last one standing",
+  domination: "Domination",
+  round_limit: "Round limit",
 };
-const KIND_LABELS = {
-  me: "Person — me",
-  friend: "Person — a friend, who comes with the room code",
-  llm: "AI — a model from the book",
-  bot: "Simple bot",
+const WIN_HELP = {
+  last_standing: "Play until one player holds every land.",
+  domination: "End a round holding enough of the map.",
+  round_limit: "After a fixed number of rounds the highest score wins.",
 };
+const WHO_OPTIONS = [
+  { value: "me", label: "Me" },
+  { value: "friend", label: "A friend" },
+  { value: "llm", label: "AI" },
+  { value: "bot", label: "Simple bot" },
+];
+const PERSONALITIES = ["None", "Random", "cautious", "bold", "loyal", "schemer", "trader", "avenger", "diplomat", "opportunist", "Own words"];
+const PERSONALITY_LIST = ["cautious", "bold", "loyal", "schemer", "trader", "avenger", "diplomat", "opportunist"];
 
 // --- small helpers ----------------------------------------------------------
 
@@ -180,63 +193,92 @@ function menuScreen(container) {
   const isAdmin = admin.has();
   const root = el("main", { class: "s-menu stack stack--loose" });
 
-  root.appendChild(el("header", { class: "s-hero" },
-    el("h1", { class: "s-title", tabindex: -1 }, "Pactbreaker"),
-    el("p", { class: "s-tagline" }, "A turn-based game of conquest: talk, make pacts, break them — with friends and AIs around the table."),
-  ));
+  const hero = el("header", { class: "s-hero" });
+  const heroWorld = el("div", { class: "s-hero-world", "aria-hidden": "true" });
+  const heroMapBox = el("div");
+  heroWorld.appendChild(heroMapBox); // the map sets its own position on its box
+  root.appendChild(heroWorld);
+  hero.appendChild(el("h1", { class: "s-title", tabindex: -1 }, "Pactbreaker"));
+  hero.appendChild(el("p", { class: "s-tagline" },
+    "A turn based game of conquest. Talk, make pacts, break them, with friends and AIs around the table."));
+  root.appendChild(hero);
 
   const choices = el("div", { class: "s-choices", role: "group", "aria-label": "What do you want to do?" });
+  const goOnBox = el("div", { class: "s-go-on" });
+  root.appendChild(goOnBox);
   if (isAdmin) {
-    const playButton = el("button", { type: "button", class: "s-choice primary", onclick: () => playNow(playButton) }, "Play now");
+    const playButton = el("button", { type: "button", class: "s-card s-card--main", onclick: () => playNow(playButton) },
+      el("span", { class: "s-card-title" }, "Play now"),
+      el("span", { class: "s-card-sub" }, "You against 3 AIs or bots, medium map"),
+    );
     choices.appendChild(playButton);
-    choices.appendChild(el("a", { class: "s-choice", href: "#/new" }, "New game"));
+    choices.appendChild(el("a", { class: "s-card", href: "#/new" },
+      el("span", { class: "s-card-title" }, "New game"),
+      el("span", { class: "s-card-sub" }, "Choose everything"),
+    ));
   }
-  choices.appendChild(el("a", { class: "s-choice", href: "#/join" }, "Join a friend"));
+  choices.appendChild(el("a", { class: "s-card", href: "#/join" },
+    el("span", { class: "s-card-title" }, "Join a friend"),
+    el("span", { class: "s-card-sub" }, "With a room code"),
+  ));
   root.appendChild(choices);
 
   const links = el("nav", { class: "s-links", "aria-label": "More" });
   const link = (href, label) => el("a", { class: "s-link", href }, label);
-  if (isAdmin) {
-    links.appendChild(link("#/models", "AI models"));
-    links.appendChild(link("#/saves", "Saved games"));
-  }
+  if (isAdmin) links.appendChild(link("#/saves", "Saved games"));
+  if (isAdmin) links.appendChild(link("#/tournaments", "Tournaments"));
+  if (isAdmin) links.appendChild(link("#/editor", "Map editor"));
   links.appendChild(link("#/scores", "Scores"));
+  if (isAdmin) links.appendChild(link("#/models", "AI models"));
   links.appendChild(link("#/rules", "Rules"));
   links.appendChild(el("button", { type: "button", class: "s-link", onclick: () => lookDialog() }, "Look"));
   root.appendChild(links);
 
   if (!isAdmin) root.appendChild(el("p", { class: "s-note" }, adminSentence()));
 
-  const continueBox = el("section", { class: "panel stack s-continue", hidden: true, "aria-label": "Continue" });
-  root.appendChild(continueBox);
-  if (isAdmin) fillContinue(continueBox);
-
   container.appendChild(root);
   root.querySelector("h1")?.focus?.();
-  return { destroy() {} };
+
+  let heroMap = null;
+  if (isAdmin) {
+    api.world({}).then((data) => {
+      if (!data || !data.world) return;
+      import("./map.js").then((mod) => {
+        heroMap = mod.createMap(heroMapBox, data.world);
+      }).catch(() => { /* the menu works without the drawing */ });
+    }).catch(() => { /* no world, no background: fine */ });
+  }
+
+  fillGoOn(goOnBox);
+
+  return {
+    destroy() {
+      if (heroMap && typeof heroMap.destroy === "function") heroMap.destroy();
+    },
+  };
 }
 
-async function fillContinue(box) {
-  let games = [];
-  try {
-    games = (await api.games()).games || [];
-  } catch {
-    return; // the server did not answer: the menu stays without a Continue
-  }
-  // newest first: the store lists games in creation order, so reverse it
-  const unfinished = games
-    .filter((g) => g.open && g.status && g.status.state !== "over")
-    .reverse();
-  if (!unfinished.length) return;
-  clear(box);
-  box.hidden = false;
-  box.appendChild(el("h2", {}, "Continue"));
-  for (const game of unfinished) {
-    const state = game.status && game.status.state ? String(game.status.state) : "open";
-    box.appendChild(el("div", { class: "row s-continue-row" },
-      el("span", { class: "mono" }, `Game ${String(game.id).slice(0, 8)}`),
-      el("span", { class: "chip" }, state),
-      el("button", { type: "button", class: "btn small", onclick: () => goOn(game.id) }, "Go on"),
+async function fillGoOn(box) {
+  const owned = Object.keys(tokens.all());
+  if (!owned.length) return; // no game of this device: no card, no empty box
+  for (const id of owned) {
+    let view = null;
+    try {
+      view = await api.view(id);
+    } catch {
+      continue; // the game is gone or the token left: skip it
+    }
+    const state = view && view.status && view.status.state ? String(view.status.state) : "running";
+    if (["over", "error"].includes(state)) continue;
+    const players = Array.isArray(view.players) ? view.players.length : 0;
+    const round = Number.isInteger(view.round) ? view.round : 1;
+    box.appendChild(el("button", {
+      type: "button",
+      class: "s-card s-card--go",
+      onclick: () => goOn(id),
+    },
+      el("span", { class: "s-card-title" }, "Go on"),
+      el("span", { class: "s-card-sub" }, `Round ${round} with ${players} players`),
     ));
   }
 }
@@ -381,12 +423,13 @@ function newGameScreen(container) {
     }, 350));
   };
 
+  const saved = store.get(SEATS_KEY, null);
   const state = {
     specs: [],
     presets: {},
     preset: "standard",
     changes: {},
-    seats: [
+    seats: Array.isArray(saved) && saved.length ? saved : [
       { kind: "me", name: String(store.get(NAME_KEY, "") || "") },
       { kind: "bot", bot: "greedy", name: "Ben" },
       { kind: "bot", bot: "opportunist", name: "Cleo" },
@@ -394,6 +437,9 @@ function newGameScreen(container) {
     ],
     models: [],
     thinking: "xhigh",
+    maps: [], // the saved maps of the editor, from the server
+    ownMap: null, // the chosen saved map, or null for a random world
+    pendingMapId: null, // a map the editor handed over, read once
     world: null,
     code: null,
     worldError: "",
@@ -402,31 +448,44 @@ function newGameScreen(container) {
     checking: true,
     creating: false,
     mapProbe: null,
+    search: "",
   };
 
-  const root = el("main", { class: "s-new stack stack--loose" });
-  const topBox = el("section", { class: "panel stack", "aria-label": "The basics" });
-  const seatsBox = el("section", { class: "panel stack", "aria-label": "The seats" });
-  const winBox = el("section", { class: "panel stack", "aria-label": "How to win" });
-  const worldBox = el("section", { class: "panel stack", "aria-label": "The world" });
-  const moreBox = el("details", { class: "panel s-more" });
+  const root = el("main", { class: "s-new stack stack--tight" });
+  root.appendChild(el("h1", { class: "visually-hidden" }, "New game"));
+
+  // one row on top: size, players, way to win
+  const topBox = el("section", { class: "s-top row", "aria-label": "The basics" });
+  // left: the seats, right: the world
+  const seatsBox = el("section", { class: "s-seats-col stack stack--tight", "aria-label": "The seats" });
+  const worldBox = el("section", { class: "s-world-col stack stack--tight", "aria-label": "The world" });
+  const mainGrid = el("div", { class: "s-new-main" });
+  mainGrid.appendChild(seatsBox);
+  mainGrid.appendChild(worldBox);
+  // more settings, closed at first
+  const moreBox = el("details", { class: "s-more panel" });
   const moreSummary = el("summary", {}, "More settings");
-  const moreBody = el("div", { class: "stack" });
+  const moreBody = el("div", { class: "stack stack--tight" });
   moreBox.appendChild(moreSummary);
   moreBox.appendChild(moreBody);
-  const estimateBox = el("p", { class: "s-estimate", role: "status", "aria-live": "polite" }, "Working out how long this game takes…");
-  const startBox = el("div", { class: "s-startbox stack stack--tight" });
+  // the fixed bar at the bottom: the estimate and Start
+  const bar = el("div", { class: "s-bar" });
+  const estimateBox = el("p", { class: "s-estimate", role: "status", "aria-live": "polite" },
+    "Working out how long this game takes…");
+  const missingBox = el("p", { class: "s-problems", role: "status" });
+  const startButton = el("button", { type: "button", class: "primary s-start", onclick: () => startGame() }, "Start");
+  bar.appendChild(el("div", { class: "s-bar-text" }, estimateBox, missingBox));
+  bar.appendChild(startButton);
 
+  root.appendChild(el("div", { class: "s-page-head" }, el("a", { class: "btn small", href: "#/" }, "Back"),
+    el("h1", { tabindex: -1 }, "New game")));
   root.appendChild(topBox);
-  root.appendChild(seatsBox);
-  root.appendChild(winBox);
-  root.appendChild(worldBox);
+  root.appendChild(mainGrid);
   root.appendChild(moreBox);
-  root.appendChild(estimateBox);
-  root.appendChild(startBox);
   container.appendChild(root);
+  document.body.appendChild(bar); // fixed, so it lives outside #app
 
-  const problemSpans = {}; // setting name -> the span that shows its problems
+  const problemSpans = {}; // setting name -> the spans that show its problems
   let worldGen = 0;
 
   function specOf(name) {
@@ -448,10 +507,24 @@ function newGameScreen(container) {
     return out;
   }
 
+  function persistSeats() {
+    store.set(SEATS_KEY, state.seats.map((seat) => ({
+      kind: seat.kind,
+      open: seat.open,
+      name: seat.name,
+      bot: seat.bot,
+      model_id: seat.model_id,
+      effort: seat.effort,
+      personality: seat.personality,
+      personalityText: seat.personalityText,
+      more: seat.more,
+    })));
+  }
+
   function setValue(name, value) {
     state.changes[name] = value;
+    if (name === "players") adjustSeats(); // the seats follow the setting
     renderTop();
-    renderWin();
     renderSeats();
     updateBadges();
     soon("checks", refreshChecks);
@@ -463,63 +536,86 @@ function newGameScreen(container) {
     return a === b;
   }
 
-  // -- the top three ---------------------------------------------------------
+  // a saved map decides the world size: everybody needs at least 3 lands
+  function playerCap() {
+    if (!state.ownMap) return 6;
+    return Math.max(2, Math.floor((state.ownMap.lands || []).length / 3));
+  }
+
+  // -- the top row ---------------------------------------------------------
 
   function renderTop() {
     clear(topBox);
-    topBox.appendChild(el("h2", {}, "The basics"));
-    const grid = el("div", { class: "s-top grid grid--3" });
-
-    // map size, with the number of lands
-    const sizeRow = el("div", { class: "row s-size-row", role: "group", "aria-label": "Map size" });
-    const lands = effective("territories");
-    for (const size of MAP_SIZES) {
-      sizeRow.appendChild(el("button", {
-        type: "button",
-        class: `s-size${lands === size.lands ? " s-size--on" : ""}`,
-        "aria-pressed": String(lands === size.lands),
-        onclick: () => setValue("territories", size.lands),
-      }, `${size.label} — ${size.lands} lands`));
+    if (state.ownMap) {
+      // a saved map has its own size: the size choice becomes its number of lands
+      topBox.appendChild(el("div", { class: "stack stack--tight" },
+        el("label", {}, "Map size"),
+        el("p", { class: "s-help" }, `${(state.ownMap.lands || []).length} lands, from the map editor`)));
+    } else {
+      const sizeRow = el("div", { class: "row s-size-row", role: "group", "aria-label": "Map size" });
+      const lands = effective("territories");
+      for (const size of MAP_SIZES) {
+        sizeRow.appendChild(el("button", {
+          type: "button",
+          class: `s-size${lands === size.lands ? " s-size--on" : ""}`,
+          "aria-pressed": String(lands === size.lands),
+          "aria-label": `${size.label}, ${size.lands} lands`,
+          onclick: () => setValue("territories", size.lands),
+        }, size.label));
+      }
+      topBox.appendChild(el("div", { class: "stack stack--tight" },
+        el("label", {}, "Map size"), sizeRow, problemSpan("territories")));
     }
-    grid.appendChild(el("div", { class: "stack stack--tight" },
-      el("label", {}, "Map size"), sizeRow,
-      problemSpan("territories"),
-    ));
 
-    // players
     const playersSelect = el("select", {
       "aria-label": "Number of players",
       onchange: (event) => syncPlayers(Number(event.target.value)),
     });
-    for (let n = 2; n <= 6; n += 1) {
-      playersSelect.appendChild(el("option", { value: String(n) }, String(n)));
-    }
-    playersSelect.value = String(effective("players"));
-    grid.appendChild(el("div", { class: "stack stack--tight" },
+    for (let n = 2; n <= playerCap(); n += 1) playersSelect.appendChild(el("option", { value: String(n) }, String(n)));
+    playersSelect.value = String(Math.min(effective("players"), playerCap()));
+    topBox.appendChild(el("div", { class: "stack stack--tight" },
       el("label", {}, "Players"), playersSelect, problemSpan("players"),
-    ));
+      state.ownMap ? el("p", { class: "s-help" }, `This map has ${(state.ownMap.lands || []).length} lands, so at most ${playerCap()} players.`) : null));
 
-    // AI thinking level: one control for all AI seats
-    const effortSelect = el("select", {
-      "aria-label": "AI thinking level",
-      onchange: (event) => {
-        state.thinking = event.target.value;
-        for (const seat of state.seats) if (seat.kind === "llm") seat.effort = state.thinking;
-        renderSeats();
-      },
+    const winSelect = el("select", {
+      "aria-label": "The way to win",
+      onchange: (event) => setValue("win_mode", event.target.value),
     });
-    for (const level of EFFORT_LEVELS) effortSelect.appendChild(el("option", { value: level }, level));
-    effortSelect.value = commonEffort();
-    grid.appendChild(el("div", { class: "stack stack--tight" },
-      el("label", {}, "AI thinking level"), effortSelect,
-      el("p", { class: "s-help" }, "How hard every AI thinks. A seat card can change one AI on its own."),
-    ));
+    for (const [value, label] of Object.entries(WIN_LABELS)) winSelect.appendChild(el("option", { value }, label));
+    winSelect.value = effective("win_mode");
+    topBox.appendChild(el("div", { class: "stack stack--tight" },
+      el("label", {}, "The way to win"), winSelect, problemSpan("win_mode"),
+      el("p", { class: "s-help" }, WIN_HELP[effective("win_mode")] || "")));
 
-    topBox.appendChild(grid);
+    if (effective("win_mode") === "domination") {
+      const share = specOf("domination_share");
+      const input = el("input", {
+        type: "number",
+        min: share ? share.minimum : 1,
+        max: share ? share.maximum : 100,
+        value: String(effective("domination_share")),
+        "aria-label": "Share of the map to hold",
+        onchange: (event) => setValue("domination_share", Number(event.target.value)),
+      });
+      topBox.appendChild(el("div", { class: "stack stack--tight" },
+        el("label", {}, "Hold this share of the lands"), input, problemSpan("domination_share")));
+    }
+    if (effective("win_mode") === "round_limit") {
+      const limit = specOf("round_limit");
+      const input = el("input", {
+        type: "number",
+        min: limit ? limit.minimum : 1,
+        max: limit ? limit.maximum : 99,
+        value: String(effective("round_limit")),
+        "aria-label": "Number of rounds",
+        onchange: (event) => setValue("round_limit", Number(event.target.value)),
+      });
+      topBox.appendChild(el("div", { class: "stack stack--tight" },
+        el("label", {}, "Rounds before the score counts"), input, problemSpan("round_limit")));
+    }
   }
 
   function problemSpan(name) {
-    // the same setting can show its problem in more than one place (top, win, more settings)
     const span = el("p", { class: "s-problem", hidden: true });
     if (!problemSpans[name]) problemSpans[name] = [];
     problemSpans[name].push(span);
@@ -534,13 +630,14 @@ function newGameScreen(container) {
   }
 
   function syncPlayers(count) {
-    const n = Math.max(2, Math.min(6, Math.round(count) || 2));
+    const n = Math.max(2, Math.min(playerCap(), Math.round(count) || 2));
     state.changes.players = n;
     while (state.seats.length < n) {
       const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
       state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });
     }
     while (state.seats.length > n) state.seats.pop();
+    persistSeats();
     renderTop();
     renderSeats();
     updateBadges();
@@ -557,124 +654,168 @@ function newGameScreen(container) {
   function renderSeats() {
     clear(seatsBox);
     seatsBox.appendChild(el("h2", {}, "The seats"));
-    const grid = el("div", { class: "s-seats grid" });
-    state.seats.forEach((seat, i) => grid.appendChild(seatCard(seat, i)));
-    seatsBox.appendChild(grid);
+    const list = el("div", { class: "s-seats stack stack--tight" });
+    state.seats.forEach((seat, i) => list.appendChild(seatRow(seat, i)));
+    seatsBox.appendChild(list);
     seatsBox.appendChild(el("div", { class: "row" },
       el("button", {
         type: "button",
+        class: "quiet small",
         onclick: () => {
-          if (state.seats.length >= 6) return;
+          if (state.seats.length >= playerCap()) return;
           const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
           state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });
           syncPlayers(state.seats.length);
         },
-        disabled: state.seats.length >= 6,
+        disabled: state.seats.length >= playerCap(),
       }, "Add a seat"),
-      el("span", { class: "s-help" }, "Two to six seats. The same AI may sit more than once."),
+      el("span", { class: "s-help" }, "Two to six seats."),
     ));
   }
 
-  function seatCard(seat, index) {
-    const card = el("div", { class: "s-seat-card stack stack--tight", "aria-label": `Seat ${index + 1}` });
-    card.appendChild(el("h3", { class: `seat-${index}` }, `Seat ${index + 1}`));
+  function seatRow(seat, index) {
+    const row = el("div", { class: "s-seat-row", "aria-label": `Seat ${index + 1}` });
+    row.appendChild(el("span", { class: `s-seat-mark seat-${index}`, "aria-hidden": "true" },
+      MARKS[index % MARKS.length]));
 
-    const kindSelect = el("select", {
+    const who = el("select", {
       "aria-label": `Seat ${index + 1}: who sits here`,
       onchange: (event) => changeKind(seat, event.target.value),
     });
-    for (const [value, label] of Object.entries(KIND_LABELS)) {
-      kindSelect.appendChild(el("option", { value }, label));
+    for (const option of WHO_OPTIONS) who.appendChild(el("option", { value: option.value }, option.label));
+    who.value = seat.kind === "person" && seat.open ? "friend" : seat.kind;
+    row.appendChild(who);
+
+    const nameInput = el("input", {
+      type: "text",
+      maxlength: 100,
+      value: seat.name || "",
+      placeholder: seat.open ? "Your friend chooses this later" : "Name at the table",
+      "aria-label": `Seat ${index + 1}: name at the table`,
+      oninput: (event) => {
+        seat.name = event.target.value;
+        persistSeats();
+        renderStart();
+      },
+    });
+    row.appendChild(nameInput);
+
+    if (seat.kind === "llm") {
+      if (state.models.length) {
+        const modelSelect = el("select", {
+          "aria-label": `Seat ${index + 1}: which model`,
+          onchange: (event) => {
+            seat.model_id = event.target.value;
+            persistSeats();
+            soon("checks", refreshChecks);
+          },
+        });
+        for (const model of state.models) {
+          modelSelect.appendChild(el("option", { value: model.id }, model.name));
+        }
+        modelSelect.value = seat.model_id && state.models.some((m) => m.id === seat.model_id)
+          ? seat.model_id : state.models[0].id;
+        seat.model_id = modelSelect.value;
+        row.appendChild(modelSelect);
+      } else {
+        row.appendChild(el("button", {
+          type: "button",
+          class: "quiet small",
+          onclick: () => addModelDialog(() => {
+            api.models().then((book) => {
+              state.models = (book && book.models) || [];
+              renderSeats();
+              renderStart();
+            }).catch(() => toast("The model book could not be read.", "error"));
+          }),
+        }, "Add a model"));
+      }
+      row.appendChild(el("button", {
+        type: "button",
+        class: "quiet small s-seat-more",
+        "aria-expanded": String(Boolean(seat.more)),
+        onclick: () => {
+          seat.more = !seat.more;
+          persistSeats();
+          renderSeats();
+        },
+      }, seat.more ? "Less" : "More"));
     }
-    kindSelect.value = seat.kind === "person" && seat.open ? "friend" : seat.kind;
-    card.appendChild(kindSelect);
 
-    if (seat.kind === "person" || seat.kind === "me") {
-      const friend = Boolean(seat.open);
-      const nameInput = el("input", {
-        type: "text",
-        maxlength: 100,
-        value: seat.name || "",
-        placeholder: friend ? "Your friend chooses this later" : "Your name",
-        "aria-label": `Seat ${index + 1}: name`,
-        oninput: (event) => {
-          seat.name = event.target.value;
-          renderStart();
-        },
-      });
-      card.appendChild(nameInput);
-      if (friend) {
-        card.appendChild(el("p", { class: "s-help" }, "This seat stays free until your friend opens the game with the room code."));
-      }
-    } else if (seat.kind === "llm") {
-      const modelSelect = el("select", {
-        "aria-label": `Seat ${index + 1}: which model`,
+    if (seat.kind === "bot") {
+      const botSelect = el("select", {
+        "aria-label": `Seat ${index + 1}: how this bot plays`,
         onchange: (event) => {
-          seat.model_id = event.target.value;
-          renderStart();
-          soon("checks", refreshChecks);
+          seat.bot = event.target.value;
+          persistSeats();
         },
       });
-      if (!state.models.length) {
-        modelSelect.appendChild(el("option", { value: "" }, "No models in the book — add one under AI models"));
-      }
-      for (const model of state.models) {
-        modelSelect.appendChild(el("option", { value: model.id }, `${model.name} (${model.cloud ? "cloud" : "local"})`));
-      }
-      modelSelect.value = seat.model_id && state.models.some((m) => m.id === seat.model_id) ? seat.model_id : "";
-      card.appendChild(modelSelect);
+      for (const [bot, how] of Object.entries(BOT_WAYS)) botSelect.appendChild(el("option", { value: bot }, how));
+      botSelect.value = seat.bot;
+      row.appendChild(botSelect);
+    }
 
-      const personality = el("input", {
-        type: "text",
-        maxlength: 100,
-        value: seat.personality || "",
-        placeholder: "Random",
-        "aria-label": `Seat ${index + 1}: personality`,
-        oninput: (event) => {
-          seat.personality = event.target.value;
+    if (state.seats.length > 2) {
+      row.appendChild(el("button", {
+        type: "button",
+        class: "quiet small",
+        "aria-label": `Seat ${index + 1}: remove`,
+        onclick: () => {
+          state.seats.splice(index, 1);
+          syncPlayers(state.seats.length);
         },
-      });
-      card.appendChild(personality);
-      card.appendChild(el("p", { class: "s-help" }, "A personality is optional — leave it empty for a random one."));
+      }, "Remove"));
+    }
 
-      const effortSelect = el("select", {
+    if (seat.kind === "llm" && seat.more) {
+      const extra = el("div", { class: "s-seat-extra stack stack--tight" });
+      const effort = el("select", {
         "aria-label": `Seat ${index + 1}: thinking level`,
         onchange: (event) => {
           seat.effort = event.target.value;
-          renderTop();
+          persistSeats();
         },
       });
-      for (const level of EFFORT_LEVELS) effortSelect.appendChild(el("option", { value: level }, level));
-      effortSelect.value = seat.effort || state.thinking;
-      card.appendChild(effortSelect);
-    } else {
-      const botSelect = el("select", {
-        "aria-label": `Seat ${index + 1}: which bot`,
+      for (const level of EFFORT_LEVELS) effort.appendChild(el("option", { value: level }, level));
+      effort.value = seat.effort || state.thinking;
+      extra.appendChild(el("label", { class: "s-seat-extra-label" }, "Thinking level"));
+      extra.appendChild(effort);
+
+      const personality = el("select", {
+        "aria-label": `Seat ${index + 1}: personality`,
         onchange: (event) => {
-          seat.bot = event.target.value;
-          seat.name = botName(seat.bot);
+          seat.personality = event.target.value;
+          persistSeats();
           renderSeats();
         },
       });
-      for (const bot of BOT_NAMES) botSelect.appendChild(el("option", { value: bot }, botName(bot)));
-      botSelect.value = seat.bot || "greedy";
-      card.appendChild(botSelect);
+      for (const choice of PERSONALITIES) personality.appendChild(el("option", { value: choice }, choice));
+      personality.value = seat.personality || "None";
+      extra.appendChild(el("label", { class: "s-seat-extra-label" }, "Personality"));
+      extra.appendChild(personality);
+      extra.appendChild(el("p", { class: "s-help" },
+        "None lets the AI play as itself. Random picks one of the list when the game is created."));
+      if (personality.value === "Own words") {
+        const words = el("input", {
+          type: "text",
+          maxlength: 100,
+          value: seat.personalityText || "",
+          placeholder: "Describe the character in a few words",
+          "aria-label": `Seat ${index + 1}: personality in your own words`,
+          oninput: (event) => {
+            seat.personalityText = event.target.value;
+            persistSeats();
+          },
+        });
+        extra.appendChild(words);
+      }
+      row.appendChild(extra);
     }
-
-    card.appendChild(el("button", {
-      type: "button",
-      class: "quiet small",
-      onclick: () => {
-        if (state.seats.length <= 2) return;
-        state.seats.splice(index, 1);
-        syncPlayers(state.seats.length);
-      },
-      disabled: state.seats.length <= 2,
-    }, "Remove this seat"));
-    return card;
+    return row;
   }
 
   function changeKind(seat, kind) {
+    const own = seat.kind === "me" || seat.kind === "person"; // a person takes the name along
     if (kind === "me" || kind === "friend") {
       const open = kind === "friend";
       seat.kind = "person";
@@ -685,87 +826,60 @@ function newGameScreen(container) {
       delete seat.open;
       seat.model_id = seat.model_id || (state.models.length ? state.models[0].id : "");
       seat.effort = seat.effort || state.thinking;
-      seat.name = modelName(state.models, seat.model_id);
+      seat.name = own ? tableName(state.seats) : seat.name || tableName(state.seats);
     } else {
       seat.kind = "bot";
       delete seat.open;
       seat.bot = seat.bot || "greedy";
-      seat.name = botName(seat.bot);
+      seat.name = own ? tableName(state.seats) : seat.name || tableName(state.seats);
     }
+    persistSeats();
     renderSeats();
-    renderStart();
     soon("checks", refreshChecks);
   }
 
-  // -- the way to win ----------------------------------------------------------
-
-  function renderWin() {
-    clear(winBox);
-    winBox.appendChild(el("h2", {}, "The way to win"));
-    const modeSelect = el("select", {
-      "aria-label": "The way to win",
-      onchange: (event) => setValue("win_mode", event.target.value),
-    });
-    for (const [value, label] of Object.entries(WIN_LABELS)) {
-      modeSelect.appendChild(el("option", { value }, label));
-    }
-    modeSelect.value = effective("win_mode");
-    winBox.appendChild(modeSelect);
-    winBox.appendChild(problemSpan("win_mode"));
-
-    const mode = effective("win_mode");
-    if (mode === "domination") {
-      const share = specOf("domination_share");
-      const input = el("input", {
-        type: "number",
-        min: share ? share.minimum : 1,
-        max: share ? share.maximum : 100,
-        value: String(effective("domination_share")),
-        "aria-label": "Share of the map to hold",
-        onchange: (event) => setValue("domination_share", Number(event.target.value)),
-      });
-      winBox.appendChild(field({ label: "Hold this share of the lands at the end of a round", help: share ? share.help : null, input }));
-      winBox.appendChild(problemSpan("domination_share"));
-    }
-    if (mode === "round_limit") {
-      const limit = specOf("round_limit");
-      const input = el("input", {
-        type: "number",
-        min: limit ? limit.minimum : 1,
-        max: limit ? limit.maximum : 99,
-        value: String(effective("round_limit")),
-        "aria-label": "Number of rounds",
-        onchange: (event) => setValue("round_limit", Number(event.target.value)),
-      });
-      winBox.appendChild(field({ label: "Rounds before the highest score wins", help: limit ? limit.help : null, input }));
-      winBox.appendChild(problemSpan("round_limit"));
-    }
-    winBox.appendChild(el("p", { class: "s-help" }, WIN_LABELS[mode] || ""));
-  }
-
-  // -- the world preview --------------------------------------------------------
+  // -- the world ---------------------------------------------------------------
 
   function renderWorld() {
     clear(worldBox);
     worldBox.appendChild(el("h2", {}, "The world"));
+
+    const choice = el("select", {
+      "aria-label": "Which world",
+      onchange: (event) => {
+        state.ownMap = state.maps.find((m) => m.id === event.target.value) || null;
+        adjustSeats();
+        renderTop();
+        renderWorld();
+        soon("checks", refreshChecks);
+        soon("world", () => refreshWorld());
+      },
+    });
+    choice.appendChild(el("option", { value: "" }, "Random world"));
+    for (const m of state.maps) {
+      choice.appendChild(el("option", { value: m.id }, `${m.name}, ${(m.lands || []).length} lands`));
+    }
+    choice.value = state.ownMap ? state.ownMap.id : "";
+    worldBox.appendChild(choice);
+
     const drawBox = el("div", { class: "s-world-draw", "aria-label": "A preview of the world" });
     worldBox.appendChild(drawBox);
 
-    const codeInput = el("input", {
-      type: "text",
-      class: "mono",
-      value: state.code || "",
-      "aria-label": "World code",
-      placeholder: "Paste a world code",
-      onchange: (event) => refreshWorld(String(event.target.value).trim() || undefined),
-    });
-    worldBox.appendChild(el("div", { class: "row s-world-code-row" },
-      codeInput,
-      el("button", { type: "button", onclick: () => refreshWorld(undefined) }, "Another world"),
-      el("button", { type: "button", class: "quiet", onclick: () => copyText(state.code || "") }, "Copy the code"),
-    ));
-    worldBox.appendChild(el("p", { class: "s-help" },
-      "The code is the world: the same code and the same settings always make the same world."));
+    if (!state.ownMap) {
+      const codeInput = el("input", {
+        type: "text",
+        class: "mono s-world-code",
+        value: state.code || "",
+        "aria-label": "World code",
+        placeholder: "Paste a world code",
+        onchange: (event) => refreshWorld(String(event.target.value).trim() || undefined),
+      });
+      worldBox.appendChild(el("div", { class: "row s-world-code-row" },
+        el("label", { class: "s-world-code-label" }, "Code"),
+        codeInput,
+        el("button", { type: "button", class: "quiet small", onclick: () => refreshWorld(undefined) }, "Another world"),
+      ));
+    }
 
     if (state.worldError) {
       drawBox.appendChild(el("p", { class: "s-problem" }, state.worldError));
@@ -775,10 +889,10 @@ function newGameScreen(container) {
       drawBox.appendChild(el("p", { class: "s-help" }, "Drawing the world…"));
       return;
     }
-    drawWorld(drawBox);
+    drawWorld(drawBox, state.world);
   }
 
-  async function drawWorld(drawBox) {
+  async function drawWorld(drawBox, world) {
     if (state.mapProbe === null) {
       try {
         const probe = await fetch("/js/map.js");
@@ -796,7 +910,7 @@ function newGameScreen(container) {
       const mod = await import("./map.js");
       if (typeof mod.createMap === "function") {
         clear(drawBox);
-        mod.createMap(drawBox, state.world);
+        mod.createMap(drawBox, world);
         return;
       }
     } catch {
@@ -809,7 +923,14 @@ function newGameScreen(container) {
   async function refreshWorld(code) {
     const gen = ++worldGen;
     try {
-      const data = await api.world(effectiveSettings(), code);
+      const data = state.ownMap
+        ? await api.previewMap(effectiveSettings(), {
+          name: state.ownMap.name,
+          lands: state.ownMap.lands,
+          regions: state.ownMap.regions,
+          sea: state.ownMap.sea,
+        })
+        : await api.world(effectiveSettings(), code);
       if (gen !== worldGen) return;
       state.world = data.world;
       state.code = data.code;
@@ -841,17 +962,18 @@ function newGameScreen(container) {
       }, PRESET_LABELS[key] || key));
     }
     moreBody.appendChild(presetRow);
-    moreBody.appendChild(el("div", { class: "row" },
-      el("button", {
-        type: "button",
-        class: "quiet",
-        onclick: () => {
-          state.preset = "standard";
-          state.changes = {};
-          renderAll();
-        },
-      }, "Back to normal — every setting"),
-    ));
+
+    const search = el("input", {
+      type: "search",
+      value: state.search,
+      placeholder: "Search settings",
+      "aria-label": "Search settings",
+      oninput: (event) => {
+        state.search = event.target.value;
+        applySearch();
+      },
+    });
+    moreBody.appendChild(search);
 
     const order = [];
     const byGroup = {};
@@ -863,10 +985,27 @@ function newGameScreen(container) {
       byGroup[spec.group].push(spec);
     }
     for (const group of order) {
-      moreBody.appendChild(el("h3", {}, GROUP_LABELS[group] || group));
-      for (const spec of byGroup[group]) moreBody.appendChild(settingRow(spec));
+      const box = el("div", { class: "stack stack--tight s-setting-group", dataset: { group } });
+      box.appendChild(el("h3", {}, GROUP_LABELS[group] || group));
+      for (const spec of byGroup[group]) box.appendChild(settingRow(spec));
+      moreBody.appendChild(box);
     }
     updateBadges();
+    applySearch();
+  }
+
+  function applySearch() {
+    const query = state.search.trim().toLowerCase();
+    for (const group of moreBody.querySelectorAll(".s-setting-group")) {
+      let visible = 0;
+      for (const row of group.querySelectorAll(".s-setting")) {
+        const text = row.textContent.toLowerCase();
+        const hit = !query || text.includes(query);
+        row.hidden = !hit;
+        if (hit) visible += 1;
+      }
+      group.hidden = visible === 0;
+    }
   }
 
   function settingRow(spec) {
@@ -876,14 +1015,14 @@ function newGameScreen(container) {
     row.appendChild(el("label", {}, spec.label || spec.name));
     row.appendChild(control);
     if (spec.help) row.appendChild(el("p", { class: "s-help" }, String(spec.help)));
-    const badge = el("span", { class: "s-changed-badge", hidden: true }, "changed");
+    const badge = el("span", { class: "s-changed-badge", hidden: true }, "Changed");
     row.appendChild(el("div", { class: "row s-setting-actions" },
       badge,
       el("button", {
         type: "button",
         class: "quiet small",
         onclick: () => setValue(spec.name, spec.default),
-      }, "Back to normal"),
+      }, "Back to default"),
     ));
     row.appendChild(problemSpan(spec.name));
     badgeHolders.set(spec.name, badge);
@@ -910,7 +1049,7 @@ function newGameScreen(container) {
       select.value = String(value);
       return select;
     }
-    const input = el("input", {
+    return el("input", {
       type: "number",
       min: spec.minimum,
       max: spec.maximum,
@@ -919,7 +1058,6 @@ function newGameScreen(container) {
       "aria-label": spec.label || spec.name,
       onchange: (event) => setValue(spec.name, Number(event.target.value)),
     });
-    return input;
   }
 
   function updateBadges() {
@@ -981,12 +1119,18 @@ function newGameScreen(container) {
   }
 
   function renderEstimate() {
+    const hasAi = state.seats.some((seat) => seat.kind === "llm");
+    if (!hasAi) {
+      estimateBox.textContent = "As fast as you play.";
+      return;
+    }
     const estimate = state.estimate;
     if (!estimate) {
       estimateBox.textContent = "The server has no time estimate for these settings.";
       return;
     }
-    estimateBox.textContent = `${capFirst(duration(estimate.expected))}, between ${shortDur(estimate.low)} and ${shortDur(estimate.high)}. Slowest: ${estimate.slowest}.`;
+    const slowest = estimate.slowest ? ` Slowest: ${estimate.slowest}.` : "";
+    estimateBox.textContent = `${capFirst(duration(estimate.expected))}.${slowest}`;
   }
 
   function missingThings() {
@@ -1003,17 +1147,21 @@ function newGameScreen(container) {
   }
 
   function renderStart() {
-    clear(startBox);
     const missing = missingThings();
+    clear(missingBox);
     if (missing.length) {
-      startBox.appendChild(el("p", { class: "s-problems", role: "status" }, `Before starting: ${missing.join(" · ")}`));
+      missingBox.textContent = `Before starting: ${missing.join(" ")}`;
     }
-    startBox.appendChild(el("button", {
-      type: "button",
-      class: "primary s-start",
-      onclick: () => startGame(),
-      disabled: missing.length > 0 || state.checking || state.creating,
-    }, state.creating ? "Starting…" : "Start"));
+    startButton.disabled = missing.length > 0 || state.checking || state.creating;
+    startButton.textContent = state.creating ? "Starting…" : "Start";
+  }
+
+  function personalityFor(seat) {
+    const value = seat.personality || "None";
+    if (value === "None") return null;
+    if (value === "Random") return PERSONALITY_LIST[Math.floor(Math.random() * PERSONALITY_LIST.length)];
+    if (value === "Own words") return String(seat.personalityText || "").trim() || null;
+    return value;
   }
 
   async function startGame() {
@@ -1025,19 +1173,30 @@ function newGameScreen(container) {
       state.seats.forEach((seat, i) => {
         if (seat.kind === "person" && seat.open) openIndices.push(i);
       });
-      const seatSpecs = state.seats.map((seat, i) => {
+      const seatSpecs = state.seats.map((seat) => {
         if (seat.kind === "person" || seat.kind === "me") return { kind: "person", name: String(seat.name).trim() };
         if (seat.kind === "llm") {
           const spec = { kind: "llm", name: seat.name || tableName(state.seats), model_id: seat.model_id };
           if (seat.effort) spec.effort = seat.effort;
-          if (seat.personality && seat.personality.trim()) spec.personality = seat.personality.trim();
+          const personality = personalityFor(seat);
+          if (personality) spec.personality = personality;
           return spec;
         }
         return { kind: "bot", bot: seat.bot, name: seat.name || tableName(state.seats) };
       });
       const body = { settings: effectiveSettings(), seats: seatSpecs, open_minds: false };
       if (openIndices.length) body.open_seats = openIndices;
-      if (state.code) body.world_code = state.code;
+      if (state.ownMap) {
+        // the drawn map itself decides the world; no world code goes with it
+        body.map = {
+          name: state.ownMap.name,
+          lands: state.ownMap.lands,
+          regions: state.ownMap.regions,
+          sea: state.ownMap.sea,
+        };
+      } else if (state.code) {
+        body.world_code = state.code;
+      }
 
       const created = await api.createGame(body);
       const mySeat = state.seats.findIndex((s) => s.kind === "me" || (s.kind === "person" && !s.open));
@@ -1047,9 +1206,7 @@ function newGameScreen(container) {
         host: created.host_token,
       });
       state.creating = false;
-      if (openIndices.length) {
-        await roomDialog(created);
-      }
+      if (openIndices.length) await roomDialog(created);
       location.hash = `#/game/${created.id}`;
     } catch (error) {
       state.creating = false;
@@ -1064,7 +1221,7 @@ function newGameScreen(container) {
     await dialog({
       title: "Seats for your friends",
       body: el("div", { class: "stack" },
-        el("p", {}, "Give them this code — it opens the game and keeps their seat free until they come."),
+        el("p", {}, "Give them this code. It opens the game and keeps their seat free until they come."),
         el("p", { class: "s-room-code mono" }, code),
         el("div", { class: "row" },
           el("button", { type: "button", onclick: () => copyText(code) }, "Copy the code"),
@@ -1078,21 +1235,20 @@ function newGameScreen(container) {
 
   // -- boot ---------------------------------------------------------------------------
 
-  // the seat cards follow the players setting without marking it as a change
   function adjustSeats() {
-    const wanted = Math.max(2, Math.min(6, Number(effective("players")) || 2));
+    const wanted = Math.max(2, Math.min(playerCap(), Number(effective("players")) || 2));
     while (state.seats.length < wanted) {
       const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
       state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });
     }
     while (state.seats.length > wanted) state.seats.pop();
+    state.changes.players = state.seats.length; // the seats and the setting must agree
   }
 
   function renderAll() {
     adjustSeats();
     renderTop();
     renderSeats();
-    renderWin();
     renderWorld();
     renderMore();
     renderStart();
@@ -1102,13 +1258,23 @@ function newGameScreen(container) {
 
   async function boot() {
     try {
-      const [settingsData, modelsData] = await Promise.all([
+      // the editor hands over a drawn map by id; read it once and use it
+      const pendingId = store.get("pactbreaker.map", null);
+      if (pendingId) {
+        state.pendingMapId = pendingId;
+        // the handoff is cleared shortly after, so a reload does not pick it up again
+        setTimeout(() => store.set("pactbreaker.map", null), 900);
+      }
+      const [settingsData, modelsData, mapsData] = await Promise.all([
         api.settings(),
         api.models().catch(() => ({ models: [] })),
+        api.maps().catch(() => ({ maps: [] })),
       ]);
       state.specs = settingsData.specs || [];
       state.presets = settingsData.presets || {};
       state.models = modelsData.models || [];
+      state.maps = mapsData.maps || [];
+      state.ownMap = state.maps.find((m) => m.id === pendingId) || null;
       if (!state.presets.standard) state.preset = Object.keys(state.presets)[0] || "standard";
       renderAll();
     } catch (error) {
@@ -1124,8 +1290,10 @@ function newGameScreen(container) {
   boot();
   return {
     destroy() {
+      store.set("pactbreaker.map", null);
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
+      bar.remove();
     },
   };
 }
@@ -1160,7 +1328,7 @@ function modelsScreen(container) {
     const list = el("div", { class: "grid s-model-list" });
     for (const model of models) list.appendChild(modelCard(model, refresh));
     if (!models.length) {
-      list.appendChild(el("p", { class: "s-help" }, "No models yet. Add one below — a local model on your own computer, or a cloud service."));
+      list.appendChild(el("p", { class: "s-help" }, "No models yet. Add one below. A local model on your own computer, or a cloud service."));
     }
     root.appendChild(list);
     root.appendChild(addModelForm(refresh));
@@ -1177,12 +1345,10 @@ function modelCard(model, refresh) {
     stateChip(model),
   );
   card.appendChild(titleRow);
+  card.appendChild(el("p", { class: "s-help" },
+    `${model.cloud ? "Cloud service" : "On your own computer or network"}. Thinking level: ${model.effort || "xhigh"}.`));
   card.appendChild(el("p", { class: "mono s-help" }, String(model.url || "")));
   card.appendChild(el("p", { class: "s-help" }, `Model: ${String(model.model || "")}`));
-  const facts = [];
-  if (model.cloud) facts.push("cloud service");
-  if (model.has_key) facts.push("has a key");
-  if (facts.length) card.appendChild(el("p", {}, el("span", { class: "chip" }, facts.join(", "))));
 
   const tested = el("p", { class: "s-help s-model-tested" }, testWords(model.id));
   card.appendChild(tested);
@@ -1368,6 +1534,49 @@ function addModelForm(refresh) {
   return panel;
 }
 
+// a small dialog to add a model from the new game seat, and come back with the table as it was
+function addModelDialog(done) {
+  const form = modelFormBody(null, false);
+  const cloudSelect = el("select", { "aria-label": "Where does it live" });
+  cloudSelect.appendChild(el("option", { value: "local" }, "On my own computer or network"));
+  cloudSelect.appendChild(el("option", { value: "cloud" }, "A cloud service"));
+  dialog({
+    title: "Add a model",
+    body: el("div", { class: "stack stack--tight" },
+      field({ label: "Where does it live", input: cloudSelect }),
+      ...form.fields,
+    ),
+    buttons: [
+      { label: "Cancel", value: null },
+      {
+        label: "Add the model",
+        value: "go",
+        primary: true,
+      },
+    ],
+  }).then(async (answer) => {
+    if (!answer) return;
+    const body = {
+      name: form.name.value.trim(),
+      url: form.url.value.trim(),
+      model: form.model.value.trim(),
+      effort: form.effort.value,
+      cloud: cloudSelect.value === "cloud",
+    };
+    if (!body.name || !body.url || !body.model) {
+      toast("Fill in the name, the address and the model name.", "error");
+      return;
+    }
+    try {
+      await api.addModel(body);
+      toast(`Added ${body.name}.`, "good");
+      done();
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  });
+}
+
 // --- saved games (#/saves) -------------------------------------------------------
 
 function savesScreen(container) {
@@ -1414,7 +1623,7 @@ function saveCard(game) {
   chips.appendChild(el("span", { class: "chip" }, `Game ${String(game.id).slice(0, 8)}`));
   if (game.open) {
     const state = game.status && game.status.state ? String(game.status.state) : "open";
-    chips.appendChild(el("span", { class: "chip chip--accent" }, `open — ${state}`));
+    chips.appendChild(el("span", { class: "chip chip--accent" }, `open, ${state}`));
   } else {
     chips.appendChild(el("span", { class: "chip" }, "saved"));
   }
@@ -1473,11 +1682,11 @@ function joinScreen(container, presetCode) {
   container.appendChild(root);
   root.appendChild(el("h1", { tabindex: -1 }, "Join a friend"));
   root.appendChild(el("p", { class: "s-help" },
-    "A room code is eight letters. Spaces and small letters do not matter."));
+    "The person who made the game gives you the code. Spaces and small letters do not matter."));
 
   const codeInput = el("input", {
     type: "text",
-    class: "mono",
+    class: "mono s-join-big",
     maxlength: 32,
     value: normalizeCode(presetCode),
     placeholder: "ROOMCODE",
@@ -1525,7 +1734,7 @@ function joinScreen(container, presetCode) {
     const seatSelect = el("select", { "aria-label": "Your seat" });
     for (const seat of free) {
       seatSelect.appendChild(el("option", { value: String(seat.seat) },
-        `Seat ${Number(seat.seat) + 1}${seat.name ? ` — ${seat.name}` : ""}`));
+        `Seat ${Number(seat.seat) + 1}${seat.name ? `, ${seat.name}` : ""}`));
     }
     resultBox.appendChild(el("div", { class: "stack stack--tight" },
       el("label", {}, "The seats still free"), seatSelect));

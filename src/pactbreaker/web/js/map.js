@@ -584,7 +584,7 @@ export function createMap(container, worldInput, themeInput) {
       entry.inner.setAttribute("stroke", tint);
       entry.inner.setAttribute("stroke-width", "1");
       entry.inner.setAttribute("fill", "none");
-      entry.armyText.textContent = owner === null ? String(armies) : seatMark(board, owner) + " " + armies;
+      entry.armyText.textContent = owner === null ? (armies ? String(armies) : "") : seatMark(board, owner) + " " + armies;
       entry.armyText.setAttribute("fill", owner === null ? theme.css["--text"] || "#e8f6ff" : colour);
       entry.ownerText.textContent = seatName(owner);
       entry.ownerText.setAttribute("fill", owner === null ? theme.css["--dim"] || "#7fb6cc" : colour);

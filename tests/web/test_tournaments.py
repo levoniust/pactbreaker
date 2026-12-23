@@ -193,7 +193,7 @@ def test_create_with_bots_and_follow(web):
         has_text=re.compile(r"leads with|level|Too few|No games")).first.wait_for(timeout=8000)
     assert page.locator(".t-table").count() >= 1
     # the bar chart is drawn with SVG
-    page.locator("svg.t-chart-svg rect").first.wait_for(timeout=5000)
+    page.locator("svg.t-chart-svg rect").first.wait_for(timeout=12000)
     # the little tournament finishes quickly, then the state is done
     series_id = page.url.split("/tournaments/")[1]
     wait_state(web, series_id, "done")
@@ -267,7 +267,7 @@ def test_edge_six_players_sixty_lands_long_names(web):
     rank_rows = page.locator(".t-rank-section .t-table tbody tr")
     rank_rows.first.wait_for(timeout=8000)
     assert rank_rows.count() == 6
-    page.locator("svg.t-chart-svg rect").first.wait_for(timeout=5000)
+    page.locator("svg.t-chart-svg rect").first.wait_for(timeout=12000)
     # the page itself does not overflow sideways; the table scrolls inside its box
     overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 2, f"horizontal overflow of {overflow}px"

@@ -4,8 +4,51 @@
 /* --- the menu ---------------------------------------------------------------- */
 
 .s-hero {
+  position: relative;
+  overflow: hidden;
   text-align: center;
   padding: clamp(24px, 6vw, 64px) 0 8px;
+}
+
+/* the world turns slowly behind the title; still when the person prefers quiet motion */
+.s-hero-world {
+  position: fixed;
+  left: calc(50% - 75vmin);
+  top: calc(50% - 75vmin);
+  width: 150vmin;
+  height: 150vmin;
+  z-index: 0;
+  opacity: 0.28;
+  pointer-events: none;
+  animation: s-turn 300s linear infinite;
+}
+
+.s-hero-world .pb-map {
+  height: 100%;
+  border: 0;
+  background: none;
+}
+
+.s-hero-world text,
+.s-hero-world .pb-gridlines,
+.s-hero-world .pb-sea {
+  display: none;
+}
+
+@keyframes s-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.s-menu > :not(.s-hero-world) {
+  position: relative;
+  z-index: 1;
+}
+
+.s-hero > .s-title,
+.s-hero > .s-tagline {
+  position: relative;
 }
 
 .s-title {
@@ -13,6 +56,12 @@
   letter-spacing: 0.04em;
   margin-bottom: 8px;
   text-shadow: var(--glow);
+}
+
+/* the heading is not a control: it must never show a focus frame */
+.s-title:focus,
+.s-title:focus-visible {
+  outline: none;
 }
 
 .s-tagline {
@@ -31,10 +80,60 @@
   width: 100%;
 }
 
-.s-choice {
+.s-go-on {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  max-width: 900px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.s-go-on:empty {
+  display: none; /* nothing running on this device: no empty box */
+}
+
+/* the cards are the same size; the main one only stands out by its mark */
+.s-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 18px 22px;
+  min-height: 86px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.s-card:hover {
+  border-color: var(--accent);
+}
+
+.s-card--main {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+  box-shadow: var(--glow);
+}
+
+.s-card--main .s-card-sub {
+  color: var(--bg);
+}
+
+.s-card-title {
   font-size: clamp(1.1rem, 2.6vw, 1.4rem);
-  padding: 20px 24px;
-  min-height: 64px;
+  font-weight: 600;
+}
+
+.s-card-sub {
+  color: var(--dim);
+  font-size: 0.95rem;
 }
 
 .s-links {
@@ -69,14 +168,39 @@
   margin: 0 auto;
 }
 
-.s-continue-row {
-  justify-content: space-between;
+/* --- a new game --------------------------------------------------------------- */
+
+.s-new {
+  padding-bottom: 108px; /* room for the fixed bar */
 }
 
-/* --- a new game --------------------------------------------------------------- */
+.s-page-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.s-page-head h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.s-top {
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  align-items: end;
+}
 
 .s-top .stack > label {
   font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.s-new-main {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
 }
 
 .s-size-row {
@@ -96,40 +220,108 @@
   box-shadow: var(--glow);
 }
 
-.s-seats {
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+/* one compact row per seat */
+.s-new h2 {
+  font-size: 1.15rem;
+  margin-bottom: 8px;
 }
 
-.s-seat-card {
+.s-seat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 12px;
-  background: var(--panel-2);
+  padding: 6px 8px;
+  background: var(--panel);
 }
 
-.s-seat-card h3 {
-  margin: 0;
-  font-size: 1rem;
+.s-seat-mark {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  color: #0b1020;
 }
 
-.s-world-draw {
-  min-height: 220px;
+.s-seat-mark.seat-0 { background: var(--seat0); }
+.s-seat-mark.seat-1 { background: var(--seat1); }
+.s-seat-mark.seat-2 { background: var(--seat2); }
+.s-seat-mark.seat-3 { background: var(--seat3); }
+.s-seat-mark.seat-4 { background: var(--seat4); }
+.s-seat-mark.seat-5 { background: var(--seat5); }
+
+.s-seat-row select,
+.s-seat-row input {
+  min-height: 34px;
+  width: auto;
+  padding: 6px 8px;
+}
+
+.s-seat-row select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.s-seat-row input[type="text"] {
+  flex: 1 1 90px;
+  min-width: 80px;
+}
+
+.s-seat-more {
+  flex: 0 0 auto;
+}
+
+.s-seat-extra {
+  flex: 1 1 100%;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.s-seat-extra-label {
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+
+#app:has(.s-new) { padding-top: 14px; }
+
+.s-new .s-world-draw {
+  min-height: 160px;
+  height: 330px;
+  min-height: 0; /* the whole page fits one screen */
   border: 1px dashed var(--line);
   border-radius: var(--radius);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px;
+  padding: 6px;
   overflow: hidden;
 }
 
 .s-world-draw svg {
   max-width: 100%;
+  max-height: 320px;
   height: auto;
 }
 
+.s-world-code-row {
+  gap: 8px;
+  align-items: center;
+}
+
+.s-world-code-label {
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+
 .s-world-code-row input {
-  flex: 1 1 200px;
+  flex: 1 1 140px;
+  min-width: 100px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
 }
@@ -160,15 +352,13 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 12px;
-  background: var(--panel-2);
-}
-
-.s-setting--changed {
-  border-color: var(--warn);
+  background: var(--panel);
 }
 
 .s-setting-actions {
   margin-top: 6px;
+  gap: 8px;
+  align-items: center;
 }
 
 .s-changed-badge {
@@ -177,6 +367,10 @@
   border: 1px solid var(--warn);
   border-radius: 999px;
   padding: 1px 8px;
+}
+
+.s-changed-badge[hidden] {
+  display: none;
 }
 
 .s-help {
@@ -191,20 +385,46 @@
   margin: 4px 0 0;
 }
 
+.s-problem[hidden] {
+  display: none;
+}
+
 .s-problems {
   color: var(--warn);
+  margin: 4px 0 0;
 }
 
 .s-estimate {
   color: var(--dim);
-  border-left: 3px solid var(--line);
-  padding-left: 12px;
+  margin: 0;
+}
+
+/* the fixed bar at the bottom: the estimate and the big Start button */
+.s-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px clamp(12px, 4vw, 32px);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 18px rgb(0 0 0 / 0.25);
+}
+
+.s-bar-text {
+  min-width: 0;
 }
 
 .s-start {
-  font-size: 1.2rem;
-  padding: 14px 28px;
-  min-height: 56px;
+  font-size: 1.15rem;
+  padding: 12px 26px;
+  min-height: 50px;
+  flex: 0 0 auto;
 }
 
 .s-room-code {
@@ -239,10 +459,25 @@
   min-height: 1.4em;
 }
 
-.s-join-code-row input {
-  flex: 1 1 200px;
+.s-join-code-row {
+  gap: 10px;
+  align-items: stretch;
+}
+
+/* one large field for the room code */
+.s-join-big {
+  flex: 1 1 260px;
+  font-size: clamp(1.4rem, 4vw, 2rem);
+  letter-spacing: 0.22em;
   text-transform: uppercase;
-  letter-spacing: 0.18em;
+  padding: 12px 16px;
+  min-height: 56px;
+}
+
+.s-join-code-row .btn,
+.s-join-code-row button {
+  min-height: 56px;
+  padding: 12px 22px;
 }
 
 .s-look {
@@ -277,13 +512,14 @@
 /* --- small screens and quiet motion ------------------------------------------- */
 
 @media (max-width: 820px) {
-  .s-seats {
+  .s-new-main {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 480px) {
-  .s-choices {
+  .s-choices,
+  .s-go-on {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -294,10 +530,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .s-choice,
-  .s-size,
-  .s-preset,
-  .s-link {
-    transition: none;
+  .s-hero-world {
+    animation: none; /* the world stands still when quiet motion is wanted */
   }
 }

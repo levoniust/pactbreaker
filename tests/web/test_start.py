@@ -118,11 +118,15 @@ def assert_clean(web):
 
 def wait_estimate(page):
     """The estimate line is filled in by the server; wait for its real words."""
-    page.locator(".s-estimate").filter(has_text=re.compile(r"between|estimate")).first.wait_for(timeout=8000)
+    page.locator(".s-estimate").filter(has_text=re.compile(r"As fast|About")).first.wait_for(timeout=8000)
 
 
 def seat_select(page, number):
     return page.get_by_label(f"Seat {number}: who sits here")
+
+
+def seat_row(page, number):
+    return page.locator(".s-seat-row").nth(number - 1)
 
 
 def add_dead_model(web, name="Local"):
@@ -134,6 +138,23 @@ def add_dead_model(web, name="Local"):
     return data["id"]
 
 
+def square_map(name="Test Map", cols=3, rows=3):
+    """A rows x cols grid of touching squares: a valid drawn map without the editor."""
+    step = 100.0
+    lands = []
+    for r in range(rows):
+        for c in range(cols):
+            x, y = c * step, r * step
+            lands.append({
+                "name": f"L{r * cols + c}",
+                "region": 0,
+                "x": x + step / 2,
+                "y": y + step / 2,
+                "polygon": [[x, y], [x + step, y], [x + step, y + step], [x, y + step]],
+            })
+    return {"name": name, "lands": lands, "regions": [{"name": "R0"}], "sea": []}
+
+
 # --- the menu -------------------------------------------------------------------
 
 
@@ -143,6 +164,7 @@ def test_menu_shows_the_right_choices(web):
     assert guest.get_by_role("button", name="Play now").count() == 0
     assert guest.get_by_role("link", name="New game").count() == 0
     assert "#admin=" in guest.locator(".s-note").inner_text()
+    assert guest.locator(".s-go-on").inner_text() == ""  # no game on this device: no card, no empty box
 
     admin = open_screen(web, "#/")
     admin.get_by_role("button", name="Play now").wait_for(timeout=5000)
@@ -151,6 +173,22 @@ def test_menu_shows_the_right_choices(web):
     for label in ("AI models", "Saved games", "Scores", "Rules", "Look"):
         assert admin.get_by_role("button" if label == "Look" else "link", name=label).count() == 1
     assert admin.get_by_role("button", name="Play now").is_enabled()
+    assert_clean(web)
+
+
+def test_menu_go_on_card_shows_a_running_game(web):
+    game = web.new_game(seats=["person", "bot"])
+    page = open_screen(web, "#/")
+    page.evaluate(
+        "([id, entry]) => localStorage.setItem('pactbreaker.tokens', JSON.stringify({[id]: entry}))",
+        [game["id"], {"seat": 0, "token": game["seat_tokens"]["0"], "host": game["host_token"]}],
+    )
+    page.reload()
+    card = page.get_by_role("button", name=re.compile("Go on"))
+    card.wait_for(timeout=8000)
+    assert "Round 1 with 2 players" in card.inner_text()
+    card.click()
+    page.wait_for_url(re.compile(rf"#/game/{game['id']}"), timeout=8000)
     assert_clean(web)
 
 
@@ -239,10 +277,12 @@ def test_new_game_basics_and_problems(web):
     page.get_by_role("button", name="Start").wait_for(timeout=8000)
     wait_estimate(page)
 
+    # bots and people only: the estimate says as fast as you play, not 0 seconds
+    assert page.locator(".s-estimate").text_content().strip() == "As fast as you play."
+
     # the top three, in order
     labels = page.locator(".s-top label").all_inner_texts()
-    assert labels[0] == "Map size" and labels[1] == "Players" and labels[2] == "AI thinking level"
-    assert "12 lands" in page.get_by_role("button", name=re.compile("Small")).inner_text()
+    assert labels[0] == "Map size" and labels[1] == "Players" and labels[2] == "The way to win"
     assert page.get_by_role("button", name=re.compile("Medium")).get_attribute("aria-pressed") == "true"
 
     # more settings start closed
@@ -256,15 +296,15 @@ def test_new_game_basics_and_problems(web):
 
     # an AI seat makes the estimate real, and it changes with the settings
     seat_select(page, 2).select_option("llm")
-    page.get_by_label("Seat 2: which model").select_option(label="Local (local)")
-    page.wait_for_timeout(700)  # the check that follows the new AI seat
+    page.get_by_label("Seat 2: which model").select_option(label="Local")
+    page.locator(".s-estimate").filter(has_text="Slowest").wait_for(timeout=8000)
     before = page.locator(".s-estimate").text_content()
-    assert "between" in before and not before.startswith("0 seconds"), before
+    assert "Slowest" in before and not before.startswith("0 seconds"), before
     page.get_by_label("Number of players").select_option("6")
     page.wait_for_function("(old) => document.querySelector('.s-estimate').textContent !== old", arg=before)
     after = page.locator(".s-estimate").text_content()
     assert after != before
-    assert page.locator(".s-seats .s-seat-card").count() == 6
+    assert page.locator(".s-seats .s-seat-row").count() == 6
 
     # a problem stands next to its setting, and Start says what is missing
     page.locator("details.s-more summary").click()
@@ -276,11 +316,11 @@ def test_new_game_basics_and_problems(web):
     assert "12" in expect_problem.inner_text()
     assert page.get_by_role("button", name="Start").is_disabled()
 
-    # presets and back to normal
+    # presets and back to default
     page.get_by_role("button", name="Quick", exact=True).click()
     page.wait_for_timeout(400)
     assert page.get_by_label("Number of players").input_value() == "2"
-    page.get_by_role("button", name="Back to normal — every setting").click()
+    page.locator(".s-setting[data-setting='players']").get_by_role("button", name="Back to default").click()
     page.wait_for_timeout(400)
     assert page.get_by_label("Number of players").input_value() == "4"
     assert_clean(web)
@@ -303,8 +343,8 @@ def test_new_game_create_with_a_friend_seat(web):
     wait_estimate(page)
 
     seat_select(page, 2).select_option("friend")
-    page.get_by_label("Seat 1: name").fill("Robin")
-    page.get_by_label("Seat 2: name").fill("Friend")
+    page.get_by_label("Seat 1: name at the table").fill("Robin")
+    page.get_by_label("Seat 2: name at the table").fill("Friend")
     start = page.get_by_role("button", name="Start")
     page.wait_for_function("() => !document.querySelector('button.s-start').disabled", timeout=8000)
     start.click()
@@ -323,6 +363,96 @@ def test_new_game_create_with_a_friend_seat(web):
     status, room, _ = web.request("GET", f"/api/rooms/{code}")
     assert status == 200
     assert any(free["seat"] == 1 for free in room["free"])
+    assert_clean(web)
+
+
+def test_new_game_personality_under_more(web):
+    add_dead_model(web)
+    page = open_screen(web, "#/new")
+    page.get_by_role("button", name="Start").wait_for(timeout=8000)
+
+    seat_select(page, 2).select_option("llm")
+    row = seat_row(page, 2)
+    row.get_by_role("button", name="More").click()
+    page.get_by_label("Seat 1: name at the table").fill("Robin")
+    personality = page.get_by_label("Seat 2: personality")
+    personality.wait_for(timeout=5000)
+    options = personality.locator("option").all_inner_texts()
+    assert options[:2] == ["None", "Random"]
+    assert "cautious" in options and "opportunist" in options and "Own words" in options
+
+    personality.select_option("Own words")
+    words = page.get_by_label("Seat 2: personality in your own words")
+    words.wait_for(timeout=5000)
+    words.fill("a careful fox")
+
+    seat_select(page, 3).select_option("llm")
+    seat_row(page, 3).get_by_role("button", name="More").click()
+    page.get_by_label("Seat 3: personality").select_option("Random")
+
+    page.get_by_role("button", name="Start").click()
+    page.wait_for_url(re.compile(r"#/game/"), timeout=8000)
+    record = web.httpd.games()[0]
+    seats = record.seats
+    assert seats[1].get("personality") == "a careful fox"
+    assert seats[2].get("personality") in {
+        "cautious", "bold", "loyal", "schemer", "trader", "avenger", "diplomat", "opportunist"}
+    assert_clean(web)
+
+
+def test_new_game_changed_badge_and_search(web):
+    page = open_screen(web, "#/new")
+    page.get_by_role("button", name="Start").wait_for(timeout=8000)
+    page.locator("details.s-more summary").click()
+
+    start_pool = page.locator(".s-setting[data-setting='start_pool']")
+    badge = start_pool.locator(".s-changed-badge")
+    assert badge.is_hidden()
+    start_pool.locator("input").evaluate(
+        "el => { el.value = '5'; el.dispatchEvent(new Event('change')); }")
+    assert badge.is_visible()
+    start_pool.get_by_role("button", name="Back to default").click()
+    assert badge.is_hidden()
+
+    # the search field keeps only the rows it matches
+    page.get_by_label("Search settings").fill("armies")
+    assert start_pool.is_visible()
+    assert page.locator(".s-setting[data-setting='attack_dice']").is_hidden()
+    page.get_by_label("Search settings").fill("")
+    assert page.locator(".s-setting[data-setting='attack_dice']").is_visible()
+    assert_clean(web)
+
+
+def test_new_game_own_map(web):
+    status, data, _ = web.request("POST", "/api/maps", square_map(), token=web.admin_token)
+    assert status == 201, data
+    map_id = data["id"]
+
+    page = open_screen(web, "#/")
+    page.evaluate("id => localStorage.setItem('pactbreaker.map', JSON.stringify(id))", map_id)
+    page.evaluate("() => { location.hash = '#/new'; }")
+    page.get_by_label("Which world").wait_for(timeout=8000)
+    page.get_by_label("Seat 1: name at the table").fill("Robin")
+
+    # the handed-over map is chosen
+    assert page.get_by_label("Which world").input_value() == map_id
+
+    # the size choice is replaced by its number of lands, and the player cap is said
+    assert "9 lands, from the map editor" in page.locator(".s-top").inner_text()
+    assert page.get_by_role("button", name="Small").count() == 0
+    players = page.get_by_label("Number of players")
+    assert players.locator("option").all_inner_texts() == ["2", "3"]
+    assert "at most 3 players" in page.locator(".s-top").inner_text()
+    assert page.locator(".s-seats .s-seat-row").count() == 3
+    assert page.get_by_role("button", name="Start").is_enabled()
+
+    page.get_by_role("button", name="Start").click()
+    page.wait_for_url(re.compile(r"#/game/"), timeout=8000)
+    # the handoff is cleared once the new game screen is left
+    page.wait_for_function("JSON.parse(localStorage.getItem('pactbreaker.map')) === null", timeout=5000)
+    record = web.httpd.games()[0]
+    assert record.title == "Test Map"  # the drawn map made the world
+    assert len(record.seats) == 3
     assert_clean(web)
 
 
@@ -360,6 +490,29 @@ def test_models_screen_add_test_change_remove(web):
     page.locator(".s-model-card").filter(has_text="Local2").get_by_role("button", name="Remove").click()
     page.locator("dialog[open]").get_by_role("button", name="Remove", exact=True).click()  # the confirm dialog
     page.locator(".s-model-card").wait_for(state="detached", timeout=8000)
+    assert_clean(web)
+
+
+def test_new_game_offers_to_add_a_model_and_keeps_the_table(web):
+    page = open_screen(web, "#/new")
+    page.get_by_role("button", name="Start").wait_for(timeout=8000)
+
+    seat_select(page, 2).select_option("llm")
+    page.get_by_label("Seat 1: name at the table").fill("Robin")
+    row = seat_row(page, 2)
+    row.get_by_role("button", name="Add a model").click()  # the book is empty: add one from here
+    dialog = page.locator("dialog")
+    dialog.wait_for(timeout=5000)
+    dialog.get_by_label("Name", exact=True).fill("Local")
+    dialog.get_by_label("Address").fill("http://127.0.0.1:9/v1")
+    dialog.get_by_label("Model name").fill("m")
+    dialog.get_by_role("button", name="Add the model").click()
+
+    # the table is still filled in, and the new model sits in the seat
+    row = seat_row(page, 2)
+    row.get_by_label("Seat 2: which model").wait_for(timeout=8000)
+    assert row.get_by_label("Seat 2: which model").input_value() != ""
+    assert page.get_by_role("button", name="Start").is_enabled()
     assert_clean(web)
 
 
