@@ -1671,6 +1671,11 @@ def test_record_failure_is_logged_not_silent(env, monkeypatch):
     gid = game["id"]
     host = game["host_token"]
     record = env.record(gid)
+    def broken(payload):
+        raise RuntimeError("scoreboard down")
+
+    monkeypatch.setattr(env.httpd.scoreboard, "record", broken)
+    # broken before the game ends: its runner may notice the end at any moment
     st = record.game.state
     st.phase = Phase.OVER
     st.winner = 0
@@ -1684,10 +1689,6 @@ def test_record_failure_is_logged_not_silent(env, monkeypatch):
     })
     env.httpd.store.append(gid, record.game, record.game.events[-1:])
 
-    def broken(payload):
-        raise RuntimeError("scoreboard down")
-
-    monkeypatch.setattr(env.httpd.scoreboard, "record", broken)
     env.json("POST", f"/api/games/{gid}/stop", token=host)
     env.json("POST", f"/api/games/{gid}/continue", token=host)
     assert any("scoreboard record failed" in line for line in env.httpd.log_lines)
