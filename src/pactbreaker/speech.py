@@ -19,7 +19,7 @@ from collections import OrderedDict
 
 MAX_TEXT = 600               # characters sent to the speech server, never more
 MAX_BYTES = 10 * 1024 * 1024  # one answer may be at most 10 MB
-TIMEOUT = 30.0               # seconds for the whole say(): queueing plus the request
+TIMEOUT = 30.0               # seconds for the whole say(): queueing plus the request (a server that falls silent: up to twice)
 MAX_SOUNDS = 100             # the last sounds kept in memory, by (text, voice)
 MAX_PARALLEL = 2             # requests to the speech server at the same time
 _SPEECH_PATH = "/v1/audio/speech"
@@ -144,7 +144,12 @@ class Speaker:
         try:
             with urllib.request.urlopen(request, timeout=budget) as response:
                 ctype = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-                raw = response.read(MAX_BYTES + 1)
+                deadline = time.monotonic() + budget
+                raw = b""
+                while len(raw) <= MAX_BYTES and (piece := response.read1(65536)):  # a slow drip must not hold the place for ever
+                    raw += piece
+                    if time.monotonic() > deadline:
+                        raise SpeechError("the speech server is too slow")
         except urllib.error.HTTPError as error:
             error.read(4096)  # let the connection settle; the answer itself is never shown
             raise SpeechError("the speech server did not answer") from None
@@ -152,7 +157,7 @@ class Speaker:
             raise SpeechError("the speech server sent too much")
         if not raw:
             raise SpeechError("the speech server sent nothing")
-        if raw.lstrip()[:1] == b"{":
+        if raw.lstrip()[:1] == b"{" or ctype.startswith("text/"):
             raise SpeechError("the speech server sent nonsense")  # a JSON error is not a sound
         if not ctype.startswith("audio/") and not ctype.startswith("application/octet-stream"):
             ctype = "audio/wav"  # we asked for wav: trust that over an odd header

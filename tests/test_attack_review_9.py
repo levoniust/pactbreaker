@@ -514,7 +514,6 @@ def test_seat_freed_while_waiting_new_person_takes_over(tmp_path):
         _stop_server(httpd)
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: _get_room reads seat_tokens without record.lock; a join/free during the set() raises RuntimeError -> 500")
 def test_get_room_race_with_concurrent_join(tmp_path):
     """Proven race: `set(record.seat_tokens)` in _get_room runs without the lock a join/free holds."""
     httpd, port, admin = _start_server(tmp_path)
@@ -779,7 +778,7 @@ def test_speech_odd_answers(tmp_path):
             (0, (200, "audio/wav", b"x" * (10 * 1024 * 1024 + 1)), 502),  # too much (first: the cache is clean)
             (1, (200, "application/json", b'{"error": "no"}'), 502),   # JSON is not a sound
             (2, (200, "audio/wav", b""), 502),                          # nothing at all
-            (3, (200, "text/html", b"<html>error</html>"), 200),        # an odd header: wav is trusted (documented)
+            (3, (200, "text/html", b"<html>error</html>"), 502),        # an error page is no sound
         ]
         for index, reply, wanted in cases:
             fake.reply = lambda body, reply=reply: reply
@@ -850,7 +849,6 @@ def test_speech_cache_one_request(monkeypatch):
         fake.close()
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: speech.TIMEOUT is a per-socket-operation timeout, not the total say() the docstring promises; a slow-drip server holds say() (and a slot) far past TIMEOUT")
 def test_speech_timeout_is_total(monkeypatch):
     """The docstring promises TIMEOUT seconds for the whole say(); a server trickling bytes keeps it
     running past that. Proven with a one-byte-every-0.7s server and TIMEOUT=1.0."""
@@ -939,14 +937,12 @@ def _six_land_map():
     return {"name": "Strip", "lands": lands, "regions": [{"name": "R1"}, {"name": "R2"}], "sea": []}
 
 
-def test_six_land_map_with_four_players_starts(tmp_path):
-    """Current behaviour (documented here): a 6-land map with 4 players is accepted and the game runs."""
+def test_six_land_map_with_two_players_starts(tmp_path):
+    """3 lands for each player are enough: the game runs."""
     httpd, port, admin = _start_server(tmp_path)
     client = _Client(port)
     try:
-        game = _create_game(client, admin, [_person_seat("A"), _person_seat("B"),
-                                            _person_seat("C"), _person_seat("D")],
-                            map=_six_land_map())
+        game = _create_game(client, admin, [_person_seat("A"), _person_seat("B")], map=_six_land_map())
         record = httpd.find(game["id"])
         assert record is not None
         assert len(record.game.state.world.territories) == 6
@@ -955,7 +951,6 @@ def test_six_land_map_with_four_players_starts(tmp_path):
         _stop_server(httpd)
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: the map overrides settings.territories/regions after check_settings ran; a 6-land map with 4 players makes a setup the settings checker itself refuses (min 12 territories; PLAN: every player needs at least 3)")
 def test_map_bypasses_settings_check(tmp_path):
     """A map may not smuggle in a setup the settings checker would refuse: 6 lands, 4 players."""
     httpd, port, admin = _start_server(tmp_path)

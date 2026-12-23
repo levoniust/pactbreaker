@@ -50,6 +50,13 @@ class _FakeSpeech:
                 pass
 
             def do_POST(self):
+                inside = [1]
+
+                def leave():
+                    with outer._cv:
+                        outer.in_flight -= inside[0]
+                        inside[0] = 0
+
                 with outer._cv:
                     outer.in_flight += 1
                     outer.max_in_flight = max(outer.max_in_flight, outer.in_flight)
@@ -77,10 +84,10 @@ class _FakeSpeech:
                     self.send_header("Content-Type", ctype)
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
+                    leave()  # before the last bytes: once the client has them it may rightly start the next request
                     self.wfile.write(body)
                 finally:
-                    with outer._cv:
-                        outer.in_flight -= 1
+                    leave()
 
         Handler.outer = outer
         self._cv = threading.Lock()

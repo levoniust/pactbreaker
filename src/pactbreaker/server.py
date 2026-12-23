@@ -164,7 +164,8 @@ class GameRecord:
     game: Game
     runner: Runner
     host_token: str
-    seat_tokens: dict[int, str]  # people seats only: LLM and bot seats are played by the runner
+    seat_tokens: dict[int, str]  # people seats only: LLM and bot seats are played by the runner; never changed in
+    # place but replaced as a whole (under the lock), so everybody may read it without the lock
     seats: list[dict]  # JSON-safe specs; the resolved ChatModel never enters here
     open_minds: bool
     cheat: bool = False
@@ -1015,6 +1016,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         map_data = self._own_map(body)
         if map_data is not None:
             # an own map decides the world size: the settings take territories and regions from it
+            self._need(len(map_data["lands"]) >= 3 * len(seats), f"this map has {len(map_data['lands'])} lands: enough for "
+                       f"{len(map_data['lands']) // 3} players, because everybody needs at least 3")
             settings = replace(settings, territories=len(map_data["lands"]), regions=len(map_data["regions"]))
             world = world_from_map(map_data)
         else:
@@ -1500,7 +1503,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         new_seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
         self.server.store.set_meta(record.id, seats=new_seats, counted=False)  # survives a restart
         # The old person's token and streams end first: without people left the seats' secrets become open.
-        record.seat_tokens.pop(seat, None)
+        with record.lock:
+            record.seat_tokens = {s: t for s, t in record.seat_tokens.items() if s != seat}
         record.hub.close_seat(seat)
         record.runner.replace(seat, resolved)  # the runner's seat ...
         record.seats = new_seats               # ... and record.seats change together, after the save
@@ -1522,7 +1526,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 problem = None
             if problem is None:
-                record.seat_tokens.pop(seat)
+                record.seat_tokens = {s: t for s, t in record.seat_tokens.items() if s != seat}
                 record.freed.add(seat)
                 freed_left = sorted(record.freed)
         if problem is not None:
@@ -1628,7 +1632,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 problem = None
             if problem is None:
                 token = _new_token()
-                record.seat_tokens[seat] = token
+                record.seat_tokens = {**record.seat_tokens, seat: token}
                 record.freed.discard(seat)
                 # shown in "seats"; the name inside the game stays the one from the start, LLMs were told that one
                 record.seats = [{**s, "name": name} if i == seat else s for i, s in enumerate(record.seats)]

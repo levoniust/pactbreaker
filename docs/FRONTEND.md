@@ -88,6 +88,7 @@ export function live(id, {after, onEvent, onText, onThinking, onDiary, onStatus,
 
 Event numbers are the reader's own while minds are closed and the real ones once they are open. So when minds open (a `status` whose message starts with "cheat used",
 or the event `game_over`) a screen closes its live stream, loads the view again, and opens a new one with `after: view.number`.
+Only a seat's view has `number`: an action is never built from a host's view.
 The host's page may hold both tokens: `view()` and `live()` use the seat's.
 A game's status can also be `stopped` (nobody works on it): `goOn(id)`, or `openGame(id)` after a restart of the server.
 

@@ -192,3 +192,8 @@ slots (finding 2), and the map override that bypasses the settings check
 (finding 3). Four small observations are listed without tests; three
 suspicions were traced but not proven. The whole suite is green with the three
 strict xfails as the only failures.
+
+## What was done
+
+All three fixed: the tokens of a game are replaced as a whole and never changed in place; reading the sound has a deadline; an own map needs
+3 lands per player (12 lands is a rule of the world generator, not of the game). Answers of type text are no sound.
