@@ -37,6 +37,19 @@ def reinforcement(state: GameState, seat: int) -> int:
     return due
 
 
+_FIELDS = {
+    "place": {"type", "placements"},
+    "message": {"type", "to", "text"},
+    "reply": {"type", "id", "text"},
+    "offer": {"type", "to", "terms", "sources", "text"},
+    "answer": {"type", "id", "answer", "sources", "terms", "text"},
+    "attack": {"type", "from", "to", "stop_when_armies_left", "advance"},
+    "end_attacks": {"type"},
+    "move": {"type", "from", "to", "armies"},
+    "end_turn": {"type"},
+}
+
+
 def _make_emit(state: GameState, events: list[dict]):
     def emit(type, data, visible_to=None):  # noqa: A002 - contract name
         event = {
@@ -104,6 +117,8 @@ class Game:
             if not _is_int(value) or value < 0:
                 raise RuleError("bad_settings", f"{field} must be a non-negative int")
         num_players = len(names)
+        if num_players != settings.players:
+            raise RuleError("bad_names", f"{settings.players} names needed, got {num_players}")
         n = len(world.territories)
         if order is not None:
             if (
@@ -123,6 +138,8 @@ class Game:
                 or not all(v is None or (_is_int(v) and 0 <= v < num_players) for v in owner)
             ):
                 raise RuleError("bad_owner", "owner must have one entry per territory")
+            if set(range(num_players)) - set(owner):
+                raise RuleError("bad_owner", "every player needs at least one territory")
             owner_list = list(owner)
         else:
             base = n // num_players
@@ -282,7 +299,7 @@ class Game:
             raise
         self.state = working
         self.events = tentative
-        return tentative[old_len:]
+        return copy.deepcopy(tentative[old_len:])  # a caller must not be able to change the history
 
     # -- public API ----------------------------------------------------------
 
@@ -300,6 +317,9 @@ class Game:
         if state.phase == Phase.OVER:
             raise RuleError("game_over", "the game is over")
         kind = action["type"]
+        extra = set(action) - _FIELDS.get(kind, set(action))
+        if extra:  # say so instead of ignoring a mistyped field
+            raise RuleError("unknown_field", f"{kind} has no field {sorted(map(str, extra))[0][:40]!r}")
         if state.turn.open:
             if kind not in ("reply", "answer"):
                 raise RuleError("open_talk", "only reply and answer are allowed while talk is open")

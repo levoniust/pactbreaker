@@ -108,6 +108,9 @@ class ScriptedDice:
             if p < 0:
                 raise ValueError(f"scripted pick must not be negative, got {p}")
 
+    def fingerprint(self) -> str:
+        return "scripted"
+
     def roll(self, count: int) -> list[int]:
         count = operator.index(count)
         if count < 0:
