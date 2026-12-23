@@ -353,6 +353,11 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |
 | `GET /api/scoreboard` | |
 
+Three kinds of token: **admin** (file `admin-token` in the data folder, printed at start: models, creating, importing, reopening and
+listing saved games), **host** (one game) and **seat** (one person in one game). `POST /api/games/ID/open` loads a saved game, paused, with
+new tokens. Report and export hold every secret, so they are closed until thoughts may be seen. `cloud_requests` in the body of a new
+game is the request limit all its cloud models share.
+
 Tokens: 32 random bytes, header `Authorization: Bearer`, compared in constant time. Thoughts and secrets of others: only in games
 without people, with open minds, after a cheat, or when the game is over. Bodies over 1 MB, bad JSON, unknown paths and wrong
 types get a clean 4xx answer; errors never show paths, keys or stack traces. `Host` headers other than IP addresses, `localhost` or
