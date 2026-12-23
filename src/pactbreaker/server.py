@@ -160,7 +160,12 @@ class GameRecord:
         return any(s.get("kind") == "person" for s in self.seats)
 
     def minds_open(self) -> bool:
-        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over."""
+        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over.
+
+        The phase is read straight off the game object, not under the runner's lock: the runner holds
+        that lock across act and save, so taking it here would let one stuck save stall every request.
+        The read is a single atomic reference, so it can be a turn behind but never torn; for a
+        visibility decision that is harmless — the worst case is thoughts shown or hidden one action late."""
         if not self.has_person() or self.open_minds or self.cheat:
             return True
         return self.game.state.phase == Phase.OVER
@@ -1067,8 +1072,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json(200, {"status": record.status()})
 
     def _host_stop(self, record: GameRecord) -> None:
-        record.runner.stop()
-        record.stopped = True
+        # Claim the stop and capture the runner under the record lock before touching the runner, so a
+        # concurrent continue sees the stop and takes the restart path instead of answering 200 for a
+        # dying game, and cannot swap the runner out from under us. The record lock is released before
+        # the runner is stopped: the runner publishes under its own lock and a publish checks the
+        # record, so the two locks must never be held at once by different threads.
+        with record.lock:
+            record.stopped = True
+            runner = record.runner
+        runner.stop()
         self._json(200, {"status": record.status()})
 
     def _host_continue(self, record: GameRecord) -> None:
@@ -1077,14 +1089,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         The record lock claims the decision (two presses at once start one runner) but is never
         held while the runner is touched: the runner publishes while holding its own lock, and a
         publish checks the record, so the two locks must not be held at once by different threads.
-        The game keeps its one Budget; the hub watermark covers the events the reloaded game has."""
+        A continue that finds a stop pending claims the restart, stops and waits for the old runner
+        (within STOP_JOIN_SECONDS) so no thread is left acting on the old game, then reloads. The game
+        keeps its one Budget; the hub watermark covers the events the reloaded game has."""
         with record.lock:
             stopped = record.stopped
             record.stopped = False  # claim it: the other press takes the paused path
+            runner = record.runner  # the runner this decision is about; a concurrent stop cannot swap it
         if not stopped:
-            record.runner.pause(False)
+            runner.pause(False)
             self._json(200, {"status": record.status()})
             return
+        runner.stop()  # a stop is pending: wait for the old runner, then restart from the store
         game, meta = self.server.store.load(record.id)
         record.game = game
         record.hub.last_event_no = len(game.events)
@@ -1129,16 +1145,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         spec = self._seat_spec(body.get("spec"), known_models, seat)
         self._need(spec["kind"] != "person", "only an LLM or a bot can take over a seat")
         resolved = self._resolve_models([spec], record.budget)[0]  # the game's one Budget
-        # Check and resolve everything first, persist second, change memory last:
-        # a failed set_meta must leave runner, record and store in agreement.
+        # Check and resolve everything first, persist second, change memory last. set_meta is the only
+        # persist here and it gates every memory change below: if it fails (SaveError) the request ends
+        # and the runner, record.seats and the store all still hold the old seat, in agreement. Only
+        # once it is saved do the runner's seat and record.seats change, and they change together.
         new_seats = list(record.seats)
         new_seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
         self.server.store.set_meta(record.id, seats=new_seats, counted=False)  # survives a restart
         # The old person's token and streams end first: without people left the seats' secrets become open.
         record.seat_tokens.pop(seat, None)
         record.hub.close_seat(seat)
-        record.runner.replace(seat, resolved)
-        record.seats = new_seats
+        record.runner.replace(seat, resolved)  # the runner's seat ...
+        record.seats = new_seats               # ... and record.seats change together, after the save
         record.counted = False
         self._json(200, {"status": record.status(), "counted": False})
 

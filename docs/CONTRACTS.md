@@ -360,6 +360,12 @@ anything of the answer was played: ask once more with `error`, then `game.fallba
 afresh. A message leaves something open: drop the rest, collect the answers, ask afresh. People: `time_limit` seconds per turn and
 `reply_limit` per reply in their seat spec (None = no limit), then `game.fallback`. Pausing only when `state.turn_no` has changed.
 
+A failed save is never a lost move. Every action and its save are one step: the game checkpoints state, events and dice first, and a
+refused save puts the game back exactly and raises `SaveFailed`. A person's `submit` then answers `RuleError("save_failed", ...)` (400)
+and the same action may be sent again; in the runner thread the turn retries like an `offline` model (state `offline`, "the game cannot
+be saved, trying again") and goes on with a fresh question, so a model answer is never played twice. `stop()` returns within
+`STOP_JOIN_SECONDS` even with a stuck save, and an errored runner is brought back by the host's continue.
+
 ### models.py
 ```python
 class ModelBook:   # JSON file, readable by its owner only; keys never leave it

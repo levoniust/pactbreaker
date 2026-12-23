@@ -11,10 +11,14 @@ controlled sleep -- never with luck:
 3. the host pressing stop and continue at the same moment: does the record
    lock claim the decision, as its own comment promises?
 4. two programs writing the same save: does the file survive?
+5. a store that fails three saves then works: does the retry end the same
+   complete game (an LLM, a bot and a person seat), losing nothing, doubling
+   nothing, publishing nothing the store never got?
+6. an error in the runner thread: does the host's continue bring it back?
 
-Each ``@pytest.mark.xfail(strict=True)`` test states the behaviour the code
-promises in its own docstring/comment and fails until that is fixed. The
-plain tests document what already holds.
+Every attack here is a regression test for a finding that round 4 proved and
+this change fixed; each one now passes, and must keep passing. The forced
+orderings use a ``threading.Event`` or a controlled sleep, never luck.
 """
 from __future__ import annotations
 
@@ -53,12 +57,10 @@ def _wait_until(predicate, timeout: float = 5.0) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="the save runs under the runner lock, so stop() waits for "
-                                       "the lock instead of honouring STOP_JOIN_SECONDS")
 def test_stop_returns_promptly_while_the_store_is_stuck(tmp_path):
-    """A locked database file or a full disk blocks the save; the save runs
-    under the runner lock, so stop() waits for the lock instead of honouring
-    its join timeout: every player of the game hangs until the store wakes up."""
+    """A locked database file or a full disk blocks the save, and the save runs under the
+    runner lock. stop() must not wait for that lock: it sets the stop flag without it and takes
+    the lock only to wake waiters, with a timeout, so it returns within STOP_JOIN_SECONDS."""
 
     class StuckStore(Store):
         def __init__(self, *args, **kwargs):
@@ -126,33 +128,39 @@ def _run_until_the_save_fails(tmp_path):
     runner = Runner(game, _bot_seats(), store, game_id)
     runner.start()
     assert _wait_until(lambda: store.appends >= 2), "the runner never reached the failing save"
-    runner._thread.join(5)
+    # the failed move is rolled back and the runner retries the turn (state 'offline'), like an
+    # offline model; the thread does not die, so wait for the retry instead of joining it
+    assert _wait_until(lambda: runner.status()["state"] == "offline"), \
+        "the runner did not fall back to retrying the failed save"
     return store, game_id, runner
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the runner's death is the point
-@pytest.mark.xfail(strict=True, reason="a failed save kills the runner silently: the error path "
-                                       "saves first, and that save fails too")
-def test_a_failed_save_leaves_the_game_in_an_error_state(tmp_path):
+def test_a_failed_save_leaves_the_game_retrying_not_silently_dead(tmp_path):
+    """A failed save must not leave the game silently dead: the old error path saved first and a
+    broken store hid the state, so status() kept reporting the old state forever. The runner now
+    rolls the move back and retries it, visibly (state 'offline'), like an offline model."""
     store, game_id, runner = _run_until_the_save_fails(tmp_path)
-    state = runner.status()["state"]
-    assert state == "error", (
-        f"status says {state!r} after the save failed: the thread is dead but the game "
-        "looks alive, and it stays that way after the store recovers"
-    )
+    try:
+        state = runner.status()["state"]
+        assert state == "offline", (
+            f"status says {state!r} after the save failed: the runner must retry the rolled-back "
+            "move (state 'offline'), not sit in a stale state while the store is broken"
+        )
+    finally:
+        runner.stop()
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the runner's death is the point
-@pytest.mark.xfail(strict=True, reason="the failed action stays in memory; views read through "
-                                       "Runner.read, so they show an action the store never got")
 def test_a_failed_save_does_not_leave_an_unsaved_action_visible(tmp_path):
     store, game_id, runner = _run_until_the_save_fails(tmp_path)
-    in_memory = runner.read(lambda g: len(g.events))
-    on_disk = len(store.load(game_id)[0].events)
-    assert in_memory == on_disk, (
-        f"views would show {in_memory - on_disk} action(s) the store never got; "
-        "they vanish on reopen"
-    )
+    try:
+        in_memory = runner.read(lambda g: len(g.events))
+        on_disk = len(store.load(game_id)[0].events)
+        assert in_memory == on_disk, (
+            f"views would show {in_memory - on_disk} action(s) the store never got; "
+            "they vanish on reopen"
+        )
+    finally:
+        runner.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -160,17 +168,22 @@ def test_a_failed_save_does_not_leave_an_unsaved_action_visible(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="stop does not claim record.stopped under the record lock, "
-                                       "so a concurrent continue answers 200 for a dying game")
 def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path):
-    """The record lock "claims the decision (two presses at once start one
-    runner)". Continue claims; stop does not -- it sets ``record.stopped``
-    after ``runner.stop()`` returns, so a continue that slips into the stop
-    takes the paused path and answers 200 for a game that ends stopped and
-    dead."""
+    """The record lock "claims the decision (two presses at once start one runner)". Stop must
+    claim ``record.stopped`` under that lock BEFORE it stops the runner, so a continue that slips
+    into the stop sees the pending stop and takes the restart path (stop the old runner, reload,
+    start a new one) instead of answering 200 through the paused path for a game that is dying."""
+
+    class FakeServer:
+        def __init__(self, store):
+            self.store = store
+            self.book = None  # person and bot seats need no model
+            self.log_lines: list[str] = []
+            self.lock = threading.RLock()
 
     class FakeHandler:
-        def __init__(self):
+        def __init__(self, server):
+            self.server = server
             self.responses: list[tuple[int, dict]] = []
 
         def _json(self, code, obj):
@@ -178,6 +191,9 @@ def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path
 
         _host_stop = Handler._host_stop
         _host_continue = Handler._host_continue
+        _resolve_models = Handler._resolve_models
+        _publish_hook = Handler._publish_hook
+        _record_if_over = Handler._record_if_over
 
     game = _game()
     store = Store(tmp_path / "g.db")
@@ -196,7 +212,7 @@ def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path
             real_stop()
 
         runner.stop = slow_stop
-        handler = FakeHandler()
+        handler = FakeHandler(FakeServer(store))
         stop_done = threading.Event()
 
         def press_stop():
@@ -204,16 +220,23 @@ def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path
             stop_done.set()
 
         threading.Thread(target=press_stop, daemon=True).start()
-        time.sleep(0.1)  # stop is inside; record.stopped is still False
+        time.sleep(0.1)  # stop has claimed record.stopped and is inside its slow stop
         handler._host_continue(record)
         cont_code = handler.responses[-1][0]
         assert stop_done.wait(5), "the stop press never finished"
-        assert not (cont_code == 200 and record.stopped), (
-            "continue answered 200 on a game that ended stopped and dead: stop does not "
-            "claim record.stopped under the record lock, so the claim is half-implemented"
+        # the continue saw the pending stop and took the restart path: it replaced the runner and
+        # reloaded from the store, so the game really resumes -- it did not answer 200 through the
+        # paused path for a game that was dying, leaving record.runner untouched
+        assert cont_code == 200, f"continue answered {cont_code}, not 200"
+        assert not record.stopped, "the record is still stopped after a continue claimed it"
+        assert record.runner is not runner, (
+            "continue took the paused path for a game that was stopping: stop does not claim "
+            "record.stopped under the record lock, so the claim is half-implemented"
         )
     finally:
         runner.stop()
+        if record.runner is not runner:
+            record.runner.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -221,11 +244,10 @@ def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # the losing runner's death is the point
 def test_a_second_program_on_the_same_save_cannot_write_over_it(tmp_path):
     """The second program opened the game before the first saved anything and
-    now plays from event 0: its write check refuses, its runner dies (the
-    failed-save finding above), and the file keeps the first program's chain."""
+    now plays from event 0: its write check refuses every save, so its runner retries
+    the turn (state 'offline') and the file keeps the first program's chain."""
     store = Store(tmp_path / "g.db")
     game = _game()
     game_id = store.create(game, game.dice, {})
@@ -239,10 +261,180 @@ def test_a_second_program_on_the_same_save_cannot_write_over_it(tmp_path):
     second_game = copy.deepcopy(_game())  # the same opening, zero events saved
     second = Runner(second_game, _bot_seats(), store, game_id)
     second.start()
-    second._thread.join(5)
-    assert not second._thread.is_alive(), "the second runner survived writing over the save"
+    try:
+        # the second runner's save is refused (the game drifted from the saved chain), so it
+        # retries the turn like an offline model instead of writing over the file
+        assert _wait_until(lambda: second.status()["state"] == "offline"), \
+            "the second runner never noticed the save was refused"
+        loaded, _meta = store.load(game_id)
+        assert len(loaded.events) == saved, "the second program wrote over the save"
+        assert [(e["no"], e["type"]) for e in loaded.events] == \
+            [(e["no"], e["type"]) for e in game.events][:saved], "the chain changed"
+    finally:
+        second.stop()
 
-    loaded, _meta = store.load(game_id)
-    assert len(loaded.events) == saved, "the second program wrote over the save"
-    assert [(e["no"], e["type"]) for e in loaded.events] == \
-        [(e["no"], e["type"]) for e in game.events][:saved], "the chain changed"
+
+# ---------------------------------------------------------------------------
+# 5. a store that fails three saves then works: the retry must end the same
+#    complete game, losing nothing, doubling nothing, and publishing nothing
+#    the store never got -- for an LLM seat, a bot seat and a person seat
+# ---------------------------------------------------------------------------
+
+
+class _FailThenWorkStore(Store):
+    """Fails its first ``fail_n`` saves (a full-disk stand-in), then works again."""
+
+    def __init__(self, *args, fail_n: int = 3, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.appends = 0
+        self.fail_n = fail_n
+
+    def append(self, *args, **kwargs):
+        self.appends += 1
+        if self.appends <= self.fail_n:
+            raise OSError(28, "No space left on device")
+        return super().append(*args, **kwargs)
+
+
+def _play_one_game(store, seat0, publish=None, shape: str = "starter", changes: dict | None = None):
+    """One small game to the end; returns (game, runner, game_id)."""
+    game = simulate._build_game(2, 1, 1, shape, changes or {})
+    game_id = store.create(game, game.dice, {})
+    runner = Runner(game, [seat0, {"kind": "bot", "name": "B", "bot": "greedy"}],
+                    store, game_id, publish=publish, sleep=time.sleep)
+    runner.start()
+    return game, runner, game_id
+
+
+def _finish(runner, timeout: float = 12.0) -> str:
+    assert _wait_until(lambda: runner.status()["state"] in ("over", "error"), timeout), \
+        "the game never ended"
+    return runner.status()["state"]
+
+
+@pytest.mark.parametrize("kind", ["bot", "person", "llm"])
+def test_a_store_that_fails_three_times_then_works(tmp_path, monkeypatch, kind):
+    """A store that fails three saves and then works: every failed move is rolled back and retried
+    (state 'offline'), so the game still ends as the same complete game -- no event lost, none
+    doubled, and the live stream never carried an event the store never got. The failing turn is
+    taken by an LLM seat, a bot seat and a person seat in turn."""
+    import pactbreaker.runner as runner_mod
+    monkeypatch.setattr(runner_mod, "OFFLINE_RETRY_SECONDS", 0.02)
+
+    server = None
+    try:
+        if kind == "llm":
+            from pactbreaker.llm.connect import ChatModel
+            from pretend_llm import PretendLLM
+            server = PretendLLM(characters=("pretend-good",), delay=0.01).start()
+            seat0 = {"kind": "llm", "name": "P",
+                     "model": ChatModel(server.url, "pretend-good", effort=""), "time_limit": 5}
+        elif kind == "person":
+            seat0 = {"kind": "person", "name": "P", "time_limit": 0.05}
+        else:
+            seat0 = {"kind": "bot", "name": "P", "bot": "greedy"}
+
+        published: list = []
+        store = _FailThenWorkStore(tmp_path / "g.db", fail_n=3)
+        # the llm and person seats play a longer game than a bot; a smaller ring map keeps the case
+        # inside the per-test time budget without changing what is proven (the same save/retry path)
+        shape, changes = ("starter", None) if kind == "bot" else ("ring", {"territories": 12})
+        game, runner, game_id = _play_one_game(
+            store, seat0,
+            publish=lambda k, d: published.append((d["no"], d["type"])) if k == "event" else None,
+            shape=shape, changes=changes)
+        try:
+            assert _finish(runner) == "over", "the game did not finish after the failed saves"
+            chain = [(e["no"], e["type"]) for e in game.events]
+            saved = [(e["no"], e["type"]) for e in store.load(game_id)[0].events]
+            assert saved == chain, "the store and the game disagree: an event was lost or doubled"
+            nos = [n for n, _ in chain]
+            assert nos == list(range(1, len(nos) + 1)), "event numbers are not one unique run"
+            assert set(published) <= set(chain), "the live stream carried an event the store never got"
+            assert len(published) == len(set(published)), "the live stream repeated an event"
+        finally:
+            runner.stop()
+
+        if kind == "bot":  # the bot seat is fully deterministic: end as a clean run ends.
+            # (a person seat's turn is timed, so a retried turn can land in a different moment;
+            #  its invariants above still prove nothing was lost, doubled or published unsaved)
+            clean_game, clean_runner, _ = _play_one_game(Store(tmp_path / "clean.db"), seat0)
+            try:
+                assert _finish(clean_runner) == "over"
+                assert [(e["no"], e["type"]) for e in clean_game.events] == chain, \
+                    "the game ended differently than a clean run would have"
+            finally:
+                clean_runner.stop()
+    finally:
+        if server is not None:
+            server.stop()
+
+
+# ---------------------------------------------------------------------------
+# 6. an error in the runner thread must be recoverable: the host's continue
+#    brings the game back (finding 1a's recovery: stop + continue)
+# ---------------------------------------------------------------------------
+
+
+def test_continue_after_an_error_brings_the_game_back(tmp_path):
+    """An unexpected error in the runner thread sets state 'error' and publishes it before the
+    (possibly failing) save is tried, so the host sees it. A stop then a continue must reload the
+    last saved game and a new runner carries on -- prove the continue really brings it back."""
+
+    class FakeServer:
+        def __init__(self, store):
+            self.store = store
+            self.book = None  # bot seats need no model
+            self.log_lines: list[str] = []
+            self.lock = threading.RLock()
+
+    class FakeHandler:
+        def __init__(self, server):
+            self.server = server
+            self.responses: list[tuple[int, dict]] = []
+
+        def _json(self, code, obj):
+            self.responses.append((code, obj))
+
+        _host_stop = Handler._host_stop
+        _host_continue = Handler._host_continue
+        _resolve_models = Handler._resolve_models
+        _publish_hook = Handler._publish_hook
+        _record_if_over = Handler._record_if_over
+
+    store = Store(tmp_path / "g.db")
+    game = simulate._build_game(2, 1, 1, "starter", {})
+    game_id = store.create(game, game.dice, {})
+    seats = _bot_seats()
+    real_act = game.act
+    calls = {"n": 0}
+
+    def act_that_breaks(seat, action):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise RuntimeError("boom")  # unexpected: not a RuleError, not a save failure
+        return real_act(seat, action)
+
+    game.act = act_that_breaks
+    runner = Runner(game, seats, store, game_id, publish=None, sleep=time.sleep)
+    runner.start()
+    record = None
+    try:
+        assert _wait_until(lambda: runner.status()["state"] == "error"), \
+            "the runner never reached the error state"
+        record = GameRecord(id=game_id, game=game, runner=runner, host_token="host",
+                            seat_tokens={}, seats=seats, open_minds=False)
+        handler = FakeHandler(FakeServer(store))
+        handler._host_stop(record)
+        assert record.stopped, "stop did not claim the record"
+        handler._host_continue(record)
+        assert handler.responses[-1][0] == 200, "continue did not answer 200"
+        assert record.runner is not runner, "continue did not start a new runner"
+        new_runner = record.runner
+        assert _wait_until(lambda: new_runner.status()["state"] != "error"
+                           and len(record.game.events) > 1), \
+            f"the game did not come back after continue: {new_runner.status()}"
+    finally:
+        runner.stop()
+        if record is not None and record.runner is not runner:
+            record.runner.stop()

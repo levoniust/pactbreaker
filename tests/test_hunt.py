@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from pactbreaker import engine, settings as settings_module, simulate, views, victory, worldmap
+from pactbreaker import engine, odds, settings as settings_module, simulate, views, victory, worldmap
 from pactbreaker.bots import BOTS
 from pactbreaker.dice import ScriptedDice, SecretDice
 from pactbreaker.elo import Scoreboard
@@ -33,13 +33,21 @@ def _game(**changes):
 # --- odds.py: the endless DP table grows to a full rectangle ----------------
 
 def test_capture_chance_asymmetric_battles_do_not_rebuild_the_table():
+    # A clean slate: this test times its own two battles, not a table an earlier test left warm.
+    odds._numbers.cache_clear()
+    odds._endless.clear()
+    started = time.perf_counter()
     first = capture_chance(2000, 500)
-    started = time.monotonic()
+    between = time.perf_counter()
     second = capture_chance(500, 2000)
-    elapsed = time.monotonic() - started
+    ended = time.perf_counter()
     assert first > second
     assert second < 1e-10
-    assert elapsed < 1.0
+    # The second battle grows the table the first one built instead of building its own: it widens
+    # 500 rows rather than building 2000, so it fills in fewer cells and is quicker than the first.
+    # Measured against the first call rather than against one second, so the test does not hinge on
+    # the speed of this machine -- the old `elapsed < 1.0` sat only ~5% under its ceiling.
+    assert ended - between < between - started
 
 
 # --- bots.py: Traitor offers when pacts are off ------------------------------
