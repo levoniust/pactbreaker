@@ -271,6 +271,27 @@ def test_play_now_seats_a_responding_ai(web):
 # --- a new game -------------------------------------------------------------------
 
 
+def test_an_ai_thinks_as_hard_as_its_model_is_set(web):
+    """Once the page sent its own highest level and a model set to 'low' thought for minutes."""
+    book = BookModel()
+    try:
+        assert web.request("POST", "/api/models", {"name": "Quiet", "url": book.url, "model": "bookpass", "effort": "low",
+                                                   "cloud": False}, token=web.admin_token)[0] == 201
+        page = open_screen(web, "#/new")
+        for seat in (1, 2, 3):
+            seat_select(page, seat).select_option("llm")
+            page.get_by_label(f"Seat {seat}: which model").select_option(label="Quiet (low)")
+        seat_row(page, 3).get_by_role("button", name="More").click()
+        page.get_by_label("Seat 3: thinking level").select_option("high")
+        page.get_by_label("Seat 3: which model").get_by_text("Quiet (high)").wait_for(state="attached", timeout=3000)
+        page.get_by_role("button", name="Start", exact=True).click()
+        page.wait_for_url(re.compile(r"#/game/"), timeout=12000)
+        record = next(r for r in web.httpd.games() if any(s.get("model_id") for s in r.seats))
+        assert [s.get("effort") for s in record.seats[:3]] == [None, None, "high"]
+    finally:
+        book.stop()
+
+
 def test_new_game_basics_and_problems(web):
     add_dead_model(web)
     page = open_screen(web, "#/new")
@@ -296,7 +317,7 @@ def test_new_game_basics_and_problems(web):
 
     # an AI seat makes the estimate real, and it changes with the settings
     seat_select(page, 2).select_option("llm")
-    page.get_by_label("Seat 2: which model").select_option(label="Local")
+    page.get_by_label("Seat 2: which model").select_option(label="Local (xhigh)")
     page.locator(".s-estimate").filter(has_text="Slowest").wait_for(timeout=8000)
     before = page.locator(".s-estimate").text_content()
     assert "Slowest" in before and not before.startswith("0 seconds"), before

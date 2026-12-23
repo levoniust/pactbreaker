@@ -159,7 +159,7 @@ function showList(container) {
 // --- the new tournament form ------------------------------------------------------------
 
 function newEntrant(index) {
-  return { name: `Player ${index + 1}`, kind: "bot", bot: "greedy", model_id: "", effort: "high" };
+  return { name: `Player ${index + 1}`, kind: "bot", bot: "greedy", model_id: "", effort: "" };
 }
 
 function showNewForm(container) {
@@ -434,7 +434,8 @@ function showNewForm(container) {
       const effortSelect = el("select", {
         onchange: (event) => { entrant.effort = event.target.value; checkSoon(); },
       }, ...EFFORTS.map((level) => el("option", { value: level }, capFirst(level))));
-      effortSelect.value = EFFORTS.includes(entrant.effort) ? entrant.effort : "high";
+      effortSelect.prepend(el("option", { value: "" }, "As the model is set"));
+      effortSelect.value = EFFORTS.includes(entrant.effort) ? entrant.effort : "";
       card.appendChild(field({ label: "Thinking level", help: "How much the AI thinks before each move.", input: effortSelect }));
     } else {
       const botSelect = el("select", {

@@ -622,13 +622,10 @@ function newGameScreen(container) {
     return span;
   }
 
-  function commonEffort() {
-    const llmSeats = state.seats.filter((s) => s.kind === "llm");
-    if (!llmSeats.length) return state.thinking;
-    const first = llmSeats[0].effort || state.thinking;
-    return llmSeats.every((s) => (s.effort || state.thinking) === first) ? first : state.thinking;
+  /** What a seat's model is set to in the model book, unless this seat has a level of its own. */
+  function modelEffort(seat) {
+    return state.models.find((m) => m.id === seat.model_id)?.effort || state.thinking;
   }
-
   function syncPlayers(count) {
     const n = Math.max(2, Math.min(playerCap(), Math.round(count) || 2));
     state.changes.players = n;
@@ -711,7 +708,7 @@ function newGameScreen(container) {
           },
         });
         for (const model of state.models) {
-          modelSelect.appendChild(el("option", { value: model.id }, model.name));
+          modelSelect.appendChild(el("option", { value: model.id }, `${model.name} (${seat.effort || model.effort || state.thinking})`));
         }
         modelSelect.value = seat.model_id && state.models.some((m) => m.id === seat.model_id)
           ? seat.model_id : state.models[0].id;
@@ -774,10 +771,12 @@ function newGameScreen(container) {
         onchange: (event) => {
           seat.effort = event.target.value;
           persistSeats();
+          renderSeats();
         },
       });
+      effort.appendChild(el("option", { value: "" }, `As the model is set (${modelEffort(seat)})`));
       for (const level of EFFORT_LEVELS) effort.appendChild(el("option", { value: level }, level));
-      effort.value = seat.effort || state.thinking;
+      effort.value = seat.effort || "";
       extra.appendChild(el("label", { class: "s-seat-extra-label" }, "Thinking level"));
       extra.appendChild(effort);
 
@@ -825,7 +824,6 @@ function newGameScreen(container) {
       seat.kind = "llm";
       delete seat.open;
       seat.model_id = seat.model_id || (state.models.length ? state.models[0].id : "");
-      seat.effort = seat.effort || state.thinking;
       seat.name = own ? tableName(state.seats) : seat.name || tableName(state.seats);
     } else {
       seat.kind = "bot";
