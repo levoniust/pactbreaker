@@ -1071,6 +1071,7 @@ export function show(container, params) {
     try { tellChat(entry); chat?.setBoard(board); } catch (error) { console.error(error); }
     renderHeader();
     renderPlayers();
+    if (!isMyTurn()) renderTurn(); // the panel tells the same moment as the header
     refreshSoon();
     if (entry.type === "game_over") {
       overHandled = false;
