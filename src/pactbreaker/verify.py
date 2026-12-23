@@ -118,6 +118,18 @@ def _expected_first_positions(key: bytes, started: list[int], events: list, terr
     return expected
 
 
+def _armies_taken(data: dict) -> int:
+    lost = data.get("territories")
+    return sum(max(0, t[1]) for t in lost if isinstance(t, list) and len(t) == 2 and _is_int(t[1])) \
+        if isinstance(lost, list) else 0
+
+
+def _picks_limit(picks: int) -> int:
+    """Most stream bytes `picks` random choices can need. A byte is refused with a chance below 1/2 and then drawn
+    again, so more than this never happens by chance (below 1 in 2**64); a bigger gap means skipped dice."""
+    return 64 + 8 * picks if picks > 0 else 0
+
+
 def _marked_in_events(events: list) -> bool:
     """A copy marking carried in the events themselves (not in the store meta)."""
     for event in events:
@@ -239,21 +251,21 @@ def verify(events: list[dict], settings: Settings, world: WorldMap, *, is_copy: 
     territory_count = len(world.territories) if world is not None and hasattr(world, "territories") else None
 
     prev_end: int | None = None
-    plague_since_roll = False
+    plague_picks = 0  # armies the plague took since the last roll; each was picked with the same dice
     for index in range(cut + 1, len(events)):
         event = events[index]
         if not isinstance(event, dict):
             continue
         kind = event.get("type")
         if kind in ("black_death", "final_plague") and isinstance(event.get("data"), dict):
-            plague_since_roll = True
+            plague_picks += _armies_taken(event["data"])
             continue
         if kind != "roll":
             continue
         data = _data(event)
         if not data and isinstance(event.get("data"), dict) is False:
             problems.append(f"roll event {index + 1} has no data")
-            plague_since_roll = False
+            plague_picks = 0
             continue
         position = data.get("position")
         attack = data.get("attack")
@@ -287,22 +299,23 @@ def verify(events: list[dict], settings: Settings, world: WorldMap, *, is_copy: 
                     problems.append(f"{label} has an unknown {field} territory {data.get(field)!r}")
         if not _is_int(position) or position < 0:
             problems.append(f"{label} has no valid position {position!r}")
-            plague_since_roll = False
+            plague_picks = 0
             continue
         if prev_end is None:
             if cut >= 0 and position != 0:
                 problems.append(f"first roll after dice_changed starts at position {position}, not 0")
             elif cut < 0 and key is not None:
                 expected = _expected_first_positions(key, started, events, territory_count)
-                if expected and position not in expected:
+                if expected and not any(0 <= position - e <= _picks_limit(plague_picks) for e in expected):
                     problems.append(f"first roll starts at position {position}, but the start shuffles "
                                     f"in game_started end at one of {sorted(expected)}")
         elif position < prev_end:
             problems.append(f"{label} position {position} goes back or reuses dice already used "
                             f"(previous roll ended at {prev_end})")
-        elif position > prev_end and not plague_since_roll:
+        elif position - prev_end > _picks_limit(plague_picks):
             problems.append(f"{label} position {position} leaves a gap of {position - prev_end} "
-                            "with no plague event to explain it")
+                            + ("that is too big for the plague before it" if plague_picks
+                               else "with no plague event to explain it"))
         if key is not None and dice_ok:
             replay = SecretDice(key, position)  # type: ignore[arg-type]
             if sorted(replay.roll(len(attack)), reverse=True) != attack:
@@ -310,7 +323,7 @@ def verify(events: list[dict], settings: Settings, world: WorldMap, *, is_copy: 
             if sorted(replay.roll(len(defend)), reverse=True) != defend:
                 problems.append(f"{label} defence dice {defend} do not match the revealed key at position {position}")
             prev_end = replay.position
-        plague_since_roll = False
+        plague_picks = 0
     return problems
 
 

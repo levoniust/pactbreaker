@@ -386,3 +386,53 @@ def test_cli_rejects_unmarked_copy_export(honest, tmp_path):
 def test_cli_unreadable_files():
     assert verify_mod.main([]) == 2
     assert verify_mod.main(["/no/such/export.json"]) == 2
+
+
+def _plague_before_first_roll():
+    from pactbreaker import simulate
+    from pactbreaker.bots import BOTS
+
+    for seed in range(200):
+        game = simulate._build_game(3, 5, seed, "mixed", {"idle_turns": 1, "final_plague_round": 6})
+        bots = {s: BOTS[("pacifist", "pacifist", "greedy")[(s + seed) % 3]](seed=seed) for s in range(3)}
+        while game.awaiting():
+            seat = game.awaiting()[0]["seat"]
+            game.act(seat, bots[seat].act(game, seat))
+        kinds = [e["type"] for e in game.events]
+        if "roll" in kinds and "black_death" in kinds[: kinds.index("roll")]:
+            yield game
+
+
+def test_plague_before_the_first_roll_is_honest():
+    """Found by random games: the check called these games cheated."""
+    found = 0
+    for game in _plague_before_first_roll():
+        assert verify_mod.verify(game.events, game.state.settings, game.state.world) == []
+        found += 1
+        if found == 10:
+            return
+    pytest.fail("no game with an early plague")
+
+
+@pytest.mark.parametrize("which", ["first", "later"])
+def test_dice_skipped_behind_a_plague_are_found(which):
+    """A host could draw on until the dice please it and blame the plague for the gap."""
+    from pactbreaker.dice import SecretDice
+
+    for game in _plague_before_first_roll():
+        events = game.events
+        rolls = [i for i, e in enumerate(events) if e["type"] == "roll"]
+        if which == "later":
+            rolls = [i for a, i in zip(rolls, rolls[1:]) if any(e["type"] == "black_death" for e in events[a:i])]
+        if rolls:
+            break
+    key = bytes.fromhex(events[-1]["data"]["key"])
+    data = events[rolls[0]]["data"]
+    dice = SecretDice(key, data["position"] + 400)
+    data["position"] += 400
+    data["attack"] = sorted(dice.roll(len(data["attack"])), reverse=True)
+    data["defend"] = sorted(dice.roll(len(data["defend"])), reverse=True)
+    wins = [a > d for a, d in zip(data["attack"], data["defend"])]
+    data["attack_loss"], data["defend_loss"] = wins.count(False), wins.count(True)
+    problems = verify_mod.verify(events, game.state.settings, game.state.world)
+    assert any("too big for the plague" in p or "first roll starts" in p for p in problems), problems
