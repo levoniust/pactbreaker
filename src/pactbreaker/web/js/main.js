@@ -1,0 +1,92 @@
+import { admin } from "./api.js";
+import { clear, el } from "./ui.js";
+
+function routeFor(params) {
+  if (params.length === 0) return "start";
+  if (params[0] === "game") return "game";
+  if (params[0] === "replay" || params[0] === "scores") return "after";
+  if (params[0] === "rules") return "guide";
+  if (params[0] === "new" || params[0] === "models" || params[0] === "saves" || params[0] === "join") return "start";
+  return null;
+}
+
+function takeAdminHash() {
+  const hash = location.hash;
+  if (!hash.startsWith("#admin=")) return;
+  admin.take(hash.slice("#admin=".length));
+  history.replaceState(null, "", "#/");
+}
+
+function showNotBuilt(container, params) {
+  clear(container);
+  const panel = el("main", { class: "panel stack" },
+    el("h1", { tabindex: -1, class: "not-built-title" }, "Not built yet"),
+    el("p", {}, "This part of Pactbreaker is not built yet."),
+    el("p", {}, params.length ? `You asked for “${params.join(" / ")}”.` : "Please come back later."),
+    el("div", { class: "row" },
+      el("a", { class: "btn primary", href: "#/" }, "Go to the start menu"),
+    ),
+  );
+  container.appendChild(panel);
+  panel.querySelector(".not-built-title")?.focus?.();
+  return { destroy() {} };
+}
+
+let current = null;
+let navigation = 0;
+
+async function navigate() {
+  takeAdminHash();
+  const raw = location.hash.replace(/^#\/?/, "");
+  const params = raw ? raw.split("/").filter(Boolean).map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  }) : [];
+  const id = ++navigation;
+  if (current && typeof current.destroy === "function") {
+    try {
+      current.destroy();
+    } catch {
+      /* a broken screen must not stop navigation */
+    }
+    current = null;
+  }
+  const container = document.getElementById("app");
+  if (!container) return;
+  const moduleName = routeFor(params);
+  if (!moduleName) {
+    current = showNotBuilt(container, params);
+    return;
+  }
+  try {
+    // Probe first: a missing module must show the friendly page, not a
+    // browser console error from a failed dynamic import.
+    const probe = await fetch(`/js/${moduleName}.js`);
+    if (!probe.ok) throw new Error("not built");
+    const loaded = await import(`./${moduleName}.js`);
+    if (id !== navigation) return;
+    if (!loaded || typeof loaded.show !== "function") throw new Error("no show");
+    const result = loaded.show(container, params);
+    if (id !== navigation) {
+      if (result && typeof result.destroy === "function") {
+        try { result.destroy(); } catch { /* ignore */ }
+      }
+      return;
+    }
+    current = result && typeof result.destroy === "function" ? result : { destroy() {} };
+  } catch {
+    if (id !== navigation) return;
+    current = showNotBuilt(container, params);
+  }
+}
+
+window.addEventListener("hashchange", navigate);
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", navigate, { once: true });
+} else {
+  navigate();
+}
