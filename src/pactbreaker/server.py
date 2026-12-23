@@ -153,14 +153,22 @@ class GameRecord:
     cloud_requests: int | None = None  # the shared request limit of the cloud seats, if any
     budget: Budget | None = None  # the one Budget of this game: continue and replace go on with it
     hub: Hub = field(default_factory=lambda: Hub())
-    lock: threading.RLock = field(default_factory=threading.RLock)  # guards continue and the record
+    lock: threading.RLock = field(default_factory=threading.RLock)  # guards the record, short
+    # Order of the locks: switch, then the runner's lock, then lock / hub.lock / the store's lock. The runner publishes
+    # while holding its own lock and publishing takes the last three, so nobody may hold those and wait for the runner.
+    switch: threading.Lock = field(default_factory=threading.Lock)  # stop, continue and replace: one after another
 
     def has_person(self) -> bool:
         """True when at least one seat is a person."""
         return any(s.get("kind") == "person" for s in self.seats)
 
     def minds_open(self) -> bool:
-        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over."""
+        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over.
+
+        The phase is read straight off the game object, not under the runner's lock: the runner holds
+        that lock across act and save, so taking it here would let one stuck save stall every request.
+        The read is a single atomic reference, so it can be a turn behind but never torn; for a
+        visibility decision that is harmless — the worst case is thoughts shown or hidden one action late."""
         if not self.has_person() or self.open_minds or self.cheat:
             return True
         return self.game.state.phase == Phase.OVER
@@ -209,11 +217,19 @@ class Hub:
             if kind == "event":
                 no = data.get("no") if isinstance(data, dict) else None
                 if isinstance(no, int) and not isinstance(no, bool):
-                    self.last_event_no = max(self.last_event_no, no)
+                    if no <= self.last_event_no:
+                        return  # shown already: a stopped runner reports a late save after the game was reloaded
+                    self.last_event_no = no
             elif kind in ("text", "thinking", "diary"):
                 self.buffer.append(rec)  # status needs no buffer: a new reader gets a fresh one
             for conn in self.conns:
                 conn.offer(rec)
+
+    def catch_up(self, events: list[dict]) -> None:
+        """Show what was saved but never published, when the game is loaded again."""
+        with self.lock:
+            for event in events[self.last_event_no:]:
+                self.publish("event", event)
 
     def add(self) -> _Conn:
         conn = _Conn()
@@ -1067,34 +1083,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json(200, {"status": record.status()})
 
     def _host_stop(self, record: GameRecord) -> None:
-        record.runner.stop()
-        record.stopped = True
-        self._json(200, {"status": record.status()})
+        with record.switch:
+            record.stopped = True
+            record.runner.stop()
+            self._json(200, {"status": record.status()})
 
     def _host_continue(self, record: GameRecord) -> None:
-        """Resume a paused game, or start a stopped one again from the store.
+        """Go on: after a pause at once, after a stop or an error with a new runner on the last saved state.
 
-        The record lock claims the decision (two presses at once start one runner) but is never
-        held while the runner is touched: the runner publishes while holding its own lock, and a
-        publish checks the record, so the two locks must not be held at once by different threads.
-        The game keeps its one Budget; the hub watermark covers the events the reloaded game has."""
-        with record.lock:
-            stopped = record.stopped
-            record.stopped = False  # claim it: the other press takes the paused path
-        if not stopped:
-            record.runner.pause(False)
+        Two presses at once start one runner, because `switch` lets one of them in at a time. If loading fails
+        the game stays stopped and can be continued later. The game keeps its one Budget."""
+        with record.switch:
+            if not record.stopped and record.status()["state"] != "error":
+                record.runner.pause(False)
+                self._json(200, {"status": record.status()})
+                return
+            record.stopped = True
+            record.runner.stop()  # the old one may still sit in a save; loading waits for that save
+            game, _meta = self.server.store.load(record.id)
+            runner_seats = self._resolve_models(record.seats, record.budget)
+            new_runner = Runner(game, runner_seats, self.server.store, record.id,
+                                publish=self._publish_hook(record), sleep=time.sleep)
+            record.game, record.runner = game, new_runner
+            record.hub.catch_up(game.events)
+            new_runner.start()
+            record.stopped = False
+            self._record_if_over(record)
             self._json(200, {"status": record.status()})
-            return
-        game, meta = self.server.store.load(record.id)
-        record.game = game
-        record.hub.last_event_no = len(game.events)
-        runner_seats = self._resolve_models(record.seats, record.budget)
-        new_runner = Runner(game, runner_seats, self.server.store, record.id,
-                            publish=self._publish_hook(record), sleep=time.sleep)
-        record.runner = new_runner
-        new_runner.start()
-        self._record_if_over(record)
-        self._json(200, {"status": record.status()})
 
     def _host_fork(self, record: GameRecord) -> None:
         """A copy from an older point with new dice: a separate game, not counted, starts paused.
@@ -1129,16 +1144,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         spec = self._seat_spec(body.get("spec"), known_models, seat)
         self._need(spec["kind"] != "person", "only an LLM or a bot can take over a seat")
         resolved = self._resolve_models([spec], record.budget)[0]  # the game's one Budget
-        # Check and resolve everything first, persist second, change memory last:
-        # a failed set_meta must leave runner, record and store in agreement.
+        # Check and resolve everything first, persist second, change memory last. set_meta is the only
+        # persist here and it gates every memory change below: if it fails (SaveError) the request ends
+        # and the runner, record.seats and the store all still hold the old seat, in agreement. Only
+        # once it is saved do the runner's seat and record.seats change, and they change together.
+        with record.switch:
+            self._replace_locked(record, seat, spec, resolved)
+
+    def _replace_locked(self, record: GameRecord, seat: int, spec: dict, resolved: dict) -> None:
         new_seats = list(record.seats)
         new_seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
         self.server.store.set_meta(record.id, seats=new_seats, counted=False)  # survives a restart
         # The old person's token and streams end first: without people left the seats' secrets become open.
         record.seat_tokens.pop(seat, None)
         record.hub.close_seat(seat)
-        record.runner.replace(seat, resolved)
-        record.seats = new_seats
+        record.runner.replace(seat, resolved)  # the runner's seat ...
+        record.seats = new_seats               # ... and record.seats change together, after the save
         record.counted = False
         self._json(200, {"status": record.status(), "counted": False})
 

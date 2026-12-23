@@ -287,6 +287,20 @@ class Game:
             except Exception:
                 pass
 
+    def checkpoint(self):
+        """Remember the game as it is, so a failed save can put it back exactly.
+
+        The engine replaces state and events (it never changes them in place), so keeping the two
+        references is enough for those; the dice change in place, so their position is snapshotted."""
+        return (self.state, self.events, self._dice_snapshot())
+
+    def restore(self, mark) -> None:
+        """Put the game back to what checkpoint() remembered: the same state, events and dice."""
+        state, events, dice = mark
+        self.state = state
+        self.events = events
+        self._restore_dice(dice)
+
     def _run_atomic(self, fn) -> list[dict]:
         old_len = len(self.events)
         fixed = {id(self.state.world): self.state.world, id(self.state.settings): self.state.settings}

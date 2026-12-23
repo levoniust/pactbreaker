@@ -20,6 +20,12 @@ STOP_JOIN_SECONDS = 1.5  # stop() waits at most this long for a busy runner thre
 TEXT_EVENTS = frozenset({"message", "reply", "offer", "answer"})  # events also published as "text"
 
 
+class SaveFailed(Exception):
+    """The store refused to save. The game was put back exactly as it was (Game.checkpoint/restore),
+    so memory and file never differ and nothing unsaved is published. Raised inside the lock; the
+    runner thread retries the turn like an offline model, a person's submit turns it into a refusal."""
+
+
 class Runner:
     """Plays one game until it is over, stopped, or paused between turns.
 
@@ -94,14 +100,21 @@ class Runner:
 
     def stop(self) -> None:
         """Stop after the current action; always returns within about STOP_JOIN_SECONDS, even while a
-        model is thinking or the runner waits out an offline retry. A late answer is then ignored."""
-        with self._cv:
-            self._stopped = True
-            self._poke = True
-            self._cv.notify_all()
+        model is thinking, a save is stuck or the runner waits out an offline retry. The stop flag is set
+        without the lock (a stuck save must not hide it); the lock is taken only to wake waiters, with a
+        timeout, so a stuck save cannot make stop() wait for it. A late save may finish and is then still
+        reported: what is saved is shown. The thread acts and asks no more. A late answer is ignored."""
+        self._stopped = True
+        self._poke = True
+        deadline = time.monotonic() + STOP_JOIN_SECONDS
+        if self._cv.acquire(timeout=STOP_JOIN_SECONDS):  # free unless a save is stuck: then nobody is waiting
+            try:
+                self._cv.notify_all()
+            finally:
+                self._cv.release()
         thread = self._thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=STOP_JOIN_SECONDS)
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def pause(self, on: bool) -> None:
         """Pause takes effect between turns: the turn running when pause was asked finishes first."""
@@ -120,7 +133,8 @@ class Runner:
             self._cv.notify_all()
 
     def submit(self, seat: int, action: dict[str, Any], number: int) -> list[dict[str, Any]]:
-        """A person's action. `number` must be the events so far, else RuleError("stale"); nothing changes."""
+        """A person's action. `number` must be the events so far, else RuleError("stale"); nothing changes.
+        A save failure is RuleError("save_failed"): the game was put back, so the same action may be sent again."""
         with self._cv:
             if self._stopped:
                 raise RuleError("stopped", "the runner is stopped")
@@ -131,8 +145,11 @@ class Runner:
             current = len(self.game.events)
             if number != current:
                 raise RuleError("stale", f"the game has {current} events, this answer said {number}")
-            events = self.game.act(seat, action)
-            self._save(events)
+            try:
+                events = self._commit(lambda: self.game.act(seat, action))
+            except SaveFailed:
+                raise RuleError("save_failed",
+                                "the game could not be saved; the move was not lost, send the same action again") from None
             self._report(events)
             self._poke = True
             self._cv.notify_all()
@@ -175,16 +192,17 @@ class Runner:
     def _run(self, epoch: int) -> None:
         try:
             self._loop(epoch)
-        except Exception as exc:  # an unexpected error must not hang the game: state "error", game saved
+        except Exception as exc:  # an unexpected error must not hang the game: state "error", published first
             with self._cv:
                 if epoch != self._epoch:
                     return  # a newer start() superseded this thread
                 self._error = repr(exc)
-                self._save([])
                 self._state = "error"
                 self._message = f"runner stopped with an error: {exc!r}"
                 self._since = self._clock()
-                self._emit("status", self.status())
+                self._emit("status", self.status())  # the error is seen before anything else ...
+                with suppress(Exception):  # ... then the save is tried; a broken store must not hide it
+                    self._save([])
         finally:
             with self._cv:
                 if epoch == self._epoch:
@@ -192,37 +210,55 @@ class Runner:
 
     def _loop(self, epoch: int) -> None:
         while True:
-            with self._cv:
-                if epoch != self._epoch or self._stopped:
+            seat: int | None = None
+            try:
+                with self._cv:
+                    if epoch != self._epoch or self._stopped:
+                        return
+                    if self.game.state.phase == Phase.OVER:
+                        self._set_state("over", None, "game over")
+                        return
+                    waiting = self.game.awaiting()
+                    if not waiting:
+                        self._set_state("over", None, "game over")
+                        return
+                    w = waiting[0]
+                    seat = int(w["seat"])
+                    kind = w.get("kind", "turn")
+                    # pause only between turns: the turn running when pause was asked finishes first
+                    if kind == "turn" and self._pause_on and (self._pause_turn_no is None or self.game.state.turn_no != self._pause_turn_no):
+                        self._pause_ack = True
+                        self._set_state("paused", seat, "paused between turns")
+                        while self._pause_on and not self._stopped and epoch == self._epoch:
+                            self._cv.wait()
+                        self._pause_ack = False
+                        continue
+                    self._turn_begun = self.game.state.turn_no
+                    skind = self._spec(seat).get("kind", "person")
+                    gen = self._gens[seat]
+                    if skind == "person":
+                        self._wait_person(seat, w, kind, epoch)
+                        continue
+                    if self._spin_guard(seat, w, gen):
+                        self._fallback(seat, "no progress", gen, epoch)
+                        continue
+                self._take_turn(seat, w, skind, gen, epoch)
+            except SaveFailed:
+                # the save failed and the game was put back: retry the turn like an offline model,
+                # asking afresh, so no model answer is ever played twice
+                if seat is None or not self._retry_after_save_failure(seat, epoch):
                     return
-                if self.game.state.phase == Phase.OVER:
-                    self._set_state("over", None, "game over")
-                    return
-                waiting = self.game.awaiting()
-                if not waiting:
-                    self._set_state("over", None, "game over")
-                    return
-                w = waiting[0]
-                seat = int(w["seat"])
-                kind = w.get("kind", "turn")
-                # pause only between turns: the turn running when pause was asked finishes first
-                if kind == "turn" and self._pause_on and (self._pause_turn_no is None or self.game.state.turn_no != self._pause_turn_no):
-                    self._pause_ack = True
-                    self._set_state("paused", seat, "paused between turns")
-                    while self._pause_on and not self._stopped and epoch == self._epoch:
-                        self._cv.wait()
-                    self._pause_ack = False
-                    continue
-                self._turn_begun = self.game.state.turn_no
-                skind = self._spec(seat).get("kind", "person")
-                if skind == "person":
-                    self._wait_person(seat, w, kind, epoch)
-                    continue
-                gen = self._gens[seat]
-                if self._spin_guard(seat, w, gen):
-                    self._fallback(seat, "no progress", gen, epoch)
-                    continue
-            self._take_turn(seat, w, skind, gen, epoch)
+
+    def _retry_after_save_failure(self, seat: int, epoch: int) -> bool:
+        """A save failed and the game was put back exactly. Set the state to offline (like an offline
+        model) and wait on the condition; True = run the turn again, False = stopped or replaced. The
+        turn asks afresh from the rolled-back game, so a model answer is never played twice."""
+        with self._cv:
+            if epoch != self._epoch or self._stopped:
+                return False
+            gen = self._gens[seat]
+            self._set_state("offline", seat, "the game cannot be saved, trying again")
+        return self._wait_retry(seat, gen, epoch)
 
     def _take_turn(self, seat: int, w: dict[str, Any], skind: str, gen: int, epoch: int) -> None:
         """Ask the seat for its action (outside the lock) and apply it (inside)."""
@@ -370,10 +406,9 @@ class Runner:
             if w.get("kind", "turn") == "turn" and self.game.state.turn_no != turn_no_at:
                 return "gone"
             try:
-                events = self.game.act(seat, action)
+                events = self._commit(lambda: self.game.act(seat, action))
             except RuleError as exc:
                 return ("refused", exc.message)
-            self._save(events)
             self._report(events)
             self._poke = True
             self._cv.notify_all()
@@ -455,8 +490,7 @@ class Runner:
             with self._cv:
                 if epoch != self._epoch or self._stopped:
                     return
-                events = self.game.fallback(seat, "time ran out")
-                self._save(events)
+                events = self._commit(lambda: self.game.fallback(seat, "time ran out"))
                 self._report(events)
                 self._poke = True
                 self._cv.notify_all()
@@ -469,10 +503,9 @@ class Runner:
             if epoch != self._epoch or self._stopped or self._gens[seat] != gen:
                 return False
             try:
-                events = self.game.act(seat, action)
+                events = self._commit(lambda: self.game.act(seat, action))
             except RuleError as exc:
-                events = self.game.fallback(seat, f"illegal action: {exc.message}")
-            self._save(events)
+                events = self._commit(lambda: self.game.fallback(seat, f"illegal action: {exc.message}"))
             self._report(events)
             self._poke = True
             self._cv.notify_all()
@@ -482,8 +515,7 @@ class Runner:
         with self._cv:
             if epoch != self._epoch or self._stopped or self._gens[seat] != gen:
                 return False
-            events = self.game.fallback(seat, reason)
-            self._save(events)
+            events = self._commit(lambda: self.game.fallback(seat, reason))
             self._report(events)
             self._poke = True
             self._cv.notify_all()
@@ -496,6 +528,23 @@ class Runner:
     def _stale(self, seat: int, gen: int, epoch: int) -> bool:
         with self._cv:
             return epoch != self._epoch or self._stopped or self._gens[seat] != gen
+
+    def _commit(self, act: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+        """One action and its save as one step, inside the lock. `act` produces the events (it calls
+        game.act or game.fallback). The engine replaces state and events rather than changing them, so
+        a failed save puts the game back exactly (Game.checkpoint / Game.restore) and SaveFailed is
+        raised: memory and file never differ, and nothing unsaved is ever published. A RuleError from
+        the engine changes nothing and is not a save failure; it propagates to the caller. A game that
+        does not checkpoint (a test double) is still committed and saved; it just has no rollback."""
+        mark = self.game.checkpoint() if callable(getattr(self.game, "checkpoint", None)) else None
+        events = act()  # a RuleError here leaves the game unchanged; it is not caught
+        try:
+            self._save(events)
+        except Exception as exc:
+            if mark is not None:
+                self.game.restore(mark)
+            raise SaveFailed(str(exc)) from exc
+        return events
 
     def _save(self, events: list[dict[str, Any]]) -> None:
         """The store is written after every action; call it inside the lock."""

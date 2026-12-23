@@ -34,12 +34,6 @@ def fair_play(settings, bots, seed):
     }
 
 
-def _patched_play_game(settings, bots, seed):
-    """Top-level (picklable, fork-visible) stand-in for tune.play_game."""
-    return {"winner": seed % len(bots), "rounds": 10 + seed % 3, "start_area": "only",
-            "plague_ended": False, "first_elimination_round": 2}
-
-
 def recording_play(calls):
     def play(settings, bots, seed):
         calls.append((seed, list(bots), settings))
@@ -190,10 +184,15 @@ def test_processes_never_more_than_half_the_cores_or_8(monkeypatch):
     assert measure(Settings(), ["greedy"] * 4, 2, play=fair_play)["processes"] == 1
 
 
-def test_pool_result_matches_sequential(monkeypatch):
-    monkeypatch.setattr(tune, "play_game", _patched_play_game)
-    seq = measure(Settings(), ["a", "b", "c", "d"], 8, processes=1)
-    par = measure(Settings(), ["a", "b", "c", "d"], 8, processes=2)
+def test_pool_result_matches_sequential():
+    # Windows multiprocessing has no fork: a monkeypatched tune.play_game never reaches the
+    # spawned workers (each re-imports tune and runs the real one), so a patch cannot be used to
+    # drive a pool there. The pool is checked with the real, deterministic play_game and real bot
+    # names instead -- nothing is patched across a process boundary, so this holds on every OS.
+    settings = Settings(players=4, territories=12, shape="mixed")
+    bots = ["greedy", "defender", "greedy", "defender"]
+    seq = measure(settings, bots, 8, processes=1)
+    par = measure(settings, bots, 8, processes=2)
     seq = {k: v for k, v in seq.items() if k != "processes"}
     par = {k: v for k, v in par.items() if k != "processes"}
     assert seq == par and par["games"] == 8

@@ -1836,3 +1836,46 @@ def test_random_body_never_crashes(env, body):
                                  extra_headers={"Content-Type": "application/json"})
     assert status in (400, 403, 405, 411, 413)
     assert obj is not None
+
+
+def _until(check, seconds=10):
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+BOTS2 = [{"kind": "bot", "name": n, "bot": "greedy"} for n in ("A", "B")]
+
+
+def test_continue_alone_brings_a_game_back_after_an_error(env, monkeypatch):
+    """It answered 200 and only lifted a pause nobody had asked for; the game stayed dead."""
+    from pactbreaker.engine import Game
+
+    def broken(self, seat, action):
+        raise ZeroDivisionError("a mistake in the program")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Game, "act", broken)
+        made = env.create_game(seats=BOTS2, settings={"players": 2, "territories": 12, "regions": 3})
+        record = env.record(made["id"])
+        _until(lambda: record.status()["state"] == "error")
+    old, before = record.runner, len(record.game.events)
+    status, _, _obj = env.json("POST", f"/api/games/{made['id']}/continue", token=made["host_token"])
+    assert status == 200 and record.runner is not old
+    _until(lambda: len(record.game.events) > before + 3)
+    assert record.status()["state"] != "error"
+
+
+def test_hub_shows_late_events_once_and_catches_up():
+    hub = srv.Hub()
+    conn = hub.add()
+    events = [{"no": n, "type": "x"} for n in range(1, 6)]
+    hub.publish("event", events[0])
+    hub.catch_up(events[:3])  # 2 and 3 were saved, but their runner was stopped before it could show them
+    hub.publish("event", events[2])  # and now it does, too late
+    hub.publish("event", events[3])
+    got = []
+    while not conn.queue.empty():
+        got.append(conn.queue.get_nowait()["data"]["no"])
+    assert got == [1, 2, 3, 4]
