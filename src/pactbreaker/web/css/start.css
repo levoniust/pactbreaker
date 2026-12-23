@@ -328,7 +328,6 @@
 .s-world-code-row input {
   flex: 1 1 140px;
   min-width: 100px;
-  text-transform: uppercase;
   letter-spacing: 0.12em;
 }
 

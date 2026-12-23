@@ -1138,7 +1138,7 @@ export function show(container, params) {
         if (!next || typeof next !== "object") return;
         const previousOpen = mindsWasOpen;
         status = next;
-        seconds = 0;
+        seconds = isInt(next.seconds) ? next.seconds : 0;
         renderHeader();
         if (typeof next.message === "string" && next.message.startsWith("cheat used") && !mindsRestarted) {
           mindsRestarted = true;
@@ -1367,6 +1367,7 @@ export function show(container, params) {
     }
     if (destroyed) return;
     status = view.status || status;
+    if (isInt(status?.seconds)) seconds = status.seconds;
     mindsWasOpen = Boolean(view.you?.minds_open);
     board = boardFromView(view);
     try {

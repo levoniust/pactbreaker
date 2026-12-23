@@ -202,7 +202,10 @@ class GameRecord:
 
     def status(self) -> dict:
         try:
-            return self.runner.status()
+            status = dict(self.runner.status())
+            # "since" is the server's own clock; a page needs to know how long it has been
+            status["seconds"] = max(0, int(time.monotonic() - status["since"]))
+            return status
         except Exception:  # a broken runner must not take the server down
             return {"state": "offline", "seat": self.game.state.turn.seat, "since": time.time(), "message": ""}
 
