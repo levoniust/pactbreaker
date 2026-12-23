@@ -831,6 +831,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.speaker.configure(url, model, voices, key=key)
         except ValueError as error:
             self._fail(400, "bad_request", str(error))  # a message written here: safe to send
+            return
         self._json(200, {"on": True})
 
     def _game_speech(self, record: GameRecord, caller: _Caller) -> None:
@@ -852,7 +853,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         def pick(game: Any) -> dict | None:
             shown = views.own_events(game.events, viewer) if not record.minds_open() \
-                else views.events_for(game.events, viewer)
+                else views.events_for(game.events, None)  # minds open: everybody sees everything
             return next((e for e in shown if e.get("no") == number), None)
 
         event = record.runner.read(pick)
@@ -1796,7 +1797,7 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.admin_token = _admin_token(self.data_dir)  # created once, kept in admin-token (0600)
         self.store = store if store is not None else Store(os.path.join(self.data_dir, "games.db"))
         self.book = ModelBook(os.path.join(self.data_dir, "models.json"))
-        self.speaker = Speaker(os.path.join(self.data_dir, "speech.json"))
+        self.speaker = Speaker(self.data_dir)
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
         self.lock = threading.RLock()

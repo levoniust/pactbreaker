@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+import socket
 import threading
 import time
 import types
@@ -437,9 +438,23 @@ def test_minds_open_uses_the_real_numbers(game_env, fake):
     status, _, data = _call(game_env, "POST", "/api/games/g1/speech", {"no": 6}, token="SEATTOK2")
     assert status == 200
     assert fake.requests[-1]["sent"]["input"] == "MKOFFER"
-    # seat 2 may not see the private message at its real number 2
+    # with minds open the view shows the private message to everybody, so it can be heard too
     status, _, _ = _call(game_env, "POST", "/api/games/g1/speech", {"no": 2}, token="SEATTOK2")
-    assert status == 404
+    assert status == 200
+
+
+def test_a_wrong_address_gets_exactly_one_answer_and_the_file_lies_beside_the_others(game_env, fake):
+    httpd, _ = game_env
+    body = json.dumps({"url": "ftp://somewhere", "model": "m"}).encode()
+    with socket.create_connection(("127.0.0.1", httpd.server_address[1]), timeout=5) as conn:
+        conn.sendall(b"POST /api/speech HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " + httpd.admin_token.encode()
+                     + b"\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+        answer = b""
+        while piece := conn.recv(4096):
+            answer += piece
+    assert answer.count(b"HTTP/1.1") == 1 and b" 400 " in answer
+    _admin_configure(game_env, fake)
+    assert os.path.isfile(os.path.join(httpd.data_dir, "speech.json"))
 
 
 # --- odd inputs -------------------------------------------------------------------------------
