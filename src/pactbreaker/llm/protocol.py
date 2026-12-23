@@ -512,6 +512,9 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
         _check_keys(data, {"diary", "id", "text"}, {"diary", "id", "text"}, "answer")
         return [_reply_action({k: data[k] for k in ("id", "text")}, "answer")], diary
     if kind == "answer":
+        terms = data.get("terms")
+        if "secret" in data and isinstance(terms, dict) and terms.get("secret", data["secret"]) == data["secret"]:
+            data = {**{k: v for k, v in data.items() if k != "secret"}, "terms": {**terms, "secret": data["secret"]}}
         _check_keys(data, {"diary", "id", "answer", "sources", "terms", "text"}, {"diary", "id", "answer"}, "answer")
         return [_answer_action({k: v for k, v in data.items() if k != "diary"}, "answer")], diary
     raise BadAnswer(f"unknown kind: {kind!r}")
@@ -819,7 +822,7 @@ def _pact_format(settings: dict, table: dict) -> list[str]:
     lines.append(f'"sources" names the own territories from which {given} come and must add up to '
                  'exactly that, never including anything the other player gives, and leaving at least one army in each; use "sources": [] when I give nothing.')
     if _setting(settings, "secret_pacts", True):
-        lines.append('Add "secret": true or false to the terms.')
+        lines.append('Inside "terms", add "secret": true or false.')
     lines.append('Pact terms have "kind" and "rounds"; shared_border also needs "max_armies" and '
                  '"borders", joint_target also needs "target", end_pact needs "pact_id" and no rounds.')
     return lines
@@ -945,7 +948,7 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
     desc = ['Use "id" with the id of the waiting offer shown at the top and "answer": "accept", '
             '"refuse" or "counter". accept and counter need "sources"; counter also needs "terms"; '
             '"text" is optional: words to the player who made the offer. Accept with "sources": [] when you give nothing. '
-            'Do not use the id from the example.']
+            'With accept the terms stay exactly as offered: leave "terms" out.']
     return ("Answer the offer addressed to you.", desc + _pact_format(settings, table),
             '{"diary": "How I want to answer this offer.", "id": 0, "answer": "refuse"}')
 
@@ -1245,6 +1248,33 @@ def _previous_terms(view: dict, entry: dict, me: Any, other: Any) -> Any:
     return None
 
 
+def _answer_shapes(view: dict, facts: dict) -> str | None:
+    """The three answers side by side with this offer's id and payment: a single example would be copied."""
+    waiting, entry = _waiting_and_entry(view, facts, "answer")
+    if entry is None or not _is_int(entry.get("id")):
+        return None
+    me, terms = view.get("seat", waiting.get("seat")), _dict(entry.get("terms"))
+    due = missing = _amount(terms.get("stakes"), me) + _amount(terms.get("sweeteners"), me)
+    spare = sorted(((-((t.get("armies") or 0) - (t.get("reserved") or 0) - 1), t["id"]) for t in _world_and_territories(view)[2]
+                    if t.get("owner") == me and _is_int(t.get("id"))))
+    sources = []
+    for negative, tid in spare:
+        if missing > 0 and -negative > 0:
+            sources.append({"territory": tid, "armies": min(missing, -negative)})
+            missing -= min(missing, -negative)
+    start = f'{{"diary": "Why.", "id": {entry["id"]}, "answer": '
+    lines = [start + '"refuse"}']
+    if missing <= 0:
+        lines.append(f'or {start}"accept", "sources": {_compact(sources)}}}'
+                     + (f" (you pay {due}, from these or other territories of yours)" if due else ""))
+    if terms.get("kind") != "end_pact":
+        lines.append(f'or {start}"counter", "terms": <complete terms like in the offer, with your changes>, '
+                     '"sources": <what you pay then>}')
+    if missing > 0:
+        lines.append(f"You cannot accept: you would have to pay {due}, but your territories can spare only {due - missing}.")
+    return "\n".join(lines)
+
+
 def _top_lines(view: dict, facts: dict, kind: str) -> list[str]:
     """The offer/message being answered, at the top, right after the task."""
     waiting, entry = _waiting_and_entry(view, facts, kind)
@@ -1416,6 +1446,8 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
     if kind not in KINDS:
         raise ValueError(f"unknown kind: {kind!r}")
     title, description, example = _kind_prompt(kind, _view_settings(view), _table(view))
+    if kind == "answer":
+        example = _answer_shapes(view, facts) or example
     me = view.get("seat")
     names = {p.get("seat"): p.get("name") for p in view.get("players") or [] if isinstance(p, dict)}
     lines = [

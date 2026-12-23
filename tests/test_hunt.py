@@ -558,3 +558,43 @@ def test_a_message_to_another_player_than_the_offer_is_still_refused():
     with pytest.raises(BadAnswer):
         parse(json.dumps({"diary": "d", "message": {"to": 2, "text": "Hi"},
                           "offer": {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2}, "sources": []}}), "talk")
+
+
+def test_the_answer_question_shows_all_three_answers_and_the_right_payment():
+    """The only example was "refuse", and a hint about "secret" went into the wrong place."""
+    from pactbreaker.llm.protocol import request
+
+    game = simulate._build_game(3, 2, 2, "mixed", {"start_armies": 4})
+    while game.state.phase == Phase.PLACEMENT:
+        seat = game.awaiting()[0]["seat"]
+        game.act(seat, {"type": "place", "placements": [{"territory": game.state.owned(seat)[0], "armies": game.state.turn.armies_due}]})
+    me = game.awaiting()[0]["seat"]
+    other = next(p.seat for p in game.state.players if p.seat != me)
+    game.act(me, {"type": "offer", "to": other, "sources": [], "terms": {
+        "kind": "ceasefire", "rounds": 2, "secret": True, "stakes": {me: 0, other: 2}, "sweeteners": {me: 0, other: 1}}})
+
+    def ask():
+        waiting = game.awaiting()[0]
+        view, facts = {**views.view(game, other), "waiting": waiting}, {**views.facts(game, other), "waiting": waiting}
+        return request(view, facts, "answer", [])
+
+    text = ask()
+    assert [w for w in ("refuse", "accept", "counter") if f'"answer": "{w}"' in text] == ["refuse", "accept", "counter"]
+    line = next(x for x in text.splitlines() if x.startswith("or {") and '"accept"' in x)
+    actions, _ = parse(line[3:line.rindex("}") + 1], "answer")
+    armies = list(game.state.armies)
+    for t in game.state.owned(other):
+        game.state.armies[t] = 1
+    assert "You cannot accept: you would have to pay 3, but your territories can spare only 0." in ask()
+    game.state.armies = armies
+    game.act(other, actions[0])  # the engine takes the shown answer as it is
+    assert game.state.active_pacts(other)
+
+
+def test_secret_next_to_the_terms_belongs_into_the_terms():
+    answer = {"diary": "d", "id": 3, "answer": "counter", "sources": [], "terms": {"kind": "ceasefire", "rounds": 2}, "secret": True}
+    assert parse(json.dumps(answer), "answer")[0][0]["terms"]["secret"] is True
+    with pytest.raises(BadAnswer):  # two different answers to one question
+        parse(json.dumps({**answer, "terms": {**answer["terms"], "secret": False}}), "answer")
+    with pytest.raises(BadAnswer):  # accepting something else than was offered
+        parse(json.dumps({"diary": "d", "id": 3, "answer": "accept", "sources": [], "secret": False}), "answer")
