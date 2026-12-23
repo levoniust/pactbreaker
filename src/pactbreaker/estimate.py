@@ -7,6 +7,7 @@ the estimate shorter. Measured games, when there are any, replace the guesses vi
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from .model import Settings
@@ -114,11 +115,13 @@ def duration(
             seconds = float(seconds)
         except (TypeError, ValueError):
             raise ValueError(f"seat {i}: 'seconds' must be a number") from None
-        if seconds < 0:
-            raise ValueError(f"seat {i}: seconds must not be negative")
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError(f"seat {i}: seconds must be a finite number >= 0")
         per_seat.append(seconds)
     if measured and "seconds" in measured:
         seconds = float(measured["seconds"])
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("measured seconds must be a finite number >= 0")
         per_seat = [seconds] * len(seats)
     average = sum(per_seat) / len(per_seat)
     low_d, exp_d, high_d = decisions(settings, measured)

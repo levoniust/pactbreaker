@@ -62,7 +62,17 @@ _HEARTBEAT = 5.0  # seconds a stream waits before a keep-alive comment
 _QUEUE = 2000  # records a stream reader may fall behind before it is dropped
 _BUFFER = 1000  # text pieces kept for readers that connect late (events replay from the game)
 _READ_TIMEOUT = 30.0  # seconds to wait for a request line or body
+_DRAIN_MAX = 16 * 1024 * 1024  # most of an unread body drained before closing
+_DRAIN_SECONDS = 10.0  # most time spent draining an unread body, in total
 _LOG_MAX = 1000  # log lines kept: method and status only, never a path, header or body
+# The only status texts a seat or spectator may see: the runner's message can
+# carry exception text (model URLs, server addresses), so it is host-only.
+_FIXED_STATUS_MESSAGES = {
+    "running": "running", "pausing": "pausing", "paused": "paused", "waiting": "waiting",
+    "offline": "model offline", "error": "runner stopped with an error", "over": "game over",
+}
+
+_CHEAT_NOTE = "cheat used: thoughts opened, not counted"  # everybody is told
 
 
 class BadRequest(Exception):
@@ -168,6 +178,7 @@ class _Conn:
     def __init__(self) -> None:
         self.queue: queue.Queue[dict | None] = queue.Queue(maxsize=_QUEUE)
         self.dead = False
+        self.seat: int | None = None  # seat token this stream was opened with, if any
 
     def offer(self, rec: dict) -> None:
         if self.dead:
@@ -215,6 +226,17 @@ class Hub:
             if conn in self.conns:
                 self.conns.remove(conn)
 
+    def close_seat(self, seat: int) -> None:
+        """Drop every live stream opened with `seat`'s token (e.g. the seat was replaced)."""
+        with self.lock:
+            for conn in list(self.conns):
+                if conn.seat == seat:
+                    conn.dead = True
+                    try:
+                        conn.queue.put_nowait(None)  # wake the reader loop at once
+                    except queue.Full:
+                        pass
+
     def snapshot(self) -> list[dict]:
         with self.lock:
             return list(self.buffer)
@@ -225,6 +247,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
     timeout = _READ_TIMEOUT  # seconds for the request line and the body; then the connection goes
+    server_version = "Pactbreaker"
+    sys_version = ""  # never leak the Python version in the Server header
     server: GameServer  # set by the ThreadingHTTPServer
 
     # -- plumbing ------------------------------------------------------------------------
@@ -239,6 +263,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_request(self, code: int = "-", size: int = "-") -> None:
         """Override: the default would log the whole request line, path and query included."""
         self.server.log_lines.append(f"{self.command} {code}")
+
+    @staticmethod
+    def _filter_status(data: Any, detailed: bool) -> Any:
+        """Host (and admin) callers see the runner's message as-is; others get the state
+        and a short fixed text, never exception text with a server address."""
+        if detailed or not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if out.get("message") != _CHEAT_NOTE:
+            out["message"] = _FIXED_STATUS_MESSAGES.get(out.get("state"), "")
+        return out
+
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """Clean JSON for framework errors (unknown method, bad request line): never HTML, never
+        the request line, and an unlisted method is a 405 like every other wrong method."""
+        if code == 501:
+            code, error_code, text = 405, "bad_method", "this call needs another method"
+        elif code == 400:
+            error_code, text = "bad_request", "the request is malformed"
+        elif code == 404:
+            error_code, text = "not_found", "no such call"
+        elif code >= 500:
+            error_code, text = "internal", "the server met an unexpected problem"
+        else:
+            error_code, text = "bad_request", "the request is malformed"
+        self.close_connection = True
+        body = json.dumps({"error": {"code": error_code, "message": text}}).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
 
     def _fail(self, status: int, code: str, message: str) -> None:
         """One clean error: a fixed code and a safe message, never a path, key or traceback.
@@ -258,6 +317,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass
 
     def _json(self, status: int, obj: Any, headers: dict[str, str] | None = None) -> None:
+        self._drain_if_unread()  # a body nobody read must not bleed into the next request
         body = json.dumps(obj).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -271,6 +331,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             pass
 
     def _bytes(self, status: int, data: bytes, ctype: str, headers: dict[str, str] | None = None) -> None:
+        self._drain_if_unread()  # a body nobody read must not bleed into the next request
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -327,33 +388,62 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for record in self.server.games():
             if _same_token(token, record.host_token):
                 return _Caller(record=record, role="host")
-            for seat, seat_token in record.seat_tokens.items():
+            for seat, seat_token in list(record.seat_tokens.items()):
                 if _same_token(token, seat_token):
                     return _Caller(record=record, role="seat", seat=seat)
         return _Caller()
 
-    def _drain_if_unread(self) -> None:
-        """Read and drop a request body nobody touched (bounded), so the close is clean.
+    def _drain_declared(self, size: int, max_bytes: int = _DRAIN_MAX, seconds: float = _DRAIN_SECONDS) -> None:
+        """Read and drop at most `max_bytes` of a declared body, for at most `seconds` in total.
 
-        On some systems closing a connection over unread body data resets it and destroys
-        the answer already written."""
+        Closing over unread body data resets the connection and destroys the answer, so an
+        oversized or ignored body is drained first — but only this far, so a hostile
+        Content-Length cannot hold the thread hostage."""
+        remaining = min(size, max_bytes)
+        deadline = time.monotonic() + seconds
+        try:
+            old_timeout = self.connection.gettimeout()
+        except Exception:
+            old_timeout = None
+        try:
+            while remaining > 0:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                try:
+                    self.connection.settimeout(left)
+                except Exception:
+                    pass
+                try:
+                    chunk = self.rfile.read1(min(remaining, 65536))  # what is there, so the limit holds
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                size -= len(chunk)
+        finally:
+            if size > 0:  # the rest would be read as the next request
+                self.close_connection = True
+            if old_timeout is not None:
+                try:
+                    self.connection.settimeout(old_timeout)
+                except Exception:
+                    pass
+
+    def _drain_if_unread(self) -> None:
+        """Read and drop a request body nobody touched, so the close / next request is clean."""
         if getattr(self, "_body_read", False):
             return
         length = self.headers.get("Content-Length")
         if not length:
             return
         try:
-            size = min(int(length), MAX_BODY + 65536)
+            size = int(length)
         except ValueError:
             return
-        try:
-            while size > 0:
-                chunk = self.rfile.read(min(size, 65536))
-                if not chunk:
-                    break
-                size -= len(chunk)
-        except OSError:
-            pass
+        if size > 0:
+            self._drain_declared(size)
 
     def _read_body(self) -> bytes | None:
         """The request body up to MAX_BODY; None and a 4xx when it is missing, wrong or too big."""
@@ -371,17 +461,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         self._body_read = True  # this call owns the body now: _fail must not drain it again
         if size > MAX_BODY:
-            # drain the body (bounded) so the connection closes cleanly: closing over unread
-            # body data would reset the connection and destroy the answer
-            remaining = min(size, MAX_BODY + 65536)
-            try:
-                while remaining > 0:
-                    chunk = self.rfile.read(min(remaining, 65536))
-                    if not chunk:
-                        break
-                    remaining -= len(chunk)
-            except OSError:
-                pass
+            # Drain (capped) so the connection closes cleanly: closing over unread body
+            # data would reset the connection and destroy the 413 answer.
+            self._drain_declared(size)
             self._fail(413, "body_too_large", f"the body must be at most {MAX_BODY} bytes")
             return None
         if size == 0:
@@ -402,7 +484,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         try:
             obj = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             self._fail(400, "bad_json", "the body is not valid JSON")
             return None
         if not isinstance(obj, dict):
@@ -707,7 +789,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
                        and cloud_requests >= 1, "cloud_requests must be an integer >= 1")
         # a cloud seat without a limit, a model or effort that does not exist: a clean 400 before anything is saved
-        self._resolve_models(seats, self._budget_for(seats, cloud_requests))
+        budget = self._budget_for(seats, cloud_requests)
+        runner_seats = self._resolve_models(seats, budget)  # resolved once, passed to _register
         world_code = self._opt_str(body, "world_code", maximum=200)
         open_minds = self._opt_bool(body, "open_minds")
         world = generate_world(settings, world_code)
@@ -719,7 +802,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "cloud_requests": cloud_requests, "recorded": False}
         game_id = self.server.store.create(game, dice, meta)
         record = self._register(game_id, game, seats, open_minds, counted=meta["counted"],
-                                cloud_requests=cloud_requests)
+                                cloud_requests=cloud_requests, runner_seats=runner_seats, budget=budget)
         self._json(201, self._tokens(record))
 
     def _open_saved(self, game_id: str) -> None:
@@ -748,7 +831,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
                                     counted=bool(meta.get("counted", True)), paused=True,
                                     cloud_requests=cloud_requests,
-                                    recorded=bool(meta.get("recorded", False)))
+                                    recorded=bool(meta.get("recorded", False)),
+                                    cheat=bool(meta.get("cheat", False)))
         self._record_if_over(record)
         self._json(201, self._tokens(record))
 
@@ -777,7 +861,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _tokens(record: GameRecord) -> dict:
         """The answer of create and open: id and the tokens, seat keys as strings."""
         return {"id": record.id, "host_token": record.host_token,
-                "seat_tokens": {str(seat): token for seat, token in record.seat_tokens.items()}}
+                "seat_tokens": {str(seat): token for seat, token in list(record.seat_tokens.items())}}
 
     def _budget_for(self, seats: list[dict], cloud_requests: int | None) -> Budget | None:
         """One Budget shared by all cloud seats of the game; a cloud seat without a limit is a 400."""
@@ -816,18 +900,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _register(self, game_id: str, game: Game, seats: list[dict], open_minds: bool, counted: bool = True,
                   paused: bool = False, cloud_requests: int | None = None,
-                  recorded: bool = False) -> GameRecord:
+                  recorded: bool = False, cheat: bool = False,
+                  runner_seats: list[dict] | None = None, budget: Budget | None = None) -> GameRecord:
         """Build the record and the runner; seat tokens only for people.
 
         A game that starts paused gets pause(True) BEFORE start(), so no model is asked in between;
-        the hub watermark covers the events the game already has, so a reader gets the whole replay."""
-        budget = self._budget_for(seats, cloud_requests)
-        runner_seats = self._resolve_models(seats, budget)
+        the hub watermark covers the events the game already has, so a reader gets the whole replay.
+        Callers that already resolved the models pass `runner_seats` (and its `budget`) so a
+        refused create is refused before anything is stored, not re-resolved after."""
+        if runner_seats is None:
+            budget = self._budget_for(seats, cloud_requests)
+            runner_seats = self._resolve_models(seats, budget)
         record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
                             seat_tokens={i: _new_token() for i, seat in enumerate(seats)
                                          if seat.get("kind") == "person"},
                             seats=seats, open_minds=open_minds, counted=counted, budget=budget,
-                            cloud_requests=cloud_requests, recorded=recorded)
+                            cloud_requests=cloud_requests, recorded=recorded, cheat=cheat)
         record.hub.last_event_no = len(game.events)  # the events the game has are published
         record.runner = Runner(game, runner_seats, self.server.store, game_id,
                                publish=self._publish_hook(record), sleep=time.sleep)
@@ -931,7 +1019,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # -- /api/games/ID/act and the host calls ------------------------------------------------
 
     def _post_game(self, tail: list[str], query: str) -> None:
-        self._need(len(tail) >= 2 and _ID_RE.fullmatch(tail[0]), "no such call")
+        if len(tail) != 2 or not _ID_RE.fullmatch(tail[0]):
+            self._fail(404, "not_found", "no such call")
+            return
         record = self.server.find(tail[0])
         if record is None:
             self._fail(404, "no_game", "no such game")
@@ -1017,11 +1107,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if cloud_requests is not None:
             self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
                        and cloud_requests >= 1, "cloud_requests must be an integer >= 1")
+        # Budget and models first: a refused fork must store nothing.
+        seats = [dict(seat) for seat in record.seats]
+        budget = self._budget_for(seats, cloud_requests)
+        runner_seats = self._resolve_models(seats, budget)
         new_id = self.server.store.fork(record.id, event_no)
         game, meta = self.server.store.load(new_id)
-        seats = meta.get("seats", record.seats)
         new_record = self._register(new_id, game, seats, bool(meta.get("open_minds", False)), counted=False,
-                                    paused=True, cloud_requests=cloud_requests)
+                                    paused=True, cloud_requests=cloud_requests,
+                                    runner_seats=runner_seats, budget=budget)
         self._json(201, self._tokens(new_record))
 
     def _host_replace(self, record: GameRecord) -> None:
@@ -1034,10 +1128,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         spec = self._seat_spec(body.get("spec"), known_models, seat)
         self._need(spec["kind"] != "person", "only an LLM or a bot can take over a seat")
         resolved = self._resolve_models([spec], record.budget)[0]  # the game's one Budget
+        # Check and resolve everything first, persist second, change memory last:
+        # a failed set_meta must leave runner, record and store in agreement.
+        new_seats = list(record.seats)
+        new_seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
+        self.server.store.set_meta(record.id, seats=new_seats, counted=False)  # survives a restart
+        # The old person's token and streams end first: without people left the seats' secrets become open.
+        record.seat_tokens.pop(seat, None)
+        record.hub.close_seat(seat)
         record.runner.replace(seat, resolved)
-        record.seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
+        record.seats = new_seats
         record.counted = False
-        self.server.store.set_meta(record.id, seats=record.seats, counted=False)  # survives a restart
         self._json(200, {"status": record.status(), "counted": False})
 
     def _cheat(self, record: GameRecord) -> None:
@@ -1045,7 +1146,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.server.store.set_meta(record.id, cheat=True, counted=False)  # written the moment it changes
         record.cheat = True
         record.counted = False
-        record.hub.publish("status", dict(record.status(), message="cheat used: thoughts opened, not counted"))
+        record.hub.publish("status", dict(record.status(), message=_CHEAT_NOTE))
         self._json(200, {"ok": True, "counted": False})
 
     # -- the event stream --------------------------------------------------------------------
@@ -1093,6 +1194,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         hub = record.hub
         with hub.lock:  # connect, take the watermark and the buffer in one step
             conn = hub.add()
+            conn.seat = caller.seat if caller.role == "seat" else None
+            if caller.role == "seat" and caller.seat not in record.seat_tokens:
+                conn.dead = True  # replaced between the token check and here
             watermark = hub.last_event_no
             backlog = list(hub.buffer)
         try:
@@ -1108,8 +1212,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b"data: " + payload + b"\n\n")
                 self.wfile.flush()
 
-            send({"kind": "status", "data": record.status()})
+            send({"kind": "status", "data": self._filter_status(record.status(), caller.role == "host")})
             for ev in record.game.events:  # the replay source: the game's own events
+                if conn.dead:
+                    return
                 if not isinstance(ev, dict):
                     continue
                 no = ev.get("no")
@@ -1122,7 +1228,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if self._allowed({"kind": "event", "data": ev}, record, caller):
                     send({"kind": "event", "data": ev})
             for rec in backlog:  # text pieces only: events never enter the buffer
-                if self._allowed(rec, record, caller):
+                if not conn.dead and self._allowed(rec, record, caller):
                     send(rec)
             while not conn.dead:
                 try:
@@ -1131,8 +1237,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(b": ping\n\n")  # keep-alive: a dead reader is noticed here
                     self.wfile.flush()
                     continue
-                if rec is None:
+                if rec is None or conn.dead:
                     break
+                if rec.get("kind") == "status":
+                    rec = {"kind": "status", "data": self._filter_status(rec["data"], caller.role == "host")}
                 if self._allowed(rec, record, caller):
                     send(rec)
         except (BrokenPipeError, ConnectionResetError, OSError):

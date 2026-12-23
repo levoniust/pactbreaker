@@ -10,13 +10,27 @@ from .model import GameState, Pact, Phase, Player, RuleError
 __all__ = ["view", "facts", "spectator", "events_for"]
 
 
+def _copy_event(e: dict[str, Any]) -> dict[str, Any]:
+    """A copy a caller cannot use to rewrite history: the event dict, its visible_to
+    list and (the only nested payload) its data. Cheaper than deepcopying whole events."""
+    copied = dict(e)
+    if isinstance(copied.get("visible_to"), list):
+        copied["visible_to"] = list(copied["visible_to"])
+    if isinstance(copied.get("data"), dict):
+        copied["data"] = copy.deepcopy(copied["data"])
+    return copied
+
+
 def events_for(events: list[dict[str, Any]], seat: int | None) -> list[dict[str, Any]]:
-    """Events this seat may see: `visible_to` None = everybody, else the listed seats. seat None = spectator."""
+    """Events this seat may see: `visible_to` None = everybody, else the listed seats. seat None = spectator.
+
+    A non-int seat (bool included, since True == 1) is an outsider: public events only."""
     out = []
+    outsider = seat is not None and (isinstance(seat, bool) or not isinstance(seat, int))
     for e in events:
         who = e.get("visible_to")
-        if who is None or seat is None or seat in who:
-            out.append(e)
+        if who is None or (not outsider and (seat is None or seat in who)):
+            out.append(_copy_event(e))
     return out
 
 
@@ -117,7 +131,12 @@ def _check_seat(game: Any, seat: Any) -> None:
 
 
 def view(game: Any, seat: int) -> dict[str, Any]:
-    """Everything this seat may know, nothing else; JSON-ready."""
+    """Everything this seat may know, nothing else; JSON-ready.
+
+    Bool and non-int seats raise ValueError (True == 1 and 1.0 == 1 would alias a
+    real seat); any int, including one out of range, is the outsider view."""
+    if isinstance(seat, bool) or not isinstance(seat, int):
+        raise ValueError(f"seat must be an int, got {seat!r}")
     return _build(game, seat)
 
 

@@ -197,18 +197,22 @@ class ModelBook:
             raise ValueError("cloud must be a bool")
         model_id = uuid.uuid4().hex
         with self._lock:
-            self._entries.append(
+            entries = list(self._entries)
+            entries.append(
                 {"id": model_id, "name": name.strip(), "url": url, "model": model, "key": key,
                  "effort": effort, "slots": slots, "cloud": cloud}
             )
-            self._save()
+            self._save(entries)  # only then is memory changed: a failed save leaves no phantom
+            self._entries = entries
         return model_id
 
     def remove(self, model_id: str) -> None:
         """Forget a model. An unknown id raises RuleError('unknown_model')."""
         with self._lock:
-            del self._entries[self._index(model_id)]
-            self._save()
+            entries = list(self._entries)
+            del entries[self._index(model_id)]
+            self._save(entries)  # only then is memory changed: a failed save keeps the model
+            self._entries = entries
 
     def list(self) -> list[dict]:
         """One dict per model, without keys: `has_key` says whether one is stored."""
@@ -364,9 +368,9 @@ class ModelBook:
                 raise RuleError("corrupt_book", "a model entry in the book is damaged") from None
         return entries
 
-    def _save(self) -> None:
+    def _save(self, entries: list[dict] | None = None) -> None:
         """Write a new file, then replace the old one: a crash never leaves half a book."""
-        data = {"version": 1, "models": self._entries}
+        data = {"version": 1, "models": self._entries if entries is None else entries}
         directory = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(directory, exist_ok=True)
         fd, temp = tempfile.mkstemp(prefix=".models-", suffix=".tmp", dir=directory)
