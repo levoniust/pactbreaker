@@ -749,6 +749,8 @@ def test_host_sees_everything_without_people(env):
     seats = [{"kind": "bot", "name": "B1", "bot": "greedy"}, {"kind": "bot", "name": "B2", "bot": "greedy"}]
     game = env.create_game(seats=seats, settings={"players": 2})
     assert game["seat_tokens"] == {}
+    env.json("POST", f"/api/games/{game['id']}/stop", token=game["host_token"])  # a bot's move would overwrite the markers
+    assert not env.record(game["id"]).runner._thread.is_alive()
     seed_markers(env, game["id"])
     status, _, v = env.json("GET", f"/api/games/{game['id']}", token=game["host_token"])
     blob = json.dumps(v)
@@ -919,9 +921,13 @@ def test_seat_cannot_act_for_another_seat(env, monkeypatch):
     st = record.game.state
     owned = [t for t in range(len(st.armies)) if st.owner[t] == 0]
     placements = [{"territory": t, "armies": st.settings.start_pool} for t in owned]
-    # the seat comes from the token: a "seat" field in the body is ignored, seat 0 acts
+    # the seat comes from the token: a "seat" field in the action is refused, without it seat 0 acts
     status, _, obj = env.json("POST", f"/api/games/{gid}/act", token=game["seat_tokens"]["0"],
                               body={"action": {"type": "place", "placements": placements, "seat": 1},
+                                    "number": len(record.game.events)})
+    assert status == 400 and obj["error"]["code"] == "unknown_field"
+    status, _, obj = env.json("POST", f"/api/games/{gid}/act", token=game["seat_tokens"]["0"],
+                              body={"action": {"type": "place", "placements": placements},
                                     "number": len(record.game.events)})
     assert status == 200 and obj["events"][0]["seat"] == 0  # seat 0 acted, not seat 1
     # now seat 2 cannot act for the current seat (seat 1)
