@@ -1,0 +1,391 @@
+import copy
+import json
+import threading
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+from pactbreaker.settings import Settings
+from pactbreaker.worldgen import encode, generate
+from pactbreaker.worldmap import small_map
+
+ROOT = Path(__file__).resolve().parents[2]
+WEB = ROOT / "src" / "pactbreaker" / "web"
+
+PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map test page</title>
+<link rel="stylesheet" href="/css/map.css">
+</head>
+<body style="margin: 0">
+<div id="map" style="height: 100dvh"></div>
+<script type="module">
+import { createMap } from "/js/map.js";
+import { THEMES, applyTheme, current } from "/js/themes.js";
+const container = document.getElementById("map");
+const world = await fetch("/world.json").then((r) => r.json());
+const board = await fetch("/board.json").then((r) => r.json());
+window.__world = world;
+window.__board = board;
+window.__picks = [];
+window.pb = { THEMES, applyTheme, current, createMap };
+window.__make = (worldArg, themeArg, boardArg) => {
+  if (window.__map) window.__map.destroy();
+  if (boardArg) window.__board = boardArg;
+  const map = createMap(container, worldArg || window.__world, themeArg || "grid");
+  window.__map = map;
+  window.__picks = [];
+  map.onPick((id) => window.__picks.push(id));
+  map.update(window.__board);
+  return map;
+};
+window.__make(window.__world, "grid", window.__board);
+</script>
+</body>
+</html>
+"""
+
+
+def make_world(territories, shape="continent", regions=5, seed=1):
+    settings = Settings(players=4, territories=territories, regions=regions, shape=shape)
+    return generate(settings, code=encode(settings, seed)).to_dict()
+
+
+def board_for(world, owners=None, armies=None, reserved=None):
+    seats = [
+        {"seat": i, "name": "Seat " + str(i), "alive": True, "mark": mark}
+        for i, mark in enumerate(["●", "◆", "▲", "■", "★", "✦"])
+    ]
+    count = len(world["territories"])
+    if owners is None:
+        owners = [i % 4 for i in range(count)]
+    if armies is None:
+        armies = [2 + (i % 3) for i in range(count)]
+    if reserved is None:
+        reserved = [0] * count
+    return {
+        "seats": seats,
+        "owner": list(owners),
+        "armies": list(armies),
+        "reserved": list(reserved),
+        "round": 1,
+        "phase": "attack",
+        "world": world,
+    }
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as playwright:
+        launched = playwright.chromium.launch(headless=True)
+        yield launched
+        launched.close()
+
+
+@pytest.fixture
+def open_map(browser):
+    cleanups = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlparse(self.path).path
+            fixture = self.server.fixture
+            if path == "/":
+                self._send(200, "text/html", PAGE.encode())
+            elif path == "/world.json":
+                self._send(200, "application/json", json.dumps(fixture["world"]).encode())
+            elif path == "/board.json":
+                self._send(200, "application/json", json.dumps(fixture["board"]).encode())
+            elif path in ("/js/map.js", "/js/themes.js"):
+                self._send(200, "text/javascript", (WEB / path.lstrip("/")).read_bytes())
+            elif path == "/css/map.css":
+                self._send(200, "text/css", (WEB / "css" / "map.css").read_bytes())
+            else:
+                self._send(404, "text/plain", b"not found")
+
+        def _send(self, code, content_type, body):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    def _open(world, board, viewport=(1280, 720), reduced_motion=False):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.fixture = {"world": world, "board": board}
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        context = browser.new_context(
+            viewport={"width": viewport[0], "height": viewport[1]},
+            reduced_motion="reduce" if reduced_motion else "no-preference",
+            has_touch=viewport[0] <= 480,
+        )
+        page = context.new_page()
+        errors = []
+
+        def on_console(message):
+            if message.type == "error":
+                errors.append(message.text)
+
+        page.on("console", on_console)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"http://127.0.0.1:{server.server_address[1]}/")
+        page.wait_for_function("window.pb && window.__map")
+        cleanups.append(
+            lambda: (context.close(), server.shutdown(), server.server_close(), thread.join(timeout=2))
+        )
+        return page, errors
+
+    yield _open
+    for cleanup in cleanups:
+        cleanup()
+
+
+def small_world_board():
+    world = small_map().to_dict()
+    owners = [0, 0, 0, 0, 1, 1, 1, 1, None, None, None, None]
+    armies = [2, 3, 4, 2, 4, 5, 2, 3, 0, 0, 0, 0]
+    return world, board_for(world, owners=owners, armies=armies)
+
+
+def test_themes_have_the_contract_shape_and_apply(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    result = page.evaluate("""() => {
+      const keys = Object.keys(window.pb.THEMES).sort();
+      const shape = keys.every((k) => {
+        const t = window.pb.THEMES[k];
+        return t.id === k && typeof t.title === 'string' && t.css && typeof t.css['--bg'] === 'string'
+          && t.seatColours.length === 6 && t.seatNames.length === 6
+          && typeof t.armiesWord === 'string' && typeof t.landWord === 'string' && typeof t.pactWord === 'string'
+          && t.line && typeof t.line.width === 'number' && 'glow' in t.line && 'dash' in t.line && 'corner' in t.line;
+      });
+      window.pb.applyTheme('space');
+      const spaceBg = document.documentElement.style.getPropertyValue('--bg');
+      const stored = window.pb.current();
+      const fallback = window.pb.applyTheme('no-such-theme');
+      return { keys, shape, spaceBg, stored, fallback, defaultBg: window.pb.THEMES.grid.css['--bg'] };
+    }""")
+    assert result["keys"] == ["grid", "light", "medieval", "plain", "space"]
+    assert result["shape"] is True
+    assert result["spaceBg"] == result["defaultBg"] or result["spaceBg"]
+    assert result["spaceBg"] == "#030711"
+    assert result["stored"] == "space"
+    assert result["fallback"] == "grid"
+    assert errors == []
+
+
+def test_renders_small_map_with_labels_and_viewbox(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    assert page.locator("g.pb-land").count() == 12
+    assert page.locator("text.pb-region-label").count() == 3
+    assert page.locator("path.pb-sea-route").count() == 0
+    label = page.locator('g.pb-land[data-id="0"]').get_attribute("aria-label")
+    assert label == "Northwatch, cyan, 2 armies"
+    army = page.locator('g.pb-land[data-id="1"] .pb-land-army').text_content()
+    assert army == "● 3"
+    assert page.locator("svg.pb-map-svg").get_attribute("viewBox")
+    assert errors == []
+
+
+@pytest.mark.parametrize("territories,shape,seed", [(12, "continent", 11), (24, "islands", 22), (60, "ring", 33)])
+def test_generated_worlds_and_sea_routes(open_map, territories, shape, seed):
+    world = make_world(territories, shape=shape, seed=seed)
+    page, errors = open_map(world, board_for(world))
+    assert page.locator("g.pb-land").count() == territories
+    assert page.locator("path.pb-sea-route").count() == len(world["sea_edges"])
+    assert errors == []
+
+
+def test_click_picks_land_and_nearest_allowed_on_tap(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    page.locator('g.pb-land[data-id="1"]').click()
+    assert page.evaluate("window.__picks") == [1]
+    assert errors == []
+
+
+def test_tap_picks_nearest_allowed_land_on_dense_map(open_map):
+    world = make_world(60, shape="ring", seed=33)
+    page, errors = open_map(world, board_for(world))
+    a, b = world["edges"][0]
+    page.evaluate("(id) => window.__map.select({choices: new Set([id])})", a)
+    centres = page.evaluate("""(ids) => {
+      const centre = (id) => {
+        const r = document.querySelector('g.pb-land[data-id="' + id + '"]').getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2];
+      };
+      return { a: centre(ids[0]), b: centre(ids[1]) };
+    }""", [a, b])
+    x = centres["a"][0] + (centres["b"][0] - centres["a"][0]) * 0.35
+    y = centres["a"][1] + (centres["b"][1] - centres["a"][1]) * 0.35
+    page.mouse.click(x, y)
+    assert page.evaluate("window.__picks") == [a]
+    assert errors == []
+
+
+def test_select_highlights_from_to_and_hint(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    page.evaluate("window.__map.select({from: 1, to: 2, choices: new Set([1, 2, 3]), hint: 'Pick a land'})")
+    assert page.locator("g.pb-land.pb-pickable").count() == 3
+    assert page.locator("g.pb-land.pb-from").count() == 1
+    assert page.locator("g.pb-land.pb-to").count() == 1
+    assert page.locator(".pb-map-status").inner_text() == "Pick a land"
+    assert errors == []
+
+
+def test_update_with_animate_shows_then_clears_conquest(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    changed = copy.deepcopy(board)
+    changed["owner"][8] = 0
+    changed["armies"][8] = 3
+    page.evaluate("(board) => window.__map.update(board, {animate: true})", changed)
+    assert page.locator("g.pb-land.pb-conquest, .pb-sweep").count() >= 1
+    page.wait_for_timeout(750)
+    assert page.locator("g.pb-land.pb-conquest, .pb-sweep").count() == 0
+    assert errors == []
+
+
+def test_show_attack_draws_beam_and_dice_with_real_pips(open_map, tmp_path):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    page.evaluate(
+        "() => { window.__attack = window.__map.showAttack({from: 0, to: 1, attack: [6, 4, 1], defend: [5, 3]}); return true; }"
+    )
+    assert page.locator(".pb-beam").count() == 1
+    assert page.locator(".pb-pip").count() == 19
+    page.screenshot(path=str(tmp_path / "attack-dice.png"))
+    page.evaluate("() => window.__attack")
+    assert page.locator(".pb-beam").count() == 0
+    assert page.locator(".pb-pip").count() == 0
+    assert errors == []
+
+
+def test_reduced_motion_skips_attack_animation(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board, reduced_motion=True)
+    page.evaluate(
+        "() => window.__map.showAttack({from: 0, to: 1, attack: [6, 4, 1], defend: [5, 3]})"
+    )
+    assert page.locator(".pb-beam").count() == 0
+    assert page.locator(".pb-pip").count() == 0
+    assert errors == []
+
+
+def test_wheel_zoom_dblclick_reset_and_zoom_to(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    assert page.locator(".pb-map").get_attribute("data-zoom") == "1"
+    page.mouse.move(640, 360)
+    page.mouse.wheel(0, -600)
+    page.wait_for_function("document.querySelector('.pb-map').dataset.zoom !== '1'")
+    assert float(page.locator(".pb-map").get_attribute("data-zoom")) > 1
+    page.mouse.dblclick(640, 360)
+    page.wait_for_function("document.querySelector('.pb-map').dataset.zoom === '1'")
+    page.evaluate("window.__map.zoomTo([0])")
+    assert float(page.locator(".pb-map").get_attribute("data-zoom")) > 1
+    assert errors == []
+
+
+def test_keyboard_enter_picks_and_arrow_moves_to_neighbour(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    page.evaluate("document.querySelector('g.pb-land[data-id=\"0\"]').focus()")
+    page.keyboard.press("Enter")
+    assert page.evaluate("window.__picks") == [0]
+    page.keyboard.press("ArrowRight")
+    focused = page.evaluate("document.activeElement?.dataset?.id")
+    neighbours = {b for a, b in world["edges"] if a == 0} | {a for a, b in world["edges"] if b == 0}
+    assert int(focused) in neighbours
+    assert errors == []
+
+
+def test_phone_sixty_lands_tap_and_hit_area(open_map):
+    world = make_world(60, shape="ring", seed=33)
+    page, errors = open_map(world, board_for(world), viewport=(390, 844))
+    assert page.locator("g.pb-land").count() == 60
+    assert page.evaluate("document.documentElement.scrollWidth") <= 391
+    hit_px = page.evaluate("""() => {
+      const svg = document.querySelector('svg.pb-map-svg');
+      const hit = document.querySelector('g.pb-land[data-id="10"] .pb-hit');
+      const viewBox = svg.viewBox.baseVal;
+      const scale = Math.min(svg.getBoundingClientRect().width / viewBox.width, svg.getBoundingClientRect().height / viewBox.height);
+      return Number(hit.getAttribute('r')) * scale;
+    }""")
+    assert hit_px >= 13.5
+    page.locator('g.pb-land[data-id="10"]').tap()
+    assert page.evaluate("window.__picks") == [10]
+    assert errors == []
+
+
+def test_screenshots_three_worlds_five_themes_and_sizes(open_map, tmp_path):
+    worlds = [
+        ("12-continent", make_world(12, shape="continent", seed=11)),
+        ("24-islands", make_world(24, shape="islands", seed=22)),
+        ("60-ring", make_world(60, shape="ring", seed=33)),
+    ]
+    page, errors = open_map(worlds[0][1], board_for(worlds[0][1]))
+    for name, world in worlds:
+        board = board_for(world)
+        for theme in ("grid", "space", "medieval", "plain", "light"):
+            page.evaluate("(args) => window.__make(args.world, args.theme, args.board)", {"world": world, "theme": theme, "board": board})
+            page.wait_for_function("window.__map")
+            assert page.locator("g.pb-land").count() == len(world["territories"])
+            page.screenshot(path=str(tmp_path / f"{name}-{theme}.png"))
+    page.set_viewport_size({"width": 820, "height": 1180})
+    page.evaluate("(args) => window.__make(args.world, 'grid', args.board)", {"world": worlds[1][1], "board": board_for(worlds[1][1])})
+    page.screenshot(path=str(tmp_path / "24-islands-grid-tablet.png"))
+    assert errors == []
+
+    phone_world = worlds[2][1]
+    phone_page, phone_errors = open_map(phone_world, board_for(phone_world), viewport=(390, 844))
+    phone_page.screenshot(path=str(tmp_path / "60-ring-grid-phone.png"))
+    assert phone_errors == []
+
+
+def test_odd_inputs_do_not_throw(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    result = page.evaluate("""() => {
+      const div = document.createElement('div');
+      div.style.height = '300px';
+      document.body.appendChild(div);
+      const weird = { territories: [{id: 0, name: 'No Poly', region: 0, x: 100, y: 100}], regions: [{id: 0, name: 'Only', bonus: 1}], edges: [], sea_edges: [] };
+      const map = window.pb.createMap(div, weird, 'no-such-theme');
+      map.update(undefined);
+      map.update({});
+      map.select({choices: [0, 99, -1], from: 999});
+      const attack = map.showAttack(null);
+      const attack2 = map.showAttack({from: 999, to: 1, attack: [99], defend: []});
+      map.zoomTo([]);
+      map.zoomTo([0]);
+      map.showPlague([0, 99]);
+      map.animatePlace([0]);
+      map.destroy();
+      map.update(window.__board);
+      div.remove();
+      return Promise.all([attack, attack2]).then(() => true);
+    }""")
+    assert result is True
+    assert errors == []
+
+
+def test_shipped_js_uses_no_innerhtml_or_cdn():
+    for name in ("map.js", "themes.js"):
+        text = (WEB / "js" / name).read_text()
+        assert "innerHTML" not in text
+        assert "https://" not in text
+    assert "innerHTML" not in (WEB / "css" / "map.css").read_text()
