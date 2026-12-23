@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
-from pactbreaker.llm.connect import EFFORT_LEVELS, ChatModel, Offline, Refused, Reply, TooSlow, nearest_effort
+from pactbreaker.llm.connect import EFFORT_LEVELS, Budget, ChatModel, Offline, Refused, Reply, TooSlow, nearest_effort
 
 # ---------------------------------------------------------------- the badly behaved server
 
@@ -595,6 +595,74 @@ def test_limit_is_per_server() -> None:
         for srv in servers:
             srv.shutdown()
             srv.server_close()
+
+
+# ---------------------------------------------------------------- budgets
+
+
+def test_budget_counts_requests(server: FakeServer) -> None:
+    budget = Budget(2)
+    model = model_of(server, budget=budget)
+    model.ask(MSG, timeout=5)
+    model.ask(MSG, timeout=5)
+    assert budget.used == 2
+    with pytest.raises(Refused, match="request limit"):
+        model.ask(MSG, timeout=5)
+    assert budget.used == 2  # nothing more was spent
+    assert len([m for m, *_ in server.requests if m == "POST"]) == 2
+
+
+def test_budget_is_spent_before_sending() -> None:
+    """The request counts even when the server never answers: the limit is about what was sent."""
+    dead = socket.socket()
+    dead.bind(("127.0.0.1", 0))
+    port = dead.getsockname()[1]
+    dead.close()
+    budget = Budget(1)
+    model = ChatModel(f"http://127.0.0.1:{port}", "m", effort="", budget=budget)
+    with pytest.raises(Offline):
+        model.ask(MSG, timeout=0.3)
+    assert budget.used == 1
+    with pytest.raises(Refused, match="request limit"):
+        model.ask(MSG, timeout=0.3)
+
+
+def test_budget_shared_between_models(server: FakeServer) -> None:
+    """One Budget, several ChatModels: the game's cloud seats share one limit."""
+    budget = Budget(1)
+    first = model_of(server, budget=budget)
+    second = model_of(server, budget=budget)
+    first.ask(MSG, timeout=5)
+    with pytest.raises(Refused):
+        second.ask(MSG, timeout=5)
+
+
+def test_budget_thread_safe() -> None:
+    budget = Budget(10)
+    taken: list[int] = []
+    lock = threading.Lock()
+
+    def worker() -> None:
+        try:
+            budget.take()
+        except Refused:
+            return
+        with lock:
+            taken.append(1)
+
+    threads = [threading.Thread(target=worker) for _ in range(60)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert budget.used == 10
+    assert len(taken) == 10
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5, "2"])
+def test_bad_budget_limit(limit: Any) -> None:
+    with pytest.raises(ValueError):
+        Budget(limit)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------- input checks

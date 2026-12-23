@@ -4,6 +4,8 @@ Errors are clear and few: `ask` raises `Offline` (server unreachable, broken or 
 (HTTP 4xx other than 408 and 429: the request itself is wrong) and `TooSlow` (the time limit ran
 out). Waiting for a free slot does not count as time used. The slot limit belongs to the server:
 every `ChatModel` of one server shares it, and the smallest `slots` given for it wins.
+A `Budget` is an optional shared request limit (e.g. one game's cloud budget): `ask` spends one
+from it before anything is sent and raises `Refused` when it is used up.
 """
 
 from __future__ import annotations
@@ -53,6 +55,27 @@ def _effort_rank(level: str) -> int:
 def _is_refusal(code: int) -> bool:
     """A 4xx that is not a timeout or a rate limit means the request is wrong, not the server."""
     return 400 <= code < 500 and code not in (408, 429)
+
+
+class Budget:
+    """A shared limit on how many requests may be sent: `limit` in total, `used` so far.
+
+    Thread-safe; several ChatModels of one game share one Budget (e.g. all its cloud seats).
+    """
+
+    def __init__(self, limit: int) -> None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be an integer >= 1")
+        self.limit = limit
+        self.used = 0
+        self._lock = threading.Lock()
+
+    def take(self) -> None:
+        """Spend one request. Raises Refused, before anything is sent, when the limit is used up."""
+        with self._lock:
+            if self.used >= self.limit:
+                raise Refused("the request limit for this game is used up")
+            self.used += 1
 
 
 @dataclass
@@ -139,6 +162,7 @@ class ChatModel:
         effort: str = "xhigh",
         max_tokens: int = 32000,
         slots: int = 1,
+        budget: Budget | None = None,
     ) -> None:
         if not url.startswith(("http://", "https://")):
             raise ValueError("url must start with http:// or https://")
@@ -158,6 +182,7 @@ class ChatModel:
         self.effort = effort
         self.max_tokens = max_tokens
         self.slots = slots
+        self.budget = budget  # a shared request limit, spent by ask before anything is sent
         self.used_effort: str | None = None  # the level really sent, set by ask
         parts = urllib.parse.urlsplit(self.url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -209,6 +234,8 @@ class ChatModel:
         _check_messages(messages)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not (0 < timeout < math.inf):
             raise ValueError("timeout must be a finite positive number of seconds")
+        if self.budget is not None:
+            self.budget.take()  # the limit is spent before anything is sent
         sem = _server_limit(self._server_key, self.slots)
         sem.acquire()  # waiting here does not count as time used
         try:
