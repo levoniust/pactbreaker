@@ -385,7 +385,7 @@ class Game:
         if not normalised and state.turn.armies_due == 0:
             pass
         elif total != state.turn.armies_due:
-            raise RuleError("wrong_total", f"{total} armies placed, {state.turn.armies_due} due")
+            raise RuleError("wrong_total", f"{total} armies placed, {state.turn.armies_due} due: the sum must be exactly {state.turn.armies_due}")
         for entry in normalised:
             state.armies[entry["territory"]] += entry["armies"]
         emit("placed", {"placements": normalised}, None)
@@ -415,7 +415,7 @@ class Game:
         if state.owner[dst] == seat:
             raise RuleError("own_target", "cannot attack a territory you own")
         if state.free_armies(src) < 1:
-            raise RuleError("no_free_armies", "no free armies to attack with")
+            raise RuleError("no_free_armies", self._stays(state, src))
         if state.armies[src] <= stop_when:
             raise RuleError("no_free_armies", "armies[from] is already at stop_when_armies_left")
         defender = state.owner[dst]
@@ -491,7 +491,7 @@ class Game:
             raise RuleError("no_free_armies", "armies[from] is already at stop_when_armies_left")
         free_now = state.free_armies(src)
         if free_now < 1:
-            raise RuleError("no_free_armies", "no free armies to move into empty land")
+            raise RuleError("no_free_armies", self._stays(state, src))
         if advance is None:
             advance_n = free_now
         else:
@@ -527,6 +527,14 @@ class Game:
             victory.eliminate_if_empty(state, defender, seat, emit)
             victory.check_end(state, emit, round_end=False)
 
+    @staticmethod
+    def _stays(state: GameState, src: int) -> str:
+        """Why no more armies can leave: a player (often a model) must be able to correct itself from this."""
+        held = state.reserved(src)
+        why = f" and {held} reserved for a pact" if held else ""
+        return (f"territory {src} has {state.armies[src]} armies, 1 must always stay{why}, "
+                f"so {max(0, state.free_armies(src))} can leave it")
+
     def _act_move(self, state: GameState, emit, seat: int, action: dict) -> None:
         if state.phase != Phase.MOVE:
             raise RuleError("bad_phase", "move is only allowed in MOVE")
@@ -538,7 +546,7 @@ class Game:
         if state.owner[src] != seat or state.owner[dst] != seat:
             raise RuleError("not_owned", "both move endpoints must be owned by you")
         if armies < 1 or armies > state.free_armies(src):
-            raise RuleError("bad_move", "armies must be between 1 and the free armies")
+            raise RuleError("bad_move", self._stays(state, src))
         # Path through own territories (direct neighbours are the special case).
         seen = {src}
         queue = deque([src])

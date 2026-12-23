@@ -627,7 +627,8 @@ def instructions(settings: Any, personality: str | None = None) -> str:
         f"This game has {players} players. The whole board is visible. You are not told which model any "
         "other seat uses, whether a seat is a person, or the dice secret.",
         "A turn has three parts: place new armies, then any number of attacks (or none), then one move "
-        "between connected territories you own. Your move ends your turn. A player without land is out. "
+        "between connected territories you own. At least one army must always stay in every territory you own, "
+        "also after a move. Your move ends your turn. A player without land is out. "
         "Only the active player can act or start a talk; other players can only reply to or answer a "
         "message or offer addressed to them.",
         f"New armies each turn: your territory count divided by {territory_divisor}, at least "

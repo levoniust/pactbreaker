@@ -255,3 +255,21 @@ def test_instructions_say_what_a_border_pact_does_not_forbid():
     text = instructions(settings.make("standard"), None)
     assert "it does not forbid attacks" in text
     assert "Messages are optional" in text
+
+
+def test_a_refused_move_says_why():
+    """A model moved its last army away 11 times: the refusal did not say that one army has to stay."""
+    from pactbreaker import settings, simulate
+    from pactbreaker.llm.protocol import instructions
+    from pactbreaker.model import Phase, RuleError
+
+    game = simulate._build_game(2, 1, 1, "mixed", {})
+    state = game.state
+    seat = state.turn.seat
+    state.phase = Phase.MOVE
+    src = state.owned(seat)[0]
+    dst = state.owned(seat)[1]
+    state.armies[src] = 1
+    with pytest.raises(RuleError, match=f"territory {src} has 1 armies, 1 must always stay, so 0 can leave it"):
+        game.act(seat, {"type": "move", "from": src, "to": dst, "armies": 1})
+    assert "also after a move" in instructions(settings.make("standard"), None)
