@@ -3,6 +3,8 @@ import { store } from "./ui.js";
 const ADMIN_KEY = "pactbreaker.admin";
 const TOKENS_KEY = "pactbreaker.tokens";
 const REQUEST_TIMEOUT_MS = 20000;
+const SLOW_TIMEOUT_MS = 180000; // a model or a speech server that wakes up first
+const SILENCE_MS = 20000; // the server sends a sign of life every 5 s
 
 export class ApiError extends Error {
   constructor(message, { code = "error", status = 0 } = {}) {
@@ -112,9 +114,9 @@ function gameToken(id, prefer = "seat") {
   return entry.token || entry.host;
 }
 
-export async function call(method, path, body, token) {
+export async function call(method, path, body, token, limit = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), limit);
   let response;
   try {
     const headers = { Accept: "application/json" };
@@ -140,9 +142,9 @@ export async function call(method, path, body, token) {
   return data;
 }
 
-async function fetchWithTimeout(path, init) {
+async function fetchWithTimeout(path, init, limit = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), limit);
   try {
     return await fetch(path, { ...init, signal: controller.signal });
   } catch (error) {
@@ -183,7 +185,7 @@ export const api = {
     return call("DELETE", `/api/models/${enc(id)}`, undefined, adminToken());
   },
   testModel(id) {
-    return call("POST", `/api/models/${enc(id)}/test`, undefined, adminToken());
+    return call("POST", `/api/models/${enc(id)}/test`, undefined, adminToken(), SLOW_TIMEOUT_MS);
   },
   games() {
     return call("GET", "/api/games", undefined, adminToken());
@@ -244,6 +246,52 @@ export const api = {
   },
   scoreboard() {
     return call("GET", "/api/scoreboard");
+  },
+  goOn(id) { // after a stop or an error; resume() is for a pause
+    return call("POST", `/api/games/${enc(id)}/continue`, undefined, gameToken(id, "host"));
+  },
+  speech() {
+    return call("GET", "/api/speech");
+  },
+  setSpeech(s) {
+    return call("POST", "/api/speech", s, adminToken());
+  },
+  async say(id, no) { // -> ArrayBuffer for AudioContext.decodeAudioData (the page rules allow no blob: sound)
+    const token = gameToken(id, "seat");
+    const response = await fetchWithTimeout(`/api/games/${enc(id)}/speech`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ no }),
+    }, SLOW_TIMEOUT_MS);
+    if (!response.ok) throw errorFromResponse(response, await readJson(response));
+    return response.arrayBuffer();
+  },
+  maps() {
+    return call("GET", "/api/maps", undefined, adminToken());
+  },
+  saveMap(map) {
+    return call("POST", "/api/maps", map, adminToken());
+  },
+  removeMap(id) {
+    return call("DELETE", `/api/maps/${enc(id)}`, undefined, adminToken());
+  },
+  previewMap(settings, map) {
+    return call("POST", "/api/world", { settings, map }, adminToken());
+  },
+  series(id) { // all, or one
+    return call("GET", id === undefined ? "/api/series" : `/api/series/${enc(id)}`, undefined, adminToken());
+  },
+  createSeries(body) {
+    return call("POST", "/api/series", body, adminToken());
+  },
+  stopSeries(id) {
+    return call("POST", `/api/series/${enc(id)}/stop`, undefined, adminToken());
+  },
+  continueSeries(id) {
+    return call("POST", `/api/series/${enc(id)}/continue`, undefined, adminToken());
+  },
+  removeSeries(id) {
+    return call("DELETE", `/api/series/${enc(id)}`, undefined, adminToken());
   },
   async exportGame(id) {
     const response = await fetchWithTimeout(`/api/games/${enc(id)}/export`, {
@@ -363,7 +411,14 @@ export function live(id, options = {}) {
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     for (;;) {
-      const { done, value } = await reader.read();
+      const quiet = setTimeout(() => controller?.abort(), SILENCE_MS); // a dead line never says so
+      let part;
+      try {
+        part = await reader.read();
+      } finally {
+        clearTimeout(quiet);
+      }
+      const { done, value } = part;
       if (done) {
         buffer += decoder.decode();
         if (buffer.trim()) {
@@ -385,7 +440,6 @@ export function live(id, options = {}) {
   const loop = async () => {
     while (!closed) {
       controller = new AbortController();
-      let ok = false;
       try {
         const query = lastNo !== null ? `?after=${enc(lastNo)}` : "";
         const response = await fetchImpl(`/api/games/${enc(id)}/live${query}`, {
@@ -393,8 +447,12 @@ export function live(id, options = {}) {
             ...(gameToken(id, "seat") ? { Authorization: `Bearer ${gameToken(id, "seat")}` } : {}) },
           signal: controller.signal,
         });
+        if ([401, 403, 404].includes(response.status)) { // asking again cannot help: seat given away, game closed
+          closed = true;
+          callSafe(onState, "refused");
+          return;
+        }
         if (!response.ok) throw new Error(`live stream answered ${response.status}`);
-        ok = true;
         delay = 1000;
         callSafe(onState, "connected");
         await handleStream(response);
@@ -402,9 +460,6 @@ export function live(id, options = {}) {
         if (closed) return;
       }
       if (closed) return;
-      if (!ok) {
-        /* keep the backoff for a failed open; a dropped stream resets above */
-      }
       callSafe(onState, "reconnecting");
       const wait = delay;
       delay = Math.min(delay * 2, 15000);

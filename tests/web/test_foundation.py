@@ -76,12 +76,30 @@ def test_web_files_have_no_innerhtml_or_downloads():
 
 # -- router --------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("route", ROUTES)
-def test_missing_screens_show_not_built_yet(web, route):
-    page = web.goto(route)
+def test_an_unknown_address_and_a_broken_screen_say_so(web):
+    page = web.goto("#/nowhere/at/all")
     page.get_by_role("heading", name="Not built yet").wait_for(timeout=5000)
     page.get_by_role("link", name="Go to the start menu").wait_for(timeout=5000)
     assert_clean_console(web)
+    page = web.new_page(path=None)
+    page.route("**/js/after.js", lambda r: r.fulfill(body="export function show() { throw new Error('boom'); }",
+                                                    content_type="text/javascript"))
+    page.goto(web.base_url + "#/scores")
+    page.get_by_role("heading", name="Something went wrong here").wait_for(timeout=5000)
+    assert any("boom" in text for text in web.console_errors)
+
+
+def test_a_select_and_a_slider_keep_their_value(web):
+    assert web.page.evaluate("""async () => { const {el} = await import('/js/ui.js');
+        return [el('select', {value: 'b'}, el('option', {value: 'a'}, 'A'), el('option', {value: 'b'}, 'B')).value,
+                el('input', {value: 250, type: 'range', min: 200, max: 300}).value]; }""") == ["b", "250"]
+
+
+def test_live_stops_when_access_is_gone(web):
+    states = web.page.evaluate("""async () => { const {live} = await import('/js/api.js'); const seen = []; let asked = 0;
+        live('x', {onState: (s) => seen.push(s), fetchImpl: async () => { asked += 1; return new Response('{}', {status: 403}); }});
+        await new Promise((r) => setTimeout(r, 1500)); return [seen, asked]; }""")
+    assert states == [["refused"], 1]
 
 
 def test_admin_hash_is_taken_once_and_removed(web):
@@ -244,7 +262,7 @@ def test_api_check_settings_and_world(web):
     assert out["hasWorld"] is True and out["code"] == "string"
 
 
-def test_new_game_helper_and_standin_view(web):
+def test_new_game_helper_and_view(web):
     game = web.new_game(2)
     assert len(game["seats"]) == 2 and game["seats"][0]["kind"] == "bot"
     assert game["settings"]["players"] == 2
@@ -255,13 +273,13 @@ def test_new_game_helper_and_standin_view(web):
     assert body["events"]
 
 
-def test_room_join_and_free_standin(web):
-    game = web.new_game(["person", "bot"])
+def test_room_join_and_free(web):
+    game = web.new_game(["person", "bot"], open_seats=[0])
     status, room, _headers = web.request("GET", f"/api/rooms/{game['room']}")
     assert status == 200 and room["free"] == [{"seat": 0, "name": "Person 1"}]
     status, joined, _headers = web.request("POST", f"/api/rooms/{game['room']}/join",
                                            {"seat": 0, "name": "Person 1"})
-    assert status == 200 and joined["token"] == game["seat_tokens"]["0"]
+    assert status == 200 and joined["token"] and game["seat_tokens"] == {}
     status, _body, _headers = web.request("POST", f"/api/rooms/{game['room']}/join",
                                           {"seat": 0, "name": "Again"})
     assert status == 409

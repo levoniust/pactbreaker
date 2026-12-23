@@ -19,7 +19,7 @@ function appendChildren(node, children) {
 
 function setProps(node, props) {
   for (const [key, value] of Object.entries(props || {})) {
-    if (value === null || value === undefined) continue;
+    if (value === null || value === undefined || key === "value") continue;
     if (key === "class") {
       node.setAttribute("class", String(value));
     } else if (key.startsWith("on") && typeof value === "function") {
@@ -46,6 +46,8 @@ export function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   setProps(node, props);
   appendChildren(node, children);
+  // last: a <select> needs its options first, a slider its min and max
+  if (props && props.value !== null && props.value !== undefined) node.value = props.value;
   return node;
 }
 

@@ -74,13 +74,20 @@ export function duration(seconds)                 // "about 2 hours", "40 second
 export class ApiError extends Error { code; status }     // message is ready to show
 export const admin = {has(), take(token), forget()}
 export const tokens = {forGame(id) -> {seat, token, host} | null, save(id, {seat, token, host}), all(), remove(id)}
-export async function call(method, path, body, token)    // JSON in and out, ApiError on failure, 20 s limit
+export async function call(method, path, body, token, limitMs)    // JSON in and out, ApiError on failure, 20 s limit
 export const api = {settings(), checkSettings(s, seats), models(), addModel(m), removeModel(id), testModel(id), games(), createGame(body), openGame(id),
   view(id), act(id, action, number), pause(id), resume(id), stop(id), fork(id, no), replace(id, seat, spec), cheat(id), free(id, seat), thoughts(id, after),
-  odds(attackers, defenders, maxLoss), world(settings, code), room(code), join(code, seat, name), scoreboard(), exportGame(id), importGame(file)}
+  odds(attackers, defenders, maxLoss), world(settings, code), room(code), join(code, seat, name), scoreboard(), exportGame(id), importGame(file),
+  goOn(id), speech(), setSpeech(s), say(id, no) -> ArrayBuffer for decodeAudioData, maps(), saveMap(m), removeMap(id), previewMap(settings, map),
+  series(id?), createSeries(b), stopSeries(id), continueSeries(id), removeSeries(id)}
 export function live(id, {after, onEvent, onText, onThinking, onDiary, onStatus, onState}) // fetch-streaming SSE with the token in the header (EventSource cannot);
-  // onState("connected" | "reconnecting"); reconnects by itself with after = last number, waits 1, 2, 4, ... 15 s; returns {close()}
+  // onState("connected" | "reconnecting" | "refused" = no access any more, it has stopped by itself); reconnects by itself with after = last number, waits 1, 2, 4, ... 15 s; returns {close()}
 ```
+
+Event numbers are the reader's own while minds are closed and the real ones once they are open. So when minds open (a `status` whose message starts with "cheat used",
+or the event `game_over`) a screen closes its live stream, loads the view again, and opens a new one with `after: view.number`.
+The host's page may hold both tokens: `view()` and `live()` use the seat's.
+A game's status can also be `stopped` (nobody works on it): `goOn(id)`, or `openGame(id)` after a restart of the server.
 
 ## js/board.js (pure, tested without a page)
 ```js

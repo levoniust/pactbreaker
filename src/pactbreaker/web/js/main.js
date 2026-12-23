@@ -32,6 +32,20 @@ function showNotBuilt(container, params) {
   return { destroy() {} };
 }
 
+function showBroken(container, error) {
+  console.error(error);
+  clear(container);
+  container.appendChild(el("main", { class: "panel stack" },
+    el("h1", { tabindex: -1 }, "Something went wrong here"),
+    el("p", {}, "This screen could not be shown. Your games are safe on the server."),
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "btn primary", onclick: () => location.reload() }, "Try again"),
+      el("a", { class: "btn", href: "#/" }, "Go to the start menu"),
+    ),
+  ));
+  return { destroy() {} };
+}
+
 let current = null;
 let navigation = 0;
 
@@ -56,6 +70,8 @@ async function navigate() {
   }
   const container = document.getElementById("app");
   if (!container) return;
+  clear(container);
+  window.scrollTo(0, 0);
   const moduleName = routeFor(params);
   if (!moduleName) {
     current = showNotBuilt(container, params);
@@ -65,7 +81,11 @@ async function navigate() {
     // Probe first: a missing module must show the friendly page, not a
     // browser console error from a failed dynamic import.
     const probe = await fetch(`/js/${moduleName}.js`);
-    if (!probe.ok) throw new Error("not built");
+    if (id !== navigation) return;
+    if (probe.status === 404) {
+      current = showNotBuilt(container, params);
+      return;
+    }
     const loaded = await import(`./${moduleName}.js`);
     if (id !== navigation) return;
     if (!loaded || typeof loaded.show !== "function") throw new Error("no show");
@@ -77,9 +97,9 @@ async function navigate() {
       return;
     }
     current = result && typeof result.destroy === "function" ? result : { destroy() {} };
-  } catch {
+  } catch (error) {
     if (id !== navigation) return;
-    current = showNotBuilt(container, params);
+    current = showBroken(container, error);
   }
 }
 
