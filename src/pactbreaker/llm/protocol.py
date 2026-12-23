@@ -884,7 +884,8 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
         desc = ['Use "attacks": a list of {"from": <id>, "to": <id>, "stop_when_armies_left": <count>, '
                 '"advance": <optional count>}. Add "end_attacks": true together with attacks to end the '
                 'attack phase in the same answer. Use an empty "attacks" list to end the attack phase '
-                f'with no attacks. Optionally add {talk} before the attacks, as in turn, or send one alone. '
+                f'with no attacks. Optionally add {talk} alone or before the attacks: it is sent first, '
+                'and you are then asked again for the attacks. '
                 'Add "end_turn": true as the last item to end your turn, with or without attacks.']
         return ("Make your attacks, or end the attack phase.", desc + _pact_format(settings, table)
                 + _offer_examples(settings, table),
@@ -894,7 +895,8 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
         desc = ['Use "move": {"from": <id>, "to": <id>, "armies": <count>}, or "move": null to end your '
                 f'turn without moving. The attacks of this turn are over: a move shifts armies between two '
                 'territories you own, connected through your own land; it never enters land of another player '
-                f'or empty land. Optionally add {talk} before the move, as in turn, or send one alone.']
+                f'or empty land. Optionally add {talk} alone or before the move: it is sent first, '
+                'and you are then asked again for the move.']
         return ("Make your one move, or end your turn.", desc + _pact_format(settings, table)
                 + _offer_examples(settings, table),
                 '{"diary": "My move and why.", "move": {"from": 0, "to": 1, "armies": 2}}')
@@ -1282,6 +1284,23 @@ def _messages_left(view: dict, kind: str) -> list[str]:
             f"{max(0, public_limit - public_used)}."]
 
 
+def _already_said(view: dict, kind: str) -> list[str]:
+    """Talk of this turn: without it a model sends the same message again with every try to act."""
+    me, turn_no = view.get("seat"), view.get("turn_no")
+    if kind not in ("turn", "attack", "move") or not _is_int(turn_no):
+        return []
+    said = []
+    for event in view.get("events") or []:
+        data = _dict(event.get("data")) if isinstance(event, dict) else {}
+        if event.get("turn_no") == turn_no and event.get("type") in ("message", "offer") and data.get("from") == me:
+            to = data.get("to")
+            said.append(f"{event['type']} to {f'seat {to}' if _is_int(to) else 'all'}")
+    if not said:
+        return []
+    return [f"Already sent and answered this turn: {', '.join(said)} (texts under MESSAGES). Other actions in those "
+            "answers were not played, because talk comes first. To act now, answer without a message or offer."]
+
+
 def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | None = None) -> str:
     """Build a compact brief for one decision kind from `views.view` / `views.facts`.
 
@@ -1301,6 +1320,7 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
         f"Decision: {kind}. {title}",
         *_own_numbers(view, facts, kind),
         *_messages_left(view, kind),
+        *_already_said(view, kind),
         *description,
         "Reply with exactly one JSON object, in this shape:",
         example,

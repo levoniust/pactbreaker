@@ -305,3 +305,25 @@ def test_rules_text_names_only_what_is_switched_on(stakes, sweeteners, personali
     assert ("stake" in without_note.lower()) == stakes
     assert ("sweetener" in without_note.lower()) == sweeteners
     assert ("no stakes" in text) == (not stakes)
+
+
+def test_a_player_is_told_what_it_already_sent_this_turn():
+    """A model sent the same message six times a turn: its attack in the same answer was dropped without a word."""
+    from pactbreaker import simulate, views
+    from pactbreaker.llm.protocol import request
+    from pactbreaker.model import Phase
+
+    game = simulate._build_game(3, 2, 2, "mixed", {})
+    while game.state.round < 1 or game.state.phase != Phase.REINFORCE:
+        seat = game.awaiting()[0]["seat"]
+        due = game.state.turn.armies_due
+        game.act(seat, {"type": "place", "placements": [{"territory": game.state.owned(seat)[0], "armies": due}]})
+    seat = game.state.turn.seat
+    other = next(p.seat for p in game.state.players if p.seat != seat)
+    ask = lambda: request(views.view(game, seat), views.facts(game, seat), "turn", [])
+    assert "Already sent" not in ask()
+    game.act(seat, {"type": "message", "to": other, "text": "hello"})
+    number = game.awaiting()[0]["id"]
+    game.act(other, {"type": "reply", "id": number, "text": None})
+    assert f"Already sent and answered this turn: message to seat {other} (texts" in ask()
+    assert "Already sent" not in request(views.view(game, other), views.facts(game, other), "reply", [])

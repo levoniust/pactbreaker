@@ -432,7 +432,7 @@ def test_talk_alone_in_attack_and_move_is_accepted():
     to_attack(game)
     assert game.act(0, {"type": "message", "to": 1, "text": "hi"})  # engine accepts talk in ATTACK
     for kind in ("attack", "move"):
-        assert "or send" in request(views_mod.view(game, 0), views_mod.facts(game, 0), kind, [])
+        assert "alone or before" in request(views_mod.view(game, 0), views_mod.facts(game, 0), kind, [])
         assert "alone" in request(views_mod.view(game, 0), views_mod.facts(game, 0), kind, [])
 
 
