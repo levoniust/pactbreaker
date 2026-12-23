@@ -98,9 +98,12 @@ function side(){const boxes=board.players.map(p=>{const own=board.territories.fi
  $("players").replaceChildren(...boxes);
  const live=board.pacts.filter(p=>p.status==="active").map(p=>{const c=el("div","card");c.style.setProperty("--c",color(p.a));c.append(el("b","",who(p.a)+" + "+who(p.b)),el("div","",terms(p.terms)),el("div","dim","until the end of round "+p.last_round));return c});
  $("pacts").replaceChildren(...(live.length?live:[el("div","dim","No pacts at the moment.")]))}
-function head(){if(!board)return;$("round").textContent="Round "+board.round;const s=status;let t=s.message||s.state||"";
- const ask=board.turn.open&&board.turn.open[0],now=ask?(ask.to==="all"?null:ask.to):board.turn.seat,busy=latest?time(Date.now()/1000+skew-latest.until):"";
- if(board.phase==="over")t="The game is over";else if(replay)t="Saved game";else if(s.state==="offline")t="A model is offline, trying again every minute";else if(!s.state||s.state==="running")t=(now==null?"The players answer":who(now)+" ("+board.labels[now]+") "+(ask?"is answering":"is playing"))+" · last sign of life "+busy+" ago";
+function ago(x){x=Math.max(0,Math.round(x));return x<90?x+" s":Math.floor(x/60)+" min "+(x%60)+" s"}
+function head(){if(!board)return;$("round").textContent="Round "+board.round;const s=status;let t;
+ if(replay)t="Saved game";else if(board.phase==="over")t="Game over"+(board.winner==null?"":", "+who(board.winner)+" won");
+ else if(["paused","offline","error"].includes(s.state))t=s.message||s.state;
+ else{const open=board.turn.open||[],seat=open.length?open[0].to:board.turn.seat,quiet=latest?Date.now()/1000+skew-latest.until:0;
+  t=(board.labels[seat]?who(seat)+" ("+board.labels[seat]+") ":"One of the players ")+(quiet<20?"is thinking and writing":"is reading the question, quiet for "+ago(quiet)+(quiet>60?" (slow computer, the game is running)":""))}
  $("status").textContent=t}
 async function load(){try{const r=await fetch("/data?after="+after);if(!r.ok)throw 0;const d=await r.json();
  if(d.revision<after){location.reload();return}
