@@ -252,13 +252,22 @@ class Store:                                   # SQLite, one file, safe against 
     def fork(self, game_id, event_no: int) -> str                    # copy from an older snapshot, new dice, meta["counted"] = False
     def add_thoughts(self, game_id, thoughts: list[dict]) -> None    # diary and thinking, so that report and diaries survive a restart
     def thoughts(self, game_id) -> list[dict]                       # several per event number are normal
-    def list(self) -> list[dict];  def delete(self, game_id) -> None
+    def set_meta(self, game_id, **changes) -> dict                   # merge into meta in one transaction, returns the new meta
+    def list(self) -> list[dict];  def delete(self, game_id) -> None  # list: {id, meta, events, thoughts}
     def export(self, game_id) -> bytes;  def import_(self, data: bytes) -> str
 ```
 
 A save file is foreign data: it never names classes or modules, only `Game` and `SecretDice` (tests: `ScriptedDice`) are built.
 The store is used by several threads at once. Snapshots hold the state without `events` (the chain has them), so a save grows
 in line with the length of the game. A running game's export contains the dice key: only for the admin or host.
+
+Server and saves:
+- `counted`, `recorded`, `cheat`, `open_minds`, `seats` in meta are written with `set_meta` the moment they change, so a restart never
+  makes a cheated game count or puts a game on the scoreboard twice. An imported game is never counted.
+- `POST /api/import` only stores the save and answers `{"id"}`. `open` starts it, always paused. Seats of a save are checked like at creation.
+- A cloud budget is only made from `cloud_requests` in the body of the call that starts the game (create, open, fork), never from a
+  save. `continue` and `replace` go on with the same budget.
+- Export of a running game: admin token only (it holds the dice key, and the host may be a player). When over: every seat too.
 
 ### elo.py
 ```python
