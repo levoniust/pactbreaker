@@ -985,7 +985,7 @@ def test_status_shape_and_allowed_states():
     r = make_runner(game, [{"kind": "person"}] * 2)
     st = r.status()
     assert set(st) == {"state", "seat", "since", "message"}
-    allowed = {"running", "pausing", "paused", "offline", "waiting", "error", "over"}
+    allowed = {"running", "pausing", "paused", "stopped", "offline", "waiting", "error", "over"}
     assert st["state"] in allowed
     r.start()
     assert wait_for(lambda: r.status()["state"] in {"waiting", "over"})

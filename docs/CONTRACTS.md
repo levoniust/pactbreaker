@@ -348,7 +348,7 @@ class Runner:   # plays one game in its own thread: asks bots and LlmSeats, wait
     def pause(self, on: bool) -> None                           # takes effect between turns; status "pausing" then "paused"
     def submit(self, seat: int, action: dict, number: int) -> list[dict]   # a person's action; `number` = events so far, else RuleError("stale")
     def replace(self, seat: int, spec: dict) -> None            # another LLM or bot takes a seat; the game no longer counts
-    def status(self) -> dict                                    # state: running|pausing|paused|offline|waiting|over, seat, since, message
+    def status(self) -> dict                                    # state: running|pausing|paused|offline|waiting|stopped|error|over, seat, since, message
     thoughts: list[dict]                                        # {"no", "seat", "turn_no", "kind": "diary"|"thinking", "text"}
 ```
 Seat spec: `{"kind": "person"|"llm"|"bot", "name", "bot", "model_id", "effort", "personality", "time_limit"}`. A model that raises

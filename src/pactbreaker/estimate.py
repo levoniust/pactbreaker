@@ -91,8 +91,10 @@ def decisions(settings: Settings, measured: dict[str, Any] | None = None) -> tup
                 or not low <= expected <= high:
             raise ValueError("measured['decisions'] must be finite, non-negative, and ordered low <= expected <= high")
         return low, expected, high
-    if settings.players < 2:
-        raise ValueError("players must be at least 2")
+    if not 2 <= settings.players <= 6:
+        raise ValueError("players must be 2 to 6")
+    if settings.territory_divisor < 1:
+        raise ValueError("territory_divisor must be at least 1")
     if settings.territories < 1:
         raise ValueError("territories must be at least 1")
     if settings.messages_per_turn < 0:
@@ -119,6 +121,8 @@ def duration(
         raise ValueError("seats must not be empty")
     per_seat: list[float] = []
     for i, seat in enumerate(seats):
+        if not isinstance(seat, dict):
+            raise ValueError(f"seat {i} must be a dict")
         seconds = seat.get("seconds")
         if seconds is None:
             per_seat.append(0.0)  # people and bots: no thinking time
@@ -131,7 +135,10 @@ def duration(
             raise ValueError(f"seat {i}: seconds must be a finite number >= 0")
         per_seat.append(seconds)
     if measured and "seconds" in measured:
-        seconds = float(measured["seconds"])
+        try:
+            seconds = float(measured["seconds"])
+        except (TypeError, ValueError):
+            raise ValueError("measured seconds must be a number") from None
         if not math.isfinite(seconds) or seconds < 0:
             raise ValueError("measured seconds must be a finite number >= 0")
         per_seat = [seconds] * len(seats)

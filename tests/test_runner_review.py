@@ -625,7 +625,7 @@ def test_runner_public_attributes_exist(fake_modules):
     assert isinstance(r.thoughts, list) and r.thoughts == []
     assert r.stats == [{"questions": 0, "retries": 0, "seconds": 0.0}] * 2
     assert r.counted is True and r.last_error is None
-    assert r.status()["state"] in {"running", "pausing", "paused", "offline", "waiting", "error", "over"}
+    assert r.status()["state"] in {"running", "pausing", "paused", "stopped", "offline", "waiting", "error", "over"}
 
 
 def test_pause_between_two_steps_of_a_turn_waits_for_the_turn_to_end(fake_modules):

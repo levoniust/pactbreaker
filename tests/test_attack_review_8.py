@@ -162,13 +162,11 @@ def make_runner(game, seats, store=None, publish=None) -> Runner:
 # Runner status: before start, after stop, during an outage with a failed save
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="status() before start() says 'running' with seat None")
 def test_status_before_start_is_not_running():
     r = make_runner(FakeGame(seats=2), [{"kind": "person", "name": "Ann"}] * 2)
     assert r.status()["state"] != "running"
 
 
-@pytest.mark.xfail(strict=True, reason="after stop() the thread is dead but status() still says 'waiting'")
 def test_status_after_stop_is_not_waiting_or_running():
     game = FakeGame(seats=2, max_rounds=1)
     r = make_runner(game, [{"kind": "person", "name": "Ann"}, {"kind": "bot", "bot": "quick"}])
@@ -179,10 +177,6 @@ def test_status_after_stop_is_not_waiting_or_running():
     assert r.status()["state"] not in ("running", "waiting", "offline")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Offline + a failing _save([]) in the Offline handler becomes 'error' instead of an offline retry",
-)
 def test_offline_with_failing_save_retries_instead_of_error(monkeypatch):
     monkeypatch.setattr(rmod, "OFFLINE_RETRY_SECONDS", 0.05)
 
@@ -244,27 +238,21 @@ def test_pause_during_person_wait_still_allows_the_turn_to_finish():
 # estimate.py
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="players 6 -> 7 with final_plague_round=1 shortens every bound")
-def test_more_players_never_shorter_with_early_final_plague():
-    base = Settings(final_plague_round=1)
-    six = estimate.decisions(dataclasses.replace(base, players=6))
-    seven = estimate.decisions(dataclasses.replace(base, players=7))
-    assert all(new >= old for new, old in zip(seven, six))
+def test_more_than_six_players_are_refused_like_in_the_settings():
+    with pytest.raises(ValueError):
+        estimate.decisions(dataclasses.replace(Settings(final_plague_round=1), players=7))
 
 
-@pytest.mark.xfail(strict=True, reason="territory_divisor=0 raises ZeroDivisionError, not ValueError")
 def test_estimate_territory_divisor_zero_is_a_value_error():
     with pytest.raises(ValueError):
         estimate.decisions(Settings(final_plague_round=5, territory_divisor=0))
 
 
-@pytest.mark.xfail(strict=True, reason="measured seconds None raises TypeError, not ValueError like the other bad seconds")
 def test_duration_measured_seconds_none_is_a_value_error():
     with pytest.raises(ValueError):
         estimate.duration(Settings(), [{"seconds": 1}], measured={"seconds": None})
 
 
-@pytest.mark.xfail(strict=True, reason="a non-dict seat raises AttributeError, not ValueError")
 def test_duration_non_dict_seat_is_a_value_error():
     with pytest.raises(ValueError):
         estimate.duration(Settings(), [None])
@@ -495,10 +483,6 @@ def _sse(port: int, path: str, token=None):
     return read, close
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_stream resends buffered thinking/diary whose 'no' is already <= after (only 'text' is filtered)",
-)
 def test_stream_after_suppresses_thinking_and_diary_already_seen(tmp_path):
     httpd, thread, port, admin = _start_server(str(tmp_path / "data"))
     try:
@@ -514,7 +498,7 @@ def test_stream_after_suppresses_thinking_and_diary_already_seen(tmp_path):
         record = httpd.find(game["id"])
         # shaped like Runner._collect_thoughts: both carry the event number they were collected at
         record.hub.publish("thinking", {"no": 1, "seat": 0, "turn_no": 0, "kind": "thinking", "text": "OLDTHINK"})
-        record.hub.publish("diary", {"no": 2, "seat": 0, "turn_no": 0, "kind": "diary", "text": "OLDDIARY"})
+        record.hub.publish("diary", {"no": 1, "seat": 0, "turn_no": 0, "kind": "diary", "text": "OLDDIARY"})
         after = len(record.game.events)
         read, close = _sse(port, f"/api/games/{game['id']}/live?after={after}", token=tokens[0])
         try:

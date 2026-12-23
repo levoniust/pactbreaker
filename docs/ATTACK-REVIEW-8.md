@@ -262,3 +262,8 @@ otherwise.
   tie-break for domination (only for round limit and for simultaneous
   elimination). The code's most-armies-then-lowest-seat rule and its existing
   tests were left as they are.
+
+## Answer
+
+All five fixed. A status `stopped` exists now (before `start()` and after `stop()`). Thoughts are left out of the backlog only when they are
+older than the newest event the reader has: one that belongs to it may not have been seen. More than 6 players are refused by the estimate too.

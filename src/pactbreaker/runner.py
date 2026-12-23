@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from contextlib import suppress
@@ -181,8 +182,10 @@ class Runner:
             self._cv.notify_all()
 
     def status(self) -> dict[str, Any]:
-        """{"state": running|pausing|paused|offline|waiting|error|over, "seat", "since", "message"}."""
+        """{"state": running|pausing|paused|offline|waiting|stopped|error|over, "seat", "since", "message"}."""
         state, seat, since, message = self._shown  # no lock: a stuck save must not stall every request
+        if state not in ("over", "error") and (self._stopped or not self._thread_active):
+            return {"state": "stopped", "seat": None, "since": since, "message": "stopped"}  # nobody works on it now
         if state not in ("over", "error") and self._pause_on:
             state = "paused" if self._pause_ack else "pausing"
         return {"state": state, "seat": seat, "since": since, "message": message}
@@ -339,7 +342,8 @@ class Runner:
                 with self._cv:
                     if epoch != self._epoch or self._stopped or self._gens[seat] != gen:
                         return
-                    self._save([])
+                    with contextlib.suppress(Exception):  # nothing new to save: a failure must not end the retries
+                        self._save([])
                     self._set_state("offline", seat, f"model offline: {exc}")
                 if not self._wait_retry(seat, gen, epoch):
                     return

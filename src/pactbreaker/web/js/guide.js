@@ -84,11 +84,11 @@ function diceDrawing() {
   );
 }
 
-// A cut-off land: a shared-border pact limits the armies on a named border land.
+// A shared-border pact limits the armies on a named border land.
 function cutDrawing() {
   return svg(
     "svg",
-    { viewBox: "0 0 300 120", class: "gu-draw", role: "img", "aria-label": "A cut-off land: a shared-border pact allows at most 3 armies on each named border land. This land holds 5, so 2 armies are over the limit and the pact breaks at the end of the turn." },
+    { viewBox: "0 0 300 120", class: "gu-draw", role: "img", "aria-label": "A shared-border pact allows at most 3 armies on each named border land. This land holds 5, so 2 armies are over the limit and the pact breaks at the end of the turn." },
     svg("rect", { x: 20, y: 15, width: 110, height: 65, rx: 4, ...S }),
     svg("rect", { x: 130, y: 15, width: 110, height: 65, rx: 4, ...S }),
     svg("line", { x1: 130, y1: 15, x2: 130, y2: 80, ...S, "stroke-width": "3" }),
@@ -98,8 +98,8 @@ function cutDrawing() {
     txt(75, 74, "3 allowed", { "text-anchor": "middle" }),
     txt(185, 45, "neighbour", { "text-anchor": "middle" }),
     txt(185, 62, "2 armies", { "text-anchor": "middle" }),
-    txt(150, 100, "shared border: at most 3 armies on each named land", { "text-anchor": "middle" }),
-    txt(150, 114, "5 here is over the limit — the pact breaks at the end of your turn", { "text-anchor": "middle" }),
+    txt(150, 100, "the pact allows 3 armies here", { "text-anchor": "middle" }),
+    txt(150, 114, "still 5 when your turn ends: broken", { "text-anchor": "middle" }),
   );
 }
 
@@ -127,7 +127,7 @@ function pactDrawing() {
     svg("line", { x1: 133, y1: 110, x2: 140, y2: 105, ...S }),
     svg("rect", { x: 140, y: 88, width: 60, height: 34, rx: 4, ...S, "stroke-dasharray": "4 3" }),
     txt(170, 109, "stake", { "text-anchor": "middle" }),
-    txt(170, 138, "kept: back to you · broken: to the other player", { "text-anchor": "middle" }),
+    txt(170, 140, "kept: back to you. broken: to the other", { "text-anchor": "middle" }),
     txt(300, 109, "same on", { "text-anchor": "middle" }),
     txt(300, 122, "both sides", { "text-anchor": "middle" }),
   );

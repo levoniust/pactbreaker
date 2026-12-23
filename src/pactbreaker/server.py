@@ -76,7 +76,7 @@ _LOG_MAX = 1000  # log lines kept: method and status only, never a path, header 
 # carry exception text (model URLs, server addresses), so it is host-only.
 _FIXED_STATUS_MESSAGES = {
     "running": "running", "pausing": "pausing", "paused": "paused", "waiting": "waiting",
-    "offline": "model offline", "error": "runner stopped with an error", "over": "game over",
+    "offline": "model offline", "error": "runner stopped with an error", "stopped": "stopped", "over": "game over",
 }
 
 _CHEAT_NOTE = "cheat used: thoughts opened, not counted"  # everybody is told
@@ -1766,6 +1766,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for rec in backlog:  # text pieces only: events never enter the buffer
                 if after is not None and rec["kind"] == "text" and rec["data"].get("no", after + 1) <= after:
                     continue  # the words of an event this reader has already
+                if after is not None and rec["kind"] in ("thinking", "diary") and rec["data"].get("no", after) < after:
+                    continue  # an old thought; one of the newest event may be unseen: better twice than never
                 if not conn.dead and self._allowed(rec, record, caller):
                     send(rec)
             while not conn.dead:
