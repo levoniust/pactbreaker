@@ -565,3 +565,13 @@ def test_property_send_message_success_or_atomic_rule_error(to, text):
     else:
         assert state.turn.messages == 1
         assert all(len(e["text"]) <= 8 for e in state.turn.open)
+
+
+def test_text_drops_half_surrogates_and_direction_marks():
+    from pactbreaker.model import Settings
+    from pactbreaker.talk import _clean_text
+
+    class Holder:
+        settings = Settings()
+
+    assert _clean_text(Holder(), "a\ud800b\u202ec\nd", required=True) == "abcd"

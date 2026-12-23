@@ -9,6 +9,9 @@ from typing import Any
 from .model import Emit, GameState, Phase, RuleError
 
 
+_DIRECTION = frozenset("\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -20,7 +23,8 @@ def _clean_text(state: GameState, text: Any, *, required: bool) -> str | None:
         return None
     if not isinstance(text, str):
         raise RuleError("invalid_text", "text must be a string")
-    cleaned = "".join(ch for ch in text if unicodedata.category(ch) != "Cc")
+    # control characters, half surrogates (they cannot be saved as UTF-8) and text-direction tricks
+    cleaned = "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cs") and ch not in _DIRECTION)
     limit = state.settings.message_length
     if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0:
         cleaned = cleaned[:limit]
