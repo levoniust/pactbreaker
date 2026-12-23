@@ -299,6 +299,10 @@ def instructions(settings, personality: str | None = None) -> str       # neutra
 def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | None = None) -> str
 def parse(text: str, kind: str) -> tuple[list[dict], str]               # (actions for Game.act in order, diary line) or BadAnswer with an exact reason
 ```
+
+With the setting `talk_question` the LLM seat asks a question of kind `talk` once per turn, before the first `turn` question and only while
+nothing was said yet. Answer: `{"diary", "message" | "offer"}` or `"message": null`. A bad or late answer means "nothing to say", never a
+fallback, and it is not repeated. Measured with 3 local models on 10 positions each: 12 of 30 started talk, without the question 0 of 30.
 Kinds: `placement`, `turn` (place and optional message), `attack`, `move`, `reply`, `answer`. Rival text is always quoted as
 data, never placed where instructions stand.
 

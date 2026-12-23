@@ -65,7 +65,7 @@ import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-KINDS = ("placement", "turn", "attack", "move", "reply", "answer")
+KINDS = ("placement", "talk", "turn", "attack", "move", "reply", "answer")
 CHARACTERS = ("good", "chatty", "sloppy", "stubborn", "slow", "gone", "liar", "endless")
 SUPPORTED_EFFORTS = ("none", "low", "medium", "high", "xhigh")
 
@@ -151,7 +151,7 @@ def _parse_real(text: str) -> RequestInfo:
     """A request of llm/protocol.py: one JSON object per line, section by section."""
     info = RequestInfo(real=True, kind=re.search(r"^Decision: (\w+)", text, re.MULTILINE).group(1))
     info.seat = int(re.search(r"You are seat (\d+)", text).group(1))
-    info.phase = {"turn": "reinforce"}.get(info.kind, info.kind)
+    info.phase = {"turn": "reinforce", "talk": "reinforce"}.get(info.kind, info.kind)
     info.has_error = "The previous answer was refused." in text
     info.pacts_allowed = info.kind == "answer" or '"offer"' in text
     section = ""
@@ -181,6 +181,8 @@ def to_protocol(answer: dict, info: RequestInfo) -> dict:
     out = {"diary": answer["diary"]}
     if info.kind in ("reply", "answer"):
         return {**out, **answer[info.kind]}
+    if info.kind == "talk":
+        return {**out, **({k: answer[k] for k in ("message", "offer") if k in answer} or {"message": None})}
     if info.kind in ("placement", "turn"):
         out["placements"] = answer.get("placements", [])
     elif info.kind == "attack":  # one attack with good odds, so that games come to an end

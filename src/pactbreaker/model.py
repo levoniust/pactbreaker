@@ -109,6 +109,7 @@ class Settings:
     messages_per_turn: int = 6
     public_messages_per_turn: int = 1
     message_length: int = 500
+    talk_question: bool = True  # an LLM is asked once per turn, before it acts, whether it wants to talk (measured: else it hardly ever does)
     offers_per_pact: int = 3
     pacts: bool = True
     secret_pacts: bool = True

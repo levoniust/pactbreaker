@@ -50,8 +50,9 @@ class FakeModel:
         return item
 
 
-def seat_for(model, **kwargs):
-    return LlmSeat(model, Settings(), **kwargs)
+def seat_for(model, talk_question=False, **kwargs):
+    """The question about talking has its own tests; the others look at the question of the turn itself."""
+    return LlmSeat(model, Settings(talk_question=talk_question), **kwargs)
 
 
 def user_content(call):
@@ -287,3 +288,71 @@ def test_accept_with_other_terms_is_asked_again_and_never_signed(change, name):
     actions, model = _asked(_accept({"kind": "ceasefire", "rounds": 2, **change}), _accept({"kind": "ceasefire", "rounds": 2, **change}))
     assert actions is None and len(model.calls) == 2
     assert f"another '{name}'" in model.calls[1]["messages"][1]["content"]
+
+
+# ---------------------------------------------------------------- the question about talking
+
+PLACE = '{"diary": "place north", "placements": [{"territory": 0, "armies": 3}]}'
+TURN = {"seat": 0, "kind": "turn"}
+
+
+def test_a_player_that_wants_to_talk_does_so_before_it_acts():
+    model = FakeModel([Reply('{"diary": "ask Beta", "message": {"to": 1, "text": "Peace?"}}', "hm")])
+    seat = seat_for(model, talk_question=True)
+    assert seat.decide(make_game(), 0, TURN) == [{"type": "message", "to": 1, "text": "Peace?"}]
+    assert "Decision: talk." in user_content(model.calls[0])
+    assert (seat.diary, seat.last_thinking, seat.last_attempts, seat.last_mistakes) == (["ask Beta"], "hm", 1, [])
+
+
+@pytest.mark.parametrize("answer", ['{"diary": "no", "message": null}', '{"diary": "no", "message": null, "offer": null}',
+                                    '{"diary": "no"}'])
+def test_a_player_that_does_not_want_to_talk_acts_at_once(answer):
+    model = FakeModel([Reply(answer, "nothing to say"), Reply(PLACE, "place")])
+    seat = seat_for(model, talk_question=True)
+    assert seat.decide(make_game(), 0, TURN)[0]["type"] == "place"
+    assert "Decision: turn." in user_content(model.calls[1])
+    assert seat.last_thinking == "nothing to say\n\nplace"
+    assert (seat.diary, seat.last_attempts, seat.last_mistakes) == (["place north"], 1, [])
+
+
+@pytest.mark.parametrize("bad", [Reply("blah"), Reply(PLACE), TooSlow("slow"), Refused("no")])
+def test_a_bad_answer_about_talking_never_costs_the_turn(bad):
+    model = FakeModel([bad, Reply(PLACE)])
+    seat = seat_for(model, talk_question=True)
+    assert seat.decide(make_game(), 0, TURN)[0]["type"] == "place"
+    assert len(seat.last_mistakes) == 1 and seat.last_mistakes[0].startswith("talk: ") and seat.last_attempts == 1
+
+
+def test_the_question_about_talking_comes_once_per_turn_and_only_when_talk_is_possible():
+    no, place = Reply('{"diary": "no", "message": null}'), Reply(PLACE)
+    model = FakeModel([no, place, place, no, place, place, place])
+    seat = seat_for(model, talk_question=True)
+    game = make_game()
+    seat.decide(game, 0, TURN)
+    seat.decide(game, 0, TURN)  # same turn: not again
+    game.state.turn_no += 2
+    seat.decide(game, 0, TURN)  # next turn: again
+    game.state.turn_no += 2
+    game.state.turn.messages = 1
+    seat.decide(game, 0, TURN)  # it has talked already
+    game.state.turn.messages = 0
+    seat.settings = Settings(messages_per_turn=0, public_messages_per_turn=0)
+    seat.decide(game, 0, TURN)  # no talking in this game
+    kinds = [user_content(c).split("Decision: ")[1].split(".")[0] for c in model.calls]
+    assert kinds == ["talk", "turn", "turn", "talk", "turn", "turn", "turn"]
+
+
+def test_a_refused_message_is_corrected_in_the_normal_question():
+    model = FakeModel([Reply(PLACE)])
+    seat = seat_for(model, talk_question=True)
+    seat.decide(make_game(), 0, TURN, error="you cannot message yourself")
+    assert "Decision: turn." in user_content(model.calls[0])
+
+
+def test_the_model_going_offline_in_the_question_about_talking_is_asked_it_again():
+    model = FakeModel([Offline("gone"), Reply('{"diary": "no", "message": null}'), Reply(PLACE)])
+    seat = seat_for(model, talk_question=True)
+    with pytest.raises(Offline):
+        seat.decide(make_game(), 0, TURN)
+    assert seat.decide(make_game(), 0, TURN)[0]["type"] == "place"
+    assert "Decision: talk." in user_content(model.calls[1])

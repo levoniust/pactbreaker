@@ -133,6 +133,10 @@ def _table() -> list[tuple]:
         ("message_length", "Politics", "Message length",
          "The longest a message can be, in characters. Longer messages are cut.",
          "int", 1, 5000, None, False),
+        ("talk_question", "Politics", "Ask LLMs to talk",
+         "Every LLM is asked at the start of its turn whether it wants to say or offer something first. "
+         "It may say no. Without this question LLMs hardly ever talk. Costs one short extra question per turn.",
+         "bool", None, None, None, False),
         ("offers_per_pact", "Politics", "Offers per pact",
          "How many pact offers one player can make about the same pact in one turn.",
          "int", 1, 20, None, False),

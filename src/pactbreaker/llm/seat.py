@@ -69,6 +69,7 @@ class LlmSeat:
         self.last_diary: str = ""
         self.last_reply: Reply | None = None
         self.last_attempts: int = 0
+        self._talk_turn: int | None = None  # the turn in which it was last asked whether it wants to talk
         self.last_mistakes: list[str] = []  # why answers of the last decide() did not count
 
     def decide(self, game: Game, seat: int, waiting: dict, error: str | None = None,
@@ -88,6 +89,13 @@ class LlmSeat:
             facts = dict(facts)
             view.setdefault("waiting", waiting)
             facts.setdefault("waiting", waiting)
+        said_no = ""  # thinking of "nothing to say", kept in front of the thinking of the turn itself
+        if kind == "turn" and error is None and self._asks_to_talk(game):
+            talk = self._ask_to_talk(view, facts, on_text, on_thinking)  # offline: asked again later
+            self._talk_turn = game.state.turn_no
+            if talk:
+                return talk
+            said_no = self.last_thinking
         expected_id = waiting.get("id") if isinstance(waiting, dict) and isinstance(waiting.get("id"), int) else None
         attempts = 1 if error is not None else 2
         attempt_error: str | None = error
@@ -101,7 +109,7 @@ class LlmSeat:
                 self.last_attempts += 1
                 reply = self.model.ask(messages, self.time_limit, on_text, on_thinking)
                 self.last_reply = reply
-                self.last_thinking = reply.thinking
+                self.last_thinking = f"{said_no}\n\n{reply.thinking}" if said_no else reply.thinking
                 actions, diary_line = parse(reply.text, kind)
             except BadAnswer as exc:
                 attempt_error = exc.reason
@@ -137,3 +145,30 @@ class LlmSeat:
             self.diary.append(diary_line)
             return actions
         return None
+
+    def _asks_to_talk(self, game: Game) -> bool:
+        """Once per turn, before anything was said, and only while there is talk left."""
+        turn, limit = game.state.turn, getattr(self.settings, "messages_per_turn", 0)
+        return (bool(getattr(self.settings, "talk_question", False)) and limit > 0 and turn.messages == 0
+                and self._talk_turn != game.state.turn_no)
+
+    def _ask_to_talk(self, view: dict, facts: dict, on_text: Any, on_thinking: Any) -> list[dict]:
+        """One short question, never repeated: a bad or late answer only means that nothing is said now."""
+        try:
+            reply = self.model.ask([
+                {"role": "system", "content": instructions(self.settings, self.personality)},
+                {"role": "user", "content": request(view, facts, "talk", self.diary)},
+            ], self.time_limit, on_text, on_thinking)
+            self.last_reply, self.last_thinking = reply, reply.thinking
+            actions, diary_line = parse(reply.text, "talk")
+        except BadAnswer as exc:
+            self.last_mistakes.append(f"talk: {exc.reason}")
+            return []
+        except (TooSlow, Refused) as exc:
+            self.last_mistakes.append(f"talk: {type(exc).__name__}: {exc}")
+            return []
+        if actions:
+            self.last_diary = diary_line
+            self.diary.append(diary_line)
+            self.last_attempts = 1
+        return actions  # none: the turn itself is asked next, and that is no retry

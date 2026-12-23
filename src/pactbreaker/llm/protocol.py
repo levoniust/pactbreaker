@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-KINDS = ("placement", "turn", "attack", "move", "reply", "answer")
+KINDS = ("placement", "talk", "turn", "attack", "move", "reply", "answer")
 
 MAX_ID = 1_000_000
 MAX_COUNT = 1_000_000
@@ -333,11 +333,11 @@ def _from_actions(value: Any, kind: str, diary: str) -> tuple[list[dict], str]:
             _check_keys(item, {"type"}, {"type"}, f"actions[{i}]")
             actions.append({"type": "end_turn"})
         elif atype == "message":
-            if kind not in ("turn", "attack", "move"):
+            if kind not in ("talk", "turn", "attack", "move"):
                 raise BadAnswer(f"action type 'message' is not allowed for kind {kind!r}")
             actions.append(_message({k: v for k, v in item.items() if k != "type"}))
         elif atype == "offer":
-            if kind not in ("turn", "attack", "move"):
+            if kind not in ("talk", "turn", "attack", "move"):
                 raise BadAnswer(f"action type 'offer' is not allowed for kind {kind!r}")
             actions.append(_offer({k: v for k, v in item.items() if k != "type"}))
         elif atype == "reply":
@@ -352,6 +352,8 @@ def _from_actions(value: Any, kind: str, diary: str) -> tuple[list[dict], str]:
             raise BadAnswer(f"unknown action type {atype!r}")
     # Shape rules for the list as a whole.
     types = [a["type"] for a in actions]
+    if kind == "talk" and len(types) > 1:
+        raise BadAnswer("talk answer must contain at most one message or offer")
     if kind == "placement" and types != ["place"]:
         raise BadAnswer("placement answer must contain exactly one 'place' action")
     if kind == "turn" and (types.count("place") > 1 or types.count("message") + types.count("offer") > 1
@@ -416,7 +418,7 @@ def _from_direct(data: dict, kind: str, diary: str) -> tuple[list[dict], str]:
             raise BadAnswer(f"action type 'answer' is not allowed for kind {kind!r}")
         return [_answer_action(sub, "answer")], diary
     if atype in ("message", "offer"):
-        if kind not in ("turn", "attack", "move"):
+        if kind not in ("talk", "turn", "attack", "move"):
             raise BadAnswer(f"a lone {atype!r} is not a complete answer for kind {kind!r}")
         bare = {k: v for k, v in sub.items() if k != "type"}
         return [_message(bare) if atype == "message" else _offer(bare)], diary
@@ -432,6 +434,9 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
         return _from_actions(data["actions"], kind, diary)
     if "type" in data:
         return _from_direct(data, kind, diary)
+    if kind == "talk":
+        _check_keys(data, {"diary", "message", "offer"}, {"diary"}, "answer")
+        return _optional_talk({k: v for k, v in data.items() if v is not None}), diary  # [] = nothing to say
     if kind == "placement":
         _check_keys(data, {"diary", "placements"}, {"diary", "placements"}, "answer")
         return [{"type": "place", "placements": _placements(data["placements"])}], diary
@@ -874,6 +879,14 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
                  "Every placement must be on a territory you own and the counts must add up to the armies due."],
                 '{"diary": "Where I place my starting armies and why.", '
                 '"placements": [{"territory": 0, "armies": 2}, {"territory": 1, "armies": 1}]}')
+    if kind == "talk":
+        return ("Your turn begins. Before you place armies: do you want to say something to one player or to "
+                "everybody" + (", or offer a pact?" if pacts_on else "?"),
+                [f'Use {talk}. Or use "message": null when you do not want to talk now. You place armies, attack and '
+                 "move afterwards in any case, and can still talk then."]
+                + _pact_format(settings, table) + _offer_examples(settings, table),
+                '{"diary": "What I want from the others and why.", "message": {"to": <seat or "all">, "text": "..."}}\n'
+                'or, to say nothing now: {"diary": "Why not.", "message": null}')
     if kind == "turn":
         desc = [f'Use "placements" as in placement, and/or {talk}. You may send a message or offer '
                 'without "placements" to negotiate before placing. After a message or offer the game '
@@ -1252,7 +1265,7 @@ def _top_lines(view: dict, facts: dict, kind: str) -> list[str]:
 def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     """The seat's own lands and its armies due, in the task itself: small models miss them inside the facts."""
     me = view.get("seat")
-    if kind not in ("placement", "turn", "attack", "move") or not _is_int(me):
+    if kind not in ("placement", "talk", "turn", "attack", "move") or not _is_int(me):
         return []
     own = [t for t in _world_and_territories(view)[2] if t.get("owner") == me and _is_int(t.get("id"))]
     if not own:
@@ -1260,7 +1273,7 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     ids = ", ".join(str(t["id"]) for t in own)
     if kind == "attack":
         return [f"You own these territories, attack only from them and never into them: {ids}."]
-    if kind == "move":
+    if kind in ("move", "talk"):
         return [f"You own these territories: {ids}."]
     due = _dict(facts).get("armies_due")
     lines = [f"You own these territories and can place armies only there: {ids}."]
@@ -1271,7 +1284,7 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
 
 
 def _messages_left(view: dict, kind: str) -> list[str]:
-    if kind not in ("turn", "attack", "move") or not _is_int(view.get("seat")):
+    if kind not in ("talk", "turn", "attack", "move") or not _is_int(view.get("seat")):
         return []
     turn = _dict(view.get("turn"))
     if turn.get("seat") != view.get("seat"):

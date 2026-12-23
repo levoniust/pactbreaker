@@ -162,6 +162,9 @@ turn. (You do not have to move — you can end your turn right there, at the att
 **On your own turn you can talk at any moment.** Before an attack, as a threat, or afterwards to calm things down. Both private
 messages and offers use your message budget (6 per turn, at most 1 public).
 
+An AI player is asked once at the start of each of its turns whether it wants to say or offer something first; it may say no. Without
+that question AIs hardly ever talk. The setting *Ask LLMs to talk* (`talk_question`) switches it off.
+
 **The turn ends.** At the end of your turn, the game checks your Black Death loss (see below), collects staked
 armies (see *Where the armies go*), checks your pacts, and moves to the next player.
 

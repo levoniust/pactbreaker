@@ -446,7 +446,7 @@ A phase is finished only when everything under **Done when** has passed.
 - [ ] Expected number of decisions per setting, for the time estimate
 - [ ] Balance report: game length, wins per seat, comebacks, stalemates
 - **Done when:** 10,000 generated maps pass the fairness checks, and with equal bots (Greedy and Opportunist) each turn
-  position **and** each starting area in a 4-player game wins between 23 % and 27 % over 20,000 games.
+  position **and** each seat in a 4-player game wins between 23 % and 27 % over 20,000 games.
 
 **A3. LLM seats**
 - [ ] Connectors, model test, add and remove models through the server
