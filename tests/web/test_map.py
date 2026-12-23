@@ -94,7 +94,7 @@ def open_map(browser):
                 self._send(200, "application/json", json.dumps(fixture["world"]).encode())
             elif path == "/board.json":
                 self._send(200, "application/json", json.dumps(fixture["board"]).encode())
-            elif path in ("/js/map.js", "/js/themes.js"):
+            elif path in ("/js/map.js", "/js/themes.js", "/js/board.js"):
                 self._send(200, "text/javascript", (WEB / path.lstrip("/")).read_bytes())
             elif path == "/css/map.css":
                 self._send(200, "text/css", (WEB / "css" / "map.css").read_bytes())

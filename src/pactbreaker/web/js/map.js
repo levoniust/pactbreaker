@@ -1,6 +1,8 @@
+import { MARKS } from "./board.js";
 import { resolveTheme } from "./themes.js";
 
-export const MARKS = ["●", "◆", "▲", "■", "★", "✦"];
+export { MARKS };
+
 export const MIN_ZOOM = 1;
 export const MAX_ZOOM = 8;
 

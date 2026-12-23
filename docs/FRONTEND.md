@@ -91,7 +91,7 @@ A game's status can also be `stopped` (nobody works on it): `goOn(id)`, or `open
 
 ## js/board.js (pure, tested without a page)
 ```js
-export function boardFromView(view)               // {seats:[{seat,name,alive,mark}], owner:[], armies:[], reserved:[], round, turn, phase, pacts:Map, world, winner, lastNo}
+export function boardFromView(view)               // also exports MARKS; turn = the seat whose turn it is; {seats:[{seat,name,alive,mark}], owner:[], armies:[], reserved:[], round, turn, phase, pacts:Map, world, winner, lastNo}
 export function apply(board, event)               // new board (the old one is unchanged) after one event of CONTRACTS.md; unknown events only move lastNo
 export function boardAt(world, events, no)        // state right after event number no, from game_started on
 export function describe(event, board, themeNames)// one plain sentence: "Red took Rebgan from Blue (lost 2, beat 3)."; "" when not worth a line

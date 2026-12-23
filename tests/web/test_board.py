@@ -29,7 +29,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from pactbreaker import bots as bots_mod
 from pactbreaker import dice as dice_mod
@@ -324,7 +323,7 @@ function runUnit() {
       signed_round: 1, last_round: 4, status: "active", broken_by: null }],
     events: [{ no: 7, type: "turn_started", round: 2, seat: 0, data: {} }] });
   check("boardFromView seats", base.seats, [
-    { seat: 0, name: "Seat 0", alive: true, mark: "A" }, { seat: 1, name: "Seat 1", alive: true, mark: "B" }]);
+    { seat: 0, name: "Seat 0", alive: true, mark: "●" }, { seat: 1, name: "Seat 1", alive: true, mark: "◆" }]);
   check("boardFromView reserved", base.reserved, [1, 0, 0]);
   check("boardFromView lastNo", base.lastNo, 7);
   check("boardFromView phase", base.phase, "attack");
@@ -332,43 +331,43 @@ function runUnit() {
   check("boardFromView pact", base.pacts.get(0).last_round, 4);
   const ev = (type, data, extra) => ({ no: 8, round: 2, turn_no: 3, seat: 0, type, visible_to: null, data, ...extra });
   check("describe game_started", describe(ev("game_started", { names: ["a", "b", "c", "d"], owner: [], armies: [] }), base, themes), "The game begins with 4 players.");
-  check("describe turn_started", describe(ev("turn_started", { armies_due: 3, best_chance: 0.5 }), base, themes), "Red starts a turn in round 2.");
+  check("describe turn_started", describe(ev("turn_started", { armies_due: 3, best_chance: 0.5 }), base, themes), "Red is on turn (round 2).");
   check("describe placed one", describe(ev("placed", { placements: [{ territory: 1, armies: 1 }] }), base, themes), "Red places 1 army on Kest.");
   check("describe placed two", describe(ev("placed", { placements: [{ territory: 1, armies: 2 }] }), base, themes), "Red places 2 armies on Kest.");
   check("describe placed many", describe(ev("placed", { placements: [{ territory: 0, armies: 1 }, { territory: 1, armies: 2 }] }), base, themes), "Red places 3 armies on 2 lands.");
-  check("describe attack_started", describe(ev("attack_started", { from: 1, to: 0, attacker: 0, defender: 1, armies: 4, defenders: 3 }), base, themes), "Red attacks Rebgan from Kest against Blue.");
+  check("describe attack_started", describe(ev("attack_started", { from: 1, to: 0, attacker: 0, defender: 1, armies: 4, defenders: 3 }), base, themes), "");
   check("describe roll", describe(ev("roll", { from: 1, to: 0, attack: [6], defend: [5], attack_loss: 0, defend_loss: 1, position: 0 }), base, themes), "");
-  check("describe conquered", describe(ev("conquered", { from: 1, to: 0, armies: 1, previous_owner: 1 }), base, themes), "Red took Rebgan from Blue, moving 1 army in.");
-  check("describe conquered two", describe(ev("conquered", { from: 1, to: 0, armies: 2, previous_owner: null }), base, themes), "Red took Rebgan from empty land, moving 2 armies in.");
-  check("describe attack_ended captured", describe(ev("attack_ended", { from: 1, to: 0, lost: 2, killed: 3, captured: true }), base, themes), "Red took Rebgan from Blue (lost 2, beat 3).");
+  check("describe conquered", describe(ev("conquered", { from: 1, to: 0, armies: 1, previous_owner: 1 }), base, themes), "Red took Rebgan from Blue.");
+  check("describe conquered two", describe(ev("conquered", { from: 1, to: 0, armies: 2, previous_owner: null }), base, themes), "Red walked into empty Rebgan.");
+  check("describe attack_ended captured", describe(ev("attack_ended", { from: 1, to: 0, lost: 2, killed: 3, captured: true }), base, themes), "");
   check("describe attack_ended lost", describe(ev("attack_ended", { from: 1, to: 0, lost: 1, killed: 0, captured: false }), base, themes), "Red attacked Rebgan and did not take it (lost 1, beat 0).");
   check("describe moved one", describe(ev("moved", { from: 1, to: 2, armies: 1 }), base, themes), "Red moves 1 army from Kest to Omar.");
   check("describe moved two", describe(ev("moved", { from: 1, to: 2, armies: 2 }), base, themes), "Red moves 2 armies from Kest to Omar.");
   check("describe talked", describe(ev("talked", { from: 0, to: 1 }), base, themes), "Red talked privately with Blue.");
   check("describe message all", describe(ev("message", { id: 1, from: 0, to: "all", text: "Hello." }), base, themes), 'Red messaged everyone: "Hello.".');
   check("describe reply", describe(ev("reply", { id: 1, from: 1, to: 0, text: "Hi back." }), base, themes), 'Blue replied to Red: "Hi back.".');
-  check("describe reply silence", describe(ev("reply", { id: 1, from: 1, to: 0, text: null }), base, themes), "Blue did not reply to Red.");
-  check("describe offer", describe(ev("offer", { id: 2, from: 0, to: 1, terms: { kind: "shared_border" }, text: null }), base, themes), "Red offered a shared border pact to Blue.");
+  check("describe reply silence", describe(ev("reply", { id: 1, from: 1, to: 0, text: null }), base, themes), "Blue stayed silent towards Red.");
+  check("describe offer", describe(ev("offer", { id: 2, from: 0, to: 1, terms: { kind: "shared_border" }, text: null }), base, themes), "Red offered Blue a shared border pact.");
   check("describe answer accept", describe(ev("answer", { id: 2, from: 1, to: 0, answer: "accept", text: null }), base, themes), "Blue accepted Red's offer.");
   check("describe answer refuse", describe(ev("answer", { id: 2, from: 1, to: 0, answer: "refuse", text: null }), base, themes), "Blue refused Red's offer.");
   check("describe answer counter", describe(ev("answer", { id: 2, from: 1, to: 0, answer: "counter", text: null }), base, themes), "Blue made a counter-offer to Red.");
   check("describe pact_signed", describe(ev("pact_signed", { pact_id: 2, a: 0, b: 1, terms: { kind: "ceasefire", secret: true } }), base, themes), "Red and Blue signed a secret ceasefire pact.");
-  check("describe pact_conflict", describe(ev("pact_conflict", { pact_ids: [0, 2] }), base, themes), "Red has a pact that conflicts with a new one.");
-  check("describe armies_left one", describe(ev("armies_left", { seat: 0, territories: [[1, 1]] }), base, themes), "Red left 1 army off the board.");
-  check("describe armies_left two", describe(ev("armies_left", { seat: 0, territories: [[1, 2]] }), base, themes), "Red left 2 armies off the board.");
+  check("describe pact_conflict", describe(ev("pact_conflict", { pact_ids: [0, 2] }), base, themes), "Red now has two pacts that contradict each other.");
+  check("describe armies_left one", describe(ev("armies_left", { seat: 0, territories: [[1, 1]] }), base, themes), "Red took 1 army off the map.");
+  check("describe armies_left two", describe(ev("armies_left", { seat: 0, territories: [[1, 2]] }), base, themes), "Red took 2 armies off the map.");
   check("describe pact_broken", describe(ev("pact_broken", { pact_id: 0, by: 0, victim: 1, terms: { kind: "ceasefire" }, why: "attack" }), base, themes), "Red broke a ceasefire pact with Blue by attacking.");
   check("describe pact_ended", describe(ev("pact_ended", { pact_id: 0, reason: "time", kept: [0, 1] }), base, themes), "Red and Blue's ceasefire pact ended: time ran out.");
   check("describe black_death one", describe(ev("black_death", { seat: 1, loss: 1, territories: [[0, 1]], emptied: [] }), base, themes), "Blue loses 1 army to the Black Death.");
   check("describe final_plague", describe(ev("final_plague", { round: 9, losses: { 0: 2, 1: 1 }, territories: [[0, 1], [1, 2]], emptied: [] }), base, themes), "The Final Plague takes 3 armies in round 9.");
-  check("describe eliminated", describe(ev("eliminated", { seat: 1, by: 0, rank: 2 }), base, themes), "Blue is eliminated by Red.");
-  check("describe fallback", describe(ev("fallback", { seat: 0, reason: "quiet" }), base, themes), "Red falls back.");
+  check("describe eliminated", describe(ev("eliminated", { seat: 1, by: 0, rank: 2 }), base, themes), "Blue was knocked out by Red.");
+  check("describe fallback", describe(ev("fallback", { seat: 0, reason: "quiet" }), base, themes), "Red gave no usable answer, so the game played a safe move.");
   check("describe turn_ended", describe(ev("turn_ended", { idle: false, idle_streak: 0, next_loss: 2 }), base, themes), "");
   check("describe round_ended", describe(ev("round_ended", { round: 2 }), base, themes), "Round 2 ends.");
   check("describe game_over", describe(ev("game_over", { winner: 0, ranking: [0, 1], reason: "last_standing" }), base, themes), "Red wins the game.");
   check("describe dice_revealed", describe(ev("dice_revealed", { key: "x", fingerprint: "y" }), base, themes), "");
   check("describe dice_changed", describe(ev("dice_changed", { fingerprint: "z" }), base, themes), "The dice change in this copy.");
   check("describe unknown", describe(ev("mystery", {}), base, themes), "");
-  check("describe null board", describe(ev("moved", { from: 1, to: 2, armies: 1 }), null, themes), "Red moves 1 army from Territory 1 to Territory 2.");
+  check("describe null board", describe(ev("moved", { from: 1, to: 2, armies: 1 }), null, themes), "Red moves 1 army from Land 2 to Land 3.");
   for (const type of ["conquered", "pact_signed", "pact_broken", "eliminated", "black_death", "final_plague", "game_over", "message", "reply", "offer", "answer", "talked"]) {
     check("important true " + type, important({ type }), true);
   }
@@ -431,7 +430,7 @@ function runUnit() {
   check("boardFromView lastNo fallback", messy.lastNo, 42);
   check("boardFromView pact_id key", messy.pacts.get(9).a, 0);
   check("boardFromView missing reserved", messy.reserved, [0, 0]);
-  check("describe object themeNames", describe({ type: "moved", seat: 0, data: { from: 0, to: 1, armies: 1 } }, null, { 0: "Red" }), "Red moves 1 army from Territory 0 to Territory 1.");
+  check("describe object themeNames", describe({ type: "moved", seat: 0, data: { from: 0, to: 1, armies: 1 } }, null, { 0: "Red" }), "Red moves 1 army from Land 1 to Land 2.");
   check("describe null", describe(null), "");
   check("describe no data", describe({ type: "moved" }), "Someone moves 0 armies from a land to a land.");
   window.__result = { failures: failures.slice(0, 30), failureCount: failures.length };
@@ -513,11 +512,11 @@ def server(game_data):
     thread.join(timeout=5)
 
 
-def _run_driver(server, query):
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+@pytest.fixture
+def run_driver(browser, server):
+    def run(query):
+        page = browser.new_page()
         try:
-            page = browser.new_page()
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(server + "/?" + query)
@@ -526,7 +525,8 @@ def _run_driver(server, query):
             assert not errors, errors
             return result
         finally:
-            browser.close()
+            page.close()
+    return run
 
 
 def test_thirty_games_cover_required_kinds(game_data):
@@ -546,20 +546,20 @@ def test_thirty_games_cover_required_kinds(game_data):
     assert all(game["snapshots"] for game in payload["games"])
 
 
-def test_describe_important_and_edge_cases(server):
-    result = _run_driver(server, "mode=unit")
+def test_describe_important_and_edge_cases(run_driver):
+    result = run_driver("mode=unit")
     assert result["failureCount"] == 0, result["failures"]
 
 
 @pytest.mark.parametrize("start", range(0, 30, 5))
-def test_real_games_every_group(server, start):
-    result = _run_driver(server, f"games={','.join(str(i) for i in range(start, start + 5))}&board_at_every=10")
+def test_real_games_every_group(run_driver, start):
+    result = run_driver(f"games={','.join(str(i) for i in range(start, start + 5))}&board_at_every=10")
     assert result["failureCount"] == 0, result["failures"]
     assert result["groups"] > 0
     assert result["viewReservedBad"] == 0
 
 
-def test_board_at_every_group_for_small_games(server):
-    result = _run_driver(server, "games=0,1&board_at_every=1")
+def test_board_at_every_group_for_small_games(run_driver):
+    result = run_driver("games=0,1&board_at_every=1")
     assert result["failureCount"] == 0, result["failures"]
     assert result["groups"] > 0

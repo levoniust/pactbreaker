@@ -20,11 +20,10 @@ function clone(value) {
   return value;
 }
 
+export const MARKS = ["●", "◆", "▲", "■", "★", "✦"]; // the seat's sign everywhere: map, chat, lists
+
 function markFor(seat) {
-  if (isInt(seat) && seat >= 0 && seat < 26) {
-    return String.fromCharCode(65 + seat);
-  }
-  return `P${isInt(seat) ? seat + 1 : "?"}`;
+  return isInt(seat) && seat >= 0 ? MARKS[seat % MARKS.length] : "?";
 }
 
 function emptyBoard(world) {
@@ -91,7 +90,7 @@ function seatName(board, seat, themeNames) {
       return found.name;
     }
   }
-  return isInt(seat) ? `Seat ${seat}` : "Someone";
+  return isInt(seat) ? `Player ${seat + 1}` : "Someone";
 }
 
 function territoryName(board, id) {
@@ -101,7 +100,7 @@ function territoryName(board, id) {
       return found.name;
     }
   }
-  return isInt(id) ? `Territory ${id}` : "a land";
+  return isInt(id) ? `Land ${id + 1}` : "a land";
 }
 
 function armiesWord(count) {
@@ -155,7 +154,7 @@ export function boardFromView(view) {
     .filter((entry) => isPlainObject(entry) && isInt(entry.seat))
     .map((entry) => ({
       seat: entry.seat,
-      name: typeof entry.name === "string" && entry.name ? entry.name : `Seat ${entry.seat}`,
+      name: typeof entry.name === "string" && entry.name ? entry.name : `Player ${entry.seat + 1}`,
       alive: entry.alive === undefined ? true : Boolean(entry.alive),
       mark: markFor(entry.seat),
     }))
@@ -244,7 +243,7 @@ export function apply(board, event) {
       next.seats = Array.isArray(data.names)
         ? data.names.map((name, seat) => ({
             seat,
-            name: typeof name === "string" && name ? name : `Seat ${seat}`,
+            name: typeof name === "string" && name ? name : `Player ${seat + 1}`,
             alive: true,
             mark: markFor(seat),
           }))
@@ -459,7 +458,7 @@ function reasonWord(reason) {
     return "only two players were left";
   }
   if (reason === "eliminated") {
-    return "a player was eliminated";
+    return "a player was knocked out";
   }
   return typeof reason === "string" && reason ? reason : "it ended";
 }
@@ -479,7 +478,7 @@ export function describe(event, board, themeNames) {
       return count ? `The game begins with ${count} players.` : "The game begins.";
     }
     case "turn_started":
-      return `${name(event.seat)} starts a turn in round ${isInt(event.round) ? event.round : 1}.`;
+      return `${name(event.seat)} is on turn (round ${isInt(event.round) ? event.round : 1}).`;
     case "placed": {
       const placements = Array.isArray(data.placements) ? data.placements : [];
       const total = placements.reduce(
@@ -494,26 +493,18 @@ export function describe(event, board, themeNames) {
       }
       return `${name(event.seat)} places ${armiesWord(total)} on ${placements.length} lands.`;
     }
-    case "attack_started": {
-      const defender = isInt(data.defender) ? name(data.defender) : "empty land";
-      return `${name(isInt(data.attacker) ? data.attacker : event.seat)} attacks ${land(data.to)} from ${land(data.from)} against ${defender}.`;
-    }
+    case "attack_started": // the end of the attack tells it all
+      return "";
     case "roll":
       return "";
     case "conquered": {
       const from = data.previous_owner === null || data.previous_owner === undefined ? "empty land" : name(data.previous_owner);
-      return `${name(event.seat)} took ${land(data.to)} from ${from}, moving ${armiesWord(isInt(data.armies) ? data.armies : 0)} in.`;
+      return from === "empty land" ? `${name(event.seat)} walked into empty ${land(data.to)}.` : `${name(event.seat)} took ${land(data.to)} from ${from}.`;
     }
     case "attack_ended": {
       const lost = isInt(data.lost) ? data.lost : 0;
       const killed = isInt(data.killed) ? data.killed : 0;
-      if (data.captured) {
-        const owner = isInt(data.to) && Array.isArray(safeBoard?.owner) ? safeBoard.owner[data.to] : null;
-        if (isInt(owner) && owner !== event.seat) {
-          return `${name(event.seat)} took ${land(data.to)} from ${name(owner)} (lost ${lost}, beat ${killed}).`;
-        }
-        return `${name(event.seat)} took ${land(data.to)} (lost ${lost}, beat ${killed}).`;
-      }
+      if (data.captured) return ""; // "conquered" has said it
       return `${name(event.seat)} attacked ${land(data.to)} and did not take it (lost ${lost}, beat ${killed}).`;
     }
     case "moved": {
@@ -532,10 +523,10 @@ export function describe(event, board, themeNames) {
       if (typeof data.text === "string" && data.text) {
         return `${name(data.from)} replied to ${name(data.to)}: "${data.text}".`;
       }
-      return `${name(data.from)} did not reply to ${name(data.to)}.`;
+      return `${name(data.from)} stayed silent towards ${name(data.to)}.`;
     }
     case "offer":
-      return `${name(data.from)} offered a ${kindWord(data.terms)} pact to ${name(data.to)}.`;
+      return `${name(data.from)} offered ${name(data.to)} a ${kindWord(data.terms)} pact.`;
     case "answer": {
       if (data.answer === "accept") {
         return `${name(data.from)} accepted ${name(data.to)}'s offer.`;
@@ -553,10 +544,10 @@ export function describe(event, board, themeNames) {
       return `${name(data.a)} and ${name(data.b)} signed a ${secret}${kindWord(data.terms)} pact.`;
     }
     case "pact_conflict":
-      return `${name(event.seat)} has a pact that conflicts with a new one.`;
+      return `${name(event.seat)} now has two pacts that contradict each other.`;
     case "armies_left": {
       const total = territoryPairs(data.territories).reduce((sum, pair) => sum + pair[1], 0);
-      return `${name(isInt(data.seat) ? data.seat : event.seat)} left ${armiesWord(total)} off the board.`;
+      return `${name(isInt(data.seat) ? data.seat : event.seat)} took ${armiesWord(total)} off the map.`;
     }
     case "pact_broken": {
       const why = data.why === "attack" ? " by attacking" : data.why === "shared_border" ? " over a shared border" : data.why === "joint_target" ? " without trying against the target" : "";
@@ -580,12 +571,12 @@ export function describe(event, board, themeNames) {
     }
     case "eliminated": {
       if (isInt(data.by)) {
-        return `${name(data.seat)} is eliminated by ${name(data.by)}.`;
+        return `${name(data.seat)} was knocked out by ${name(data.by)}.`;
       }
-      return `${name(data.seat)} is eliminated.`;
+      return `${name(data.seat)} is out of the game.`;
     }
     case "fallback":
-      return `${name(isInt(data.seat) ? data.seat : event.seat)} falls back.`;
+      return `${name(isInt(data.seat) ? data.seat : event.seat)} gave no usable answer, so the game played a safe move.`;
     case "turn_ended":
       return "";
     case "round_ended":
