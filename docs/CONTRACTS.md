@@ -262,6 +262,12 @@ A save file is foreign data: it never names classes or modules, only `Game` and 
 The store is used by several threads at once. Snapshots hold the state without `events` (the chain has them), so a save grows
 in line with the length of the game. A running game's export contains the dice key: only for the admin or host.
 
+Integrity: every snapshot carries a `sha256` over (its event's hash, the state text, the dice text) and the game `meta` its own
+`sha256`, both written in the same transaction as their data; `load`/`import_`/`export` re-check every present hash
+(`snapshot_edited`/`meta_edited`), and the stored dice key must hash to the fingerprint the last `game_started`/`dice_changed`
+promised (`dice_edited`). Saves from before these columns existed have no hash and are accepted, never rejected. The digests are
+unkeyed: they stop an edit by hand, not somebody who recomputes them.
+
 Server and saves:
 - `counted`, `recorded`, `cheat`, `open_minds`, `seats` in meta are written with `set_meta` the moment they change, so a restart never
   makes a cheated game count or puts a game on the scoreboard twice. An imported game is never counted.

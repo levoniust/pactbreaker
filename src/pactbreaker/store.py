@@ -55,7 +55,8 @@ GENESIS = "pactbreaker-save-v2"
 _SCHEMA = (
     """CREATE TABLE IF NOT EXISTS games (
         id TEXT PRIMARY KEY,
-        meta TEXT NOT NULL
+        meta TEXT NOT NULL,
+        meta_hash TEXT
     )""",
     """CREATE TABLE IF NOT EXISTS events (
         game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
@@ -69,6 +70,7 @@ _SCHEMA = (
         event_no INTEGER NOT NULL,
         state TEXT NOT NULL,
         dice TEXT NOT NULL,
+        hash TEXT,
         PRIMARY KEY (game_id, event_no)
     )""",
     """CREATE TABLE IF NOT EXISTS thoughts (
@@ -84,7 +86,7 @@ _MAX_DEPTH = 100
 _MAX_STRING = 1_000_000
 _MAX_NUMBER = 10**18
 _MAX_DOC_BYTES = 16 * 1024 * 1024
-_KNOWN_TOP_KEYS = {"format", "version", "meta", "events", "snapshots", "thoughts"}
+_KNOWN_TOP_KEYS = {"format", "version", "meta", "meta_hash", "events", "snapshots", "thoughts"}
 
 
 class SaveError(Exception):
@@ -222,6 +224,44 @@ def _hash_event(prev: str, no: int, data: str) -> str:
     return h.hexdigest()
 
 
+def _snapshot_hash(event_hash: str, state_text: str, dice_text: str) -> str:
+    """SHA-256 over the event hash this snapshot sits on, the exact state text, the exact
+    dice text (NUL-separated). Stops a hand edit of a snapshot; not a keyed MAC, so it
+    cannot stop someone who recomputes it (the dice fingerprint check is the backstop)."""
+    h = hashlib.sha256()
+    h.update(event_hash.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(state_text.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(dice_text.encode("utf-8"))
+    return h.hexdigest()
+
+
+def _meta_hash(meta_text: str) -> str:
+    """SHA-256 over the exact meta text."""
+    return hashlib.sha256(meta_text.encode("utf-8")).hexdigest()
+
+
+def _check_dice_fingerprint(events: list[dict], dice: Any) -> None:
+    """The stored dice key must hash to the fingerprint the events promised (the last
+    `game_started` or `dice_changed`). Scripted dice (no key) and saves that promised no
+    fingerprint are skipped. Independent of the snapshot hash: it also catches an edited
+    key in an older save that has no snapshot hash."""
+    if not hasattr(dice, "key"):
+        return
+    promised = None
+    for ev in reversed(events):
+        if ev.get("type") in ("game_started", "dice_changed"):
+            promised = (ev.get("data") or {}).get("fingerprint")
+            break
+    if not promised or promised == "scripted":
+        return
+    if hashlib.sha256(dice.key).hexdigest() != promised:
+        raise SaveError(
+            "dice_edited", "the dice key does not match the fingerprint promised in the events"
+        )
+
+
 def _dice_record(dice: Any) -> dict[str, Any]:
     """Describe the dice so a later load can rebuild it."""
     if isinstance(dice, SecretDice):
@@ -355,11 +395,26 @@ class Store:
             self._conn.execute("DROP TABLE games_old")
         for stmt in _SCHEMA:
             self._conn.execute(stmt)
+        # older databases lack the integrity columns; add them so every new write can
+        # store a hash. Rows left without one are older saves: accepted, never rejected.
+        self._add_column_if_missing("games", "meta_hash", "TEXT")
+        self._add_column_if_missing("snapshots", "hash", "TEXT")
+
+    def _add_column_if_missing(self, table: str, column: str, decl: str) -> None:
+        cols = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+        if column in cols:
+            return
+        try:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        except sqlite3.OperationalError as exc:
+            # two processes opening at once: the loser sees the column appear first
+            if "duplicate column" not in str(exc).lower():
+                raise
 
     def _games_row(self, game_id: Any):
         if not isinstance(game_id, str):
             raise TypeError("game_id must be a string")
-        row = self._conn.execute("SELECT id, meta FROM games WHERE id = ?", (game_id,)).fetchone()
+        row = self._conn.execute("SELECT id, meta, meta_hash FROM games WHERE id = ?", (game_id,)).fetchone()
         if row is None:
             raise SaveError("unknown_game", f"no save with id {game_id!r}")
         return row
@@ -370,15 +425,18 @@ class Store:
         ).fetchone()
 
     def _verify(self, game_id: str):
-        """Re-verify the hash chain of one save.
+        """Re-verify the hash chain and the integrity hashes of one save.
 
-        Returns (meta, events, snapshots): `events` is a list of (no, data_text, hash)
-        in chain order, `snapshots` a list of (event_no, state_text, dice_text) sorted
-        by event_no. Raises SaveError for a damaged or unreadable save.
+        Returns (meta, meta_hash, events, snapshots): `events` is a list of
+        (no, data_text, hash) in chain order, `snapshots` a list of
+        (event_no, state_text, dice_text, hash) sorted by event_no. A snapshot or meta
+        hash of None marks an older save: it is accepted, not rejected. Raises SaveError
+        for a damaged, edited or unreadable save.
         """
         row = self._games_row(game_id)
+        meta_text, meta_hash = row[1], row[2]
         try:
-            meta = json.loads(row[1])
+            meta = json.loads(meta_text)
         except json.JSONDecodeError as exc:
             raise SaveError("bad_meta", f"save {game_id!r} has unreadable meta") from exc
         if not isinstance(meta, dict):
@@ -387,6 +445,8 @@ class Store:
             _check_json(meta, "meta")
         except (TypeError, ValueError) as exc:
             raise SaveError("bad_meta", f"save {game_id!r} has unreadable meta: {exc}") from exc
+        if meta_hash is not None and _meta_hash(meta_text) != meta_hash:
+            raise SaveError("meta_edited", f"save {game_id!r} meta does not match its stored hash")
         events = self._conn.execute(
             "SELECT no, data, hash FROM events WHERE game_id = ? ORDER BY no", (game_id,)
         ).fetchall()
@@ -398,12 +458,13 @@ class Store:
             if recomputed != stored_hash:
                 raise SaveError("broken_chain", f"hash mismatch at event {i}")
             prev = recomputed
+        hash_by_no = {no: hash_ for no, _data, hash_ in events}
         snapshots = self._conn.execute(
-            "SELECT event_no, state, dice FROM snapshots WHERE game_id = ? ORDER BY event_no", (game_id,)
+            "SELECT event_no, state, dice, hash FROM snapshots WHERE game_id = ? ORDER BY event_no", (game_id,)
         ).fetchall()
         if not snapshots:
             raise SaveError("snapshot_missing", f"save {game_id!r} has no snapshot")
-        for event_no, _, _ in snapshots:
+        for event_no, _, _, _ in snapshots:
             if not isinstance(event_no, int) or event_no < 0 or event_no > len(events):
                 raise SaveError("snapshot_mismatch", f"snapshot at {event_no} but only {len(events)} events")
         if snapshots[-1][0] != len(events):
@@ -411,15 +472,21 @@ class Store:
                 "snapshot_mismatch",
                 f"latest snapshot is at event {snapshots[-1][0]} but the chain has {len(events)} events",
             )
-        for event_no, state_text, dice_text in snapshots:
+        for event_no, state_text, dice_text, snap_hash in snapshots:
             state = _loads(state_text, "snapshot state")
             _validate_state(state, "snapshot state")
             _loads(dice_text, "dice record")
+            if snap_hash is not None:
+                event_hash = hash_by_no.get(event_no, GENESIS)
+                if _snapshot_hash(event_hash, state_text, dice_text) != snap_hash:
+                    raise SaveError(
+                        "snapshot_edited", f"snapshot at event {event_no} does not match its stored hash"
+                    )
         thoughts_nos = self._conn.execute("SELECT no FROM thoughts WHERE game_id = ?", (game_id,)).fetchall()
         for (t_no,) in thoughts_nos:
             if t_no > len(events):
                 raise SaveError("snapshot_mismatch", f"thought at event {t_no} but only {len(events)} events")
-        return meta, events, snapshots
+        return meta, meta_hash, events, snapshots
 
     def _fill_state(self, latest: dict[str, Any], earliest: dict[str, Any] | None) -> dict[str, Any]:
         """Fill the parts of a later snapshot that were left out of it (world/settings)."""
@@ -477,12 +544,21 @@ class Store:
         if any(not isinstance(ev, dict) for ev in events):
             raise TypeError("game.events must be a list of dicts")
         state_json = _dumps(self._static_state(game.state.to_dict()), "state")
-        dice_rec = _dice_record(dice)
+        # Record the dice the game's events were generated with (``game.dice``), exactly as
+        # ``append`` does, so the snapshot key always matches the fingerprint the events
+        # promise; fall back to the passed ``dice`` only for a game without ``.dice``.
+        game_dice = getattr(game, "dice", None)
+        dice_rec = _dice_record(game_dice if game_dice is not None else dice)
         _check_json(dice_rec, "dice record")
+        meta_text = _dumps(meta, "meta")
+        dice_text = _dumps(dice_rec, "dice record")
         game_id = uuid.uuid4().hex
         with self._conn:
             cur = self._conn.cursor()
-            cur.execute("INSERT INTO games (id, meta) VALUES (?, ?)", (game_id, _dumps(meta, "meta")))
+            cur.execute(
+                "INSERT INTO games (id, meta, meta_hash) VALUES (?, ?, ?)",
+                (game_id, meta_text, _meta_hash(meta_text)),
+            )
             prev = GENESIS
             for i, ev in enumerate(events, start=1):
                 data = _dumps(ev, "event")
@@ -490,8 +566,8 @@ class Store:
                 cur.execute("INSERT INTO events (game_id, no, data, hash) VALUES (?, ?, ?, ?)", (game_id, i, data, hash_))
                 prev = hash_
             cur.execute(
-                "INSERT INTO snapshots (game_id, event_no, state, dice) VALUES (?, ?, ?, ?)",
-                (game_id, len(events), state_json, _dumps(dice_rec, "dice record")),
+                "INSERT INTO snapshots (game_id, event_no, state, dice, hash) VALUES (?, ?, ?, ?, ?)",
+                (game_id, len(events), state_json, dice_text, _snapshot_hash(prev, state_json, dice_text)),
             )
         return game_id
 
@@ -554,10 +630,12 @@ class Store:
                     (game_id, i, data, hash_),
                 )
                 prev = hash_
+            dice_text = _dumps(dice_rec, "dice record")
             cur.execute(
-                """INSERT INTO snapshots (game_id, event_no, state, dice) VALUES (?, ?, ?, ?)
-                   ON CONFLICT(game_id, event_no) DO UPDATE SET state = excluded.state, dice = excluded.dice""",
-                (game_id, new_event_no, state_json, _dumps(dice_rec, "dice record")),
+                """INSERT INTO snapshots (game_id, event_no, state, dice, hash) VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(game_id, event_no) DO UPDATE
+                   SET state = excluded.state, dice = excluded.dice, hash = excluded.hash""",
+                (game_id, new_event_no, state_json, dice_text, _snapshot_hash(prev, state_json, dice_text)),
             )
 
     @_locked
@@ -618,8 +696,10 @@ class Store:
             if not isinstance(meta, dict):
                 raise SaveError("bad_meta", f"save {game_id!r} has non-object meta")
             meta.update(changes)
-            _dumps(meta, "meta")
-            self._conn.execute("UPDATE games SET meta = ? WHERE id = ?", (_dumps(meta, "meta"), game_id))
+            meta_text = _dumps(meta, "meta")
+            self._conn.execute(
+                "UPDATE games SET meta = ?, meta_hash = ? WHERE id = ?", (meta_text, _meta_hash(meta_text), game_id)
+            )
         return meta
 
     @_locked
@@ -657,6 +737,9 @@ class Store:
             _check_json(meta, "meta")
         except (TypeError, ValueError) as exc:
             raise SaveError("bad_save", f"save meta: {exc}") from exc
+        meta_hash = doc.get("meta_hash")
+        if meta_hash is not None and meta_hash != _meta_hash(_dumps(meta, "meta")):
+            raise SaveError("meta_edited", "the save's meta does not match its stored hash")
         meta = dict(meta)
         meta["counted"] = False
         events_in = doc.get("events")
@@ -682,14 +765,16 @@ class Store:
         snapshots_in = doc.get("snapshots")
         if not isinstance(snapshots_in, list) or not snapshots_in:
             raise SaveError("bad_save", "save has no snapshots")
+        hash_by_no = {no: hash_ for no, _data, hash_ in events}
         snapshots = []
         seen_event_nos = set()
         for raw in snapshots_in:
             if not isinstance(raw, dict):
                 raise SaveError("bad_save", "a snapshot is not an object")
-            if set(raw) != {"event_no", "state", "dice"}:
+            if not {"event_no", "state", "dice"} <= set(raw) <= {"event_no", "state", "dice", "hash"}:
                 raise SaveError("bad_save", "a snapshot has unknown keys or is missing one")
             event_no, state, dice = raw.get("event_no"), raw.get("state"), raw.get("dice")
+            doc_hash = raw.get("hash")
             if not isinstance(event_no, int) or isinstance(event_no, bool) or event_no < 0:
                 raise SaveError("bad_save", "a snapshot has a bad event_no")
             if event_no > len(events):
@@ -703,7 +788,12 @@ class Store:
             if isinstance(dice, dict) and dice.get("kind") is None:
                 raise SaveError("bad_dice", "a dice record names no kind")
             _dice_from_record(dice)  # raises SaveError — must be rebuildable
-            snapshots.append((event_no, state, dice))
+            state_text, dice_text = _dumps(state, "snapshot state"), _dumps(dice, "dice record")
+            snap_hash = _snapshot_hash(hash_by_no.get(event_no, GENESIS), state_text, dice_text)
+            if doc_hash is not None:
+                if not isinstance(doc_hash, str) or doc_hash != snap_hash:
+                    raise SaveError("snapshot_edited", f"snapshot at event {event_no} does not match its stored hash")
+            snapshots.append((event_no, state, dice, snap_hash))
         snapshots.sort(key=lambda item: item[0])
         if snapshots[-1][0] != len(events):
             raise SaveError(
@@ -712,7 +802,10 @@ class Store:
             )
         try:  # what `load` would refuse is refused here, before anything is written
             state = self._fill_state(snapshots[-1][1], snapshots[0][1])
-            Game.from_dict({"state": state, "events": [data for _, data, _ in events]}, _dice_from_record(snapshots[-1][2]))
+            chain_events = [data for _, data, _ in events]
+            dice_obj = _dice_from_record(snapshots[-1][2])
+            _check_dice_fingerprint(chain_events, dice_obj)
+            Game.from_dict({"state": state, "events": chain_events}, dice_obj)
         except SaveError:
             raise
         except Exception as exc:
@@ -729,18 +822,22 @@ class Store:
             thoughts.append(thought)
         thoughts.sort(key=lambda t: t["no"])
         new_id = uuid.uuid4().hex
+        meta_text = _dumps(meta, "meta")
         with self._conn:
             cur = self._conn.cursor()
-            cur.execute("INSERT INTO games (id, meta) VALUES (?, ?)", (new_id, _dumps(meta, "meta")))
+            cur.execute(
+                "INSERT INTO games (id, meta, meta_hash) VALUES (?, ?, ?)",
+                (new_id, meta_text, _meta_hash(meta_text)),
+            )
             for i, (no, data, hash_) in enumerate(events, start=1):
                 cur.execute(
                     "INSERT INTO events (game_id, no, data, hash) VALUES (?, ?, ?, ?)",
                     (new_id, no, _dumps(data, "event"), hash_),
                 )
-            for event_no, state, dice in snapshots:
+            for event_no, state, dice, snap_hash in snapshots:
                 cur.execute(
-                    "INSERT INTO snapshots (game_id, event_no, state, dice) VALUES (?, ?, ?, ?)",
-                    (new_id, event_no, _dumps(state, "state"), _dumps(dice, "dice record")),
+                    "INSERT INTO snapshots (game_id, event_no, state, dice, hash) VALUES (?, ?, ?, ?, ?)",
+                    (new_id, event_no, _dumps(state, "state"), _dumps(dice, "dice record"), snap_hash),
                 )
             for thought in thoughts:
                 cur.execute(
@@ -771,10 +868,11 @@ class Store:
         for a damaged, foreign or out-of-limit save — never anything else.
         """
         try:
-            meta, events, snapshots = self._verify(game_id)
+            meta, _src_meta_hash, events, snapshots = self._verify(game_id)
             state = self._latest_state(snapshots)
             dice = self._latest_dice(snapshots)
             chain_events = self._events_to_dicts(events)
+            _check_dice_fingerprint(chain_events, dice)
             game = Game.from_dict({"state": state, "events": chain_events}, dice)
         except SaveError:
             raise
@@ -795,7 +893,7 @@ class Store:
         """
         if not isinstance(event_no, int) or isinstance(event_no, bool) or event_no < 0:
             raise ValueError("event_no must be a non-negative int")
-        meta, events, snapshots = self._verify(game_id)
+        meta, _src_meta_hash, events, snapshots = self._verify(game_id)
         src = self._snapshot_row(game_id, event_no)
         if src is None:
             raise SaveError("no_snapshot", f"no snapshot of save {game_id!r} at event_no {event_no}")
@@ -839,15 +937,21 @@ class Store:
             "data": {"fingerprint": fresh_dice.fingerprint()},
         }
         game_id_new = uuid.uuid4().hex
+        meta_text = _dumps(new_meta, "meta")
+        state_text = _dumps(src_state, "state")
+        dice_text = _dumps(_dice_record(fresh_dice), "dice record")
         with self._conn:
             cur = self._conn.cursor()
-            cur.execute("INSERT INTO games (id, meta) VALUES (?, ?)", (game_id_new, _dumps(new_meta, "meta")))
+            cur.execute(
+                "INSERT INTO games (id, meta, meta_hash) VALUES (?, ?, ?)",
+                (game_id_new, meta_text, _meta_hash(meta_text)),
+            )
             data = _dumps(event, "event")
             hash_ = _hash_event(GENESIS, 1, data)
             cur.execute("INSERT INTO events (game_id, no, data, hash) VALUES (?, ?, ?, ?)", (game_id_new, 1, data, hash_))
             cur.execute(
-                "INSERT INTO snapshots (game_id, event_no, state, dice) VALUES (?, ?, ?, ?)",
-                (game_id_new, 1, _dumps(src_state, "state"), _dumps(_dice_record(fresh_dice), "dice record")),
+                "INSERT INTO snapshots (game_id, event_no, state, dice, hash) VALUES (?, ?, ?, ?, ?)",
+                (game_id_new, 1, state_text, dice_text, _snapshot_hash(hash_, state_text, dice_text)),
             )
             thought_rows = self._conn.execute(
                 "SELECT no, data FROM thoughts WHERE game_id = ? AND no <= ? ORDER BY no, id",
@@ -882,12 +986,14 @@ class Store:
         Raises SaveError for a damaged save — nothing is exported on failure. A running
         game's export contains the dice key: only for the admin or host.
         """
-        meta, events, snapshots = self._verify(game_id)
+        meta, meta_hash, events, snapshots = self._verify(game_id)
         try:
             state = self._latest_state(snapshots)
             dice = self._latest_dice(snapshots)
-            Game.from_dict({"state": state, "events": self._events_to_dicts(events)}, dice)
-            for _event_no, _state_text, dice_text in snapshots:
+            chain_events = self._events_to_dicts(events)
+            _check_dice_fingerprint(chain_events, dice)
+            Game.from_dict({"state": state, "events": chain_events}, dice)
+            for _event_no, _state_text, dice_text, _snap_hash in snapshots:
                 _dice_from_record(_loads(dice_text, "dice record"))
         except SaveError:
             raise
@@ -897,10 +1003,12 @@ class Store:
             "format": FORMAT,
             "version": FORMAT_VERSION,
             "meta": meta,
+            "meta_hash": meta_hash,
             "events": [{"no": no, "data": _loads(data, "event"), "hash": hash_} for no, data, hash_ in events],
             "snapshots": [
-                {"event_no": event_no, "state": _loads(state, "snapshot state"), "dice": _loads(dice, "dice record")}
-                for event_no, state, dice in snapshots
+                {"event_no": event_no, "state": _loads(state, "snapshot state"), "dice": _loads(dice, "dice record"),
+                 "hash": snap_hash}
+                for event_no, state, dice, snap_hash in snapshots
             ],
             "thoughts": [
                 _loads(r[1], "thought")

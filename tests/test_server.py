@@ -1546,6 +1546,10 @@ def test_open_checks_the_saves_seats(env):
     obj = json.loads(data)
     # the save names a model that is not in the book: refused at open, never registered
     obj["meta"]["seats"] = [{"kind": "llm", "name": "X", "model_id": "MKPRIV-wolf"}] * 4
+    # a plain edit is refused at the import already
+    status, _, payload = env.json("POST", "/api/import", raw=json.dumps(obj).encode(), token=env.admin)
+    assert status == 400 and "stored hash" in payload["error"]["message"]
+    del obj["meta_hash"]  # somebody who removes the hash gets to the next check
     imported = env.json("POST", "/api/import", raw=json.dumps(obj).encode(), token=env.admin)[2]["id"]
     status, _, payload = env.json("POST", f"/api/games/{imported}/open", token=env.admin)
     assert status == 400 and "model_id" in payload["error"]["message"]
