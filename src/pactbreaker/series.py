@@ -201,6 +201,16 @@ def _empty_entrant_stats() -> dict[str, Any]:
     }
 
 
+_FOLDER_LOCKS: dict[str, threading.Lock] = {}
+_FOLDER_LOCKS_GUARD = threading.Lock()
+
+
+def _folder_lock(folder: Path) -> threading.Lock:
+    """One lock for all Series objects on the same folder."""
+    with _FOLDER_LOCKS_GUARD:
+        return _FOLDER_LOCKS.setdefault(str(folder.resolve()), threading.Lock())
+
+
 class Series:
     """Play `games` one after another, resuming from `folder/results.jsonl`."""
 
@@ -266,26 +276,30 @@ class Series:
         return [record["id"] for record in records]
 
     def _append_result(self, record: dict[str, Any]) -> None:
-        """One line, flushed and fsynced, before the next game starts."""
-        _, truncated = self._load_results()
-        if truncated is not None:
-            with open(self.results_path, "r+b") as handle:
-                handle.truncate(truncated)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        if self.results_path.exists() and self.results_path.stat().st_size > 0:
-            with open(self.results_path, "rb") as handle:
-                handle.seek(-1, os.SEEK_END)
-                if handle.read(1) != b"\n":
-                    # A complete record lost only its newline: keep it valid
-                    # instead of merging the next record into its line.
-                    with open(self.results_path, "ab") as tail:
-                        tail.write(b"\n")
-                        tail.flush()
-                        os.fsync(tail.fileno())
-        with open(self.results_path, "a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        """One line, flushed and fsynced, before the next game starts.
+
+        Several workers share the file: looking for a broken last line and cutting it away must not
+        overlap with another worker's append, or its finished game would be cut away too."""
+        with _folder_lock(self.folder):
+            _, truncated = self._load_results()
+            if truncated is not None:
+                with open(self.results_path, "r+b") as handle:
+                    handle.truncate(truncated)
+            self.folder.mkdir(parents=True, exist_ok=True)
+            if self.results_path.exists() and self.results_path.stat().st_size > 0:
+                with open(self.results_path, "rb") as handle:
+                    handle.seek(-1, os.SEEK_END)
+                    if handle.read(1) != b"\n":
+                        # A complete record lost only its newline: keep it valid
+                        # instead of merging the next record into its line.
+                        with open(self.results_path, "ab") as tail:
+                            tail.write(b"\n")
+                            tail.flush()
+                            os.fsync(tail.fileno())
+            with open(self.results_path, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(record, sort_keys=True) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
 
     def _note_failure(self, game_id: Any, why: str) -> None:
         with self._lock:

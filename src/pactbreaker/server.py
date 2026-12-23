@@ -1971,13 +1971,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             entry = self.server.tournaments.get(series_id)
             state = self.server.tournaments.state(series_id)
-        except KeyError:
+            answer = {"id": series_id, "name": entry.meta.get("name", ""), "state": state,
+                      "progress": self.server.tournaments.progress(series_id),
+                      "summary": self.server.tournaments.summary(series_id),
+                      "live": self._series_live(series_id, state == "running")}
+        except KeyError:  # never there, or deleted in this moment
             self._fail(404, "no_series", "no such series")
             return
-        self._json(200, {"id": series_id, "name": entry.meta.get("name", ""), "state": state,
-                         "progress": self.server.tournaments.progress(series_id),
-                         "summary": self.server.tournaments.summary(series_id),
-                         "live": self._series_live(series_id, state == "running")})
+        self._json(200, answer)
 
     def _series_live(self, series_id: str, running: bool) -> list[dict]:
         """The games a running series is playing now: game id and host token, for watching."""
@@ -1992,7 +1993,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _reap_series(self, series_id: str) -> None:
         """A series that is no longer running has no watchable games left."""
-        for game_id in [g for g in list(self.server.tournament_records) if g.startswith(series_id + "-")]:
+        with self.server.lock:
+            mine = [g for g in self.server.tournament_records if g.startswith(series_id + "-")]
+        for game_id in mine:
             record = self.server.tournament_records.get(game_id)
             if record is not None:
                 self.server.unregister(record)
@@ -2000,25 +2003,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _series_stop(self, series_id: str) -> None:
         try:
             self.server.tournaments.stop(series_id)
+            self._reap_series(series_id)
+            state = self.server.tournaments.state(series_id)
         except KeyError:
             self._fail(404, "no_series", "no such series")
             return
         except ValueError as exc:
             self._fail(409, "bad_state", str(exc))
             return
-        self._reap_series(series_id)
-        self._json(200, {"id": series_id, "state": self.server.tournaments.state(series_id)})
+        self._json(200, {"id": series_id, "state": state})
 
     def _series_continue(self, series_id: str) -> None:
         try:
             self.server.tournaments.continue_(series_id)
+            state = self.server.tournaments.state(series_id)
         except KeyError:
             self._fail(404, "no_series", "no such series")
             return
         except ValueError as exc:
             self._fail(409, "bad_state", str(exc))
             return
-        self._json(200, {"id": series_id, "state": self.server.tournaments.state(series_id)})
+        self._json(200, {"id": series_id, "state": state})
 
     def _series_delete(self, series_id: str) -> None:
         try:
@@ -2096,7 +2101,8 @@ class GameServer(http.server.ThreadingHTTPServer):
         with self.lock:
             if record in self._games:
                 self._games.remove(record)
-        self.tournament_records.pop(record.id, None)
+        with self.lock:
+            self.tournament_records.pop(record.id, None)
 
     # -- tournament games: watchable records, made by the series' make_runner -------------------
 
@@ -2161,7 +2167,8 @@ class GameServer(http.server.ThreadingHTTPServer):
         record.runner = runner
         with self.lock:
             self.games_list().append(record)
-        self.tournament_records[game_id] = record
+        with self.lock:
+            self.tournament_records[game_id] = record
         return runner
 
     def _tournament_publish(self, record: GameRecord):

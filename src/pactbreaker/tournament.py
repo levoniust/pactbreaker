@@ -83,17 +83,21 @@ class Tournaments:
                 continue
             if not self._plan_ok(meta):
                 continue
-            self._entries[name] = _Entry(name, meta)  # state "stopped": no thread was started
+            entry = _Entry(name, meta)  # state "stopped": no thread was started
+            try:
+                self._games(entry)
+            except (KeyError, TypeError, ValueError):
+                continue  # a plan that gives no games cannot run
+            self._entries[name] = entry
 
     @staticmethod
     def _plan_ok(meta: dict[str, Any]) -> bool:
-        try:
-            players = int(meta.get("players", 0))
-        except (TypeError, ValueError):
-            return False
+        """Everything `create` writes is there, in its type."""
         return (isinstance(meta.get("entrants"), list) and bool(meta["entrants"])
                 and isinstance(meta.get("world_seeds"), list) and bool(meta["world_seeds"])
-                and players >= 2)
+                and _is_int(meta.get("players")) and meta["players"] >= 2
+                and _is_int(meta.get("parallel")) and isinstance(meta.get("compare_talk"), bool)
+                and isinstance(meta.get("settings"), dict) and isinstance(meta.get("name"), str))
 
     # -- creating ---------------------------------------------------------------------------
 
@@ -221,8 +225,13 @@ class Tournaments:
     def list(self) -> list[dict]:
         with self._lock:
             entries = list(self._entries.values())
-        return [{"id": entry.id, "name": entry.meta.get("name", ""), "state": self.state(entry.id)}
-                for entry in entries]
+        out = []
+        for entry in entries:
+            try:
+                out.append({"id": entry.id, "name": entry.meta.get("name", ""), "state": self.state(entry.id)})
+            except KeyError:
+                pass  # deleted in this moment
+        return out
 
     def state(self, series_id: str) -> str:
         """running, stopped, done or error."""
@@ -234,14 +243,16 @@ class Tournaments:
             return "running"
         if stopped or not workers:
             known = self.progress(series_id)
+            if known.get("problem"):
+                return "error"
             if known["done"] >= known["total"] > 0:
                 return "done"  # finished before the restart, or in the moment of stopping
             return "stopped"  # nothing runs in this process: a restart leaves every series stopped
         if any(w["error"] for w in workers):
             return "error"
         progress = self._progress(workers, len(self._games(entry)))
-        if progress["done"] + len(progress["failed"]) >= progress["total"]:
-            return "done"
+        if progress["done"] and progress["done"] + len(progress["failed"]) >= progress["total"]:
+            return "done"  # when not one game could be played, that is an error
         return "error"  # a worker left while games were still to play
 
     def _progress(self, workers: list[dict], planned: int) -> dict:
@@ -254,7 +265,10 @@ class Tournaments:
             series = worker.get("series")
             if series is None:
                 continue
-            part = series.progress()
+            try:
+                part = series.progress()
+            except ValueError as exc:  # the results file is damaged: say so, for this series only
+                return {"done": 0, "total": planned, "running": [], "failed": [], "problem": str(exc)}
             done += part["done"]
             total += part["total"]
             for entry in part["failed"]:
@@ -266,7 +280,8 @@ class Tournaments:
         return {"done": done, "total": max(total, planned), "running": running, "failed": failed}
 
     def progress(self, series_id: str) -> dict:
-        """{"done", "total", "running": [game ids], "failed": [{"id", "why"}]} over all workers."""
+        """{"done", "total", "running": [game ids], "failed": [{"id", "why"}]} over all workers;
+        with "problem" in words when the results file is damaged."""
         entry = self.get(series_id)
         workers = list(entry.workers)
         if not workers:  # after a restart nobody works on it yet, but its results are there
@@ -280,7 +295,11 @@ class Tournaments:
         with self._lock:
             meta = dict(entry.meta)
         probe = Series(self.folder / series_id, self._games(entry), meta["settings"], self.make_runner)
-        return probe.summary()
+        try:
+            return probe.summary()
+        except ValueError as exc:  # a damaged results file: an empty picture that says why
+            probe._load_results = lambda: ([], None)  # type: ignore[method-assign]
+            return {**probe.summary(), "problem": str(exc)}
 
     def live(self, series_id: str) -> list[str]:
         """The game ids a worker is playing right now."""
@@ -299,10 +318,7 @@ class Tournaments:
             entry.stopped = True
             for worker in workers:
                 worker["stop"].set()
-        for worker in workers:
-            thread = worker["thread"]
-            if thread is not None and thread.is_alive():
-                thread.join(timeout=_JOIN_SECONDS)
+        self._join(workers)
 
     def continue_(self, series_id: str) -> None:
         """Put the workers back; games already in results.jsonl are skipped, never counted twice."""
@@ -324,11 +340,17 @@ class Tournaments:
             else:
                 workers = []
             self._entries.pop(series_id, None)
+        self._join(workers)
+        shutil.rmtree(self.folder / series_id, ignore_errors=True)
+
+    @staticmethod
+    def _join(workers: list[dict]) -> None:
+        """One deadline for all of them together, however many are stuck."""
+        deadline = time.monotonic() + _JOIN_SECONDS
         for worker in workers:
             thread = worker["thread"]
             if thread is not None and thread.is_alive():
-                thread.join(timeout=_JOIN_SECONDS)
-        shutil.rmtree(self.folder / series_id, ignore_errors=True)
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     def shutdown(self) -> None:
         """Ask every running series to stop; used when the server goes down."""
