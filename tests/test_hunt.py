@@ -504,3 +504,57 @@ def test_a_player_is_reminded_of_its_other_pacts():
     game.state.pacts[0].terms["borders"] = [game.state.owned(seat)[0], game.state.owned(partner)[0]]
     text = request(views.view(game, seat), views.facts(game, seat), "move", [])
     assert f"holds more than 2 armies: {game.state.owned(seat)[0]}." in text
+
+
+def test_the_move_question_lists_exactly_the_moves_the_engine_accepts():
+    """The most common mistake of the marathon: moving armies that cannot leave."""
+    import copy
+    import re
+
+    from pactbreaker.llm.protocol import request
+
+    checked = 0
+    for index in range(12):
+        game = simulate._build_game(3, index, index, "mixed", {})
+        bots = [BOTS["greedy"](seed=s) for s in range(3)]
+        for _ in range(60):
+            if game.state.phase == Phase.OVER:
+                break
+            seat = game.awaiting()[0]["seat"]
+            if game.state.phase == Phase.MOVE:
+                text = request(views.view(game, seat), views.facts(game, seat), "move", [])
+                told = set()
+                for givers, group in re.findall(r"Armies can leave (.*), and go to any other of these connected territories: (.*)\.", text):
+                    for source, most in re.findall(r"(\d+) \(up to (\d+)\)", givers):
+                        told |= {(int(source), int(t), int(most)) for t in group.split(", ") if t != source}
+                assert bool(told) != ("No move is possible now" in text)
+                own = game.state.owned(seat)
+                for a in own:
+                    for b in own:
+                        most = game.state.free_armies(a)
+                        if a == b or most < 1:
+                            continue
+                        try:
+                            copy.deepcopy(game).act(seat, {"type": "move", "from": a, "to": b, "armies": most})
+                            assert (a, b, most) in told
+                        except RuleError:
+                            assert (a, b, most) not in told
+                        checked += 1
+            game.act(seat, bots[seat].act(game, seat))
+    assert checked > 100
+
+
+@pytest.mark.parametrize("kind, answer, expected", [
+    ("turn", {"placements": [{"territory": 0, "armies": 1}], "attacks": [{"from": 0, "to": 1}]}, ["place"]),
+    ("talk", {"message": {"to": 1, "text": "Hi"}, "offer": {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2}, "sources": []}}, ["offer"]),
+])
+def test_more_answers_with_one_possible_meaning(kind, answer, expected):
+    actions, _ = parse(json.dumps({"diary": "d", **answer}), kind)
+    assert [a["type"] for a in actions] == expected
+    assert kind == "turn" or actions[0]["text"] == "Hi"
+
+
+def test_a_message_to_another_player_than_the_offer_is_still_refused():
+    with pytest.raises(BadAnswer):
+        parse(json.dumps({"diary": "d", "message": {"to": 2, "text": "Hi"},
+                          "offer": {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2}, "sources": []}}), "talk")

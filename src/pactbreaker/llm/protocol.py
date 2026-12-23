@@ -441,12 +441,19 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
         said = data.get("message")
         if isinstance(said, dict) and "terms" in said and "offer" not in data:  # terms make it an offer
             data["offer"] = data.pop("message")
+        offer = data.get("offer")
+        if isinstance(said, dict) and isinstance(offer, dict) and set(said) == {"to", "text"} \
+                and said["to"] == offer.get("to"):  # words for the same player go with the offer
+            data["offer"] = {**offer, "text": offer.get("text") or said["text"]}
+            del data["message"]
         _check_keys(data, {"diary", "message", "offer"}, {"diary"}, "answer")
         return _optional_talk(data), diary  # [] = nothing to say
     if kind == "placement":
         _check_keys(data, {"diary", "placements"}, {"diary", "placements"}, "answer")
         return [{"type": "place", "placements": _placements(data["placements"])}], diary
     if kind == "turn":
+        if "placements" in data and isinstance(data.get("attacks"), list):  # asked for next, on the new board
+            data = {k: v for k, v in data.items() if k not in ("attacks", "end_attacks")}
         _check_keys(data, {"diary", "placements", "message", "offer"}, {"diary"}, "answer")
         talk = _optional_talk(data)
         place = [{"type": "place", "placements": _placements(data["placements"])}] if "placements" in data else []
@@ -1299,13 +1306,35 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
                          else "No territory of yours can spare an army for a pact now.")
         return lines
     if kind == "move":
-        return [f"You own these territories: {ids}."]
+        return [f"You own these territories: {ids}.", *_possible_moves(view, own)]
     due = _dict(facts).get("armies_due")
     lines = [f"You own these territories and can place armies only there: {ids}."]
     if _is_int(due):
         lines.append(f"You have exactly {due} armies to place, bonuses and reserve are already included: "
                      f"the counts must add up to {due}.")
     return lines
+
+
+def _possible_moves(view: dict, own: list[dict]) -> list[str]:
+    """What can leave each land and where it can go: small models forget the army that stays, or the way."""
+    adjacency = _adjacency(_dict(view.get("world")))
+    mine, seen, lines = {t["id"]: t for t in own}, set(), []
+    for start in mine:
+        if start in seen:
+            continue
+        group, queue = {start}, [start]
+        while queue:
+            for neighbour in adjacency.get(queue.pop(), []):
+                if neighbour in mine and neighbour not in group:
+                    group.add(neighbour)
+                    queue.append(neighbour)
+        seen |= group
+        free = {t: (mine[t].get("armies") or 0) - (mine[t].get("reserved") or 0) - 1 for t in sorted(group)}
+        givers = ", ".join(f"{t} (up to {n})" for t, n in free.items() if n > 0)
+        if givers and len(group) > 1:
+            lines.append(f"Armies can leave {givers}, and go to any other of these connected territories: "
+                         f"{', '.join(map(str, sorted(group)))}.")
+    return lines or ['No move is possible now: answer "move": null.']
 
 
 def _pact_duties(view: dict, facts: dict, kind: str) -> list[str]:
