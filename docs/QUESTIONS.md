@@ -26,7 +26,7 @@
 | Private talks | Others see that two players talked, not what was said |
 | Ending a pact early | Only if both agree. Otherwise it is a betrayal |
 | Players who sit still | Black Death: from the second idle turn in a row 2, 4, 8... armies are lost. An attempt stops it, the level is remembered |
-| What stops the Black Death | Taking a territory, losing 3 armies trying, or losing half (or all but one) of the attacking armies if no larger army could have attacked |
+| What stops the Black Death | Taking a territory, or a real try: at least half of the best chance of success you could have had that turn |
 | What it takes | Last armies only when every territory of that player is down to one. Empty land belongs to nobody |
 | Final Plague | From a round set before the game, the Black Death hits everyone until one is left. Dynamic default from test games |
 | Knocking out a player | Only the land, no extra reward |
@@ -43,22 +43,7 @@
 ## Open
 Each has a suggested answer, which is used if nothing else is decided.
 
-1. **Measure a real try by its chance of success?** Proposed, to replace all three current conditions:
-
-   > A turn is a real try if you take a territory, or if the chance of success you played for was at least **half of the best
-   > chance you could have had** this turn.
-
-   - The chance comes from the exact dice odds, given how many armies you were willing to lose. Bad luck never counts
-     against you. Several attacks in one turn are combined into one chance.
-   - The best chance assumes all new armies are placed at the best spot and the attack is fought to the end. Attacks that a
-     pact forbids are included.
-   - It adapts by itself: a strong player needs a strong attack, and a weak player only has to do about half of what is
-     possible.
-   - The game shows the needed and current chance, so nobody has to calculate.
-   - Simulated fake war (two friends with stacks of 10 movable armies, 5 new armies per turn, 30 turns, 4,000 runs): land
-     changed hands in 0.2 % of games with the "3 armies lost" rule and in 94.3 % with this one.
-   - Not solved by it: friends who take turns giving each other weakly held land. The Final Plague ends such games.
-2. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-3. **Tablet and phone?** Suggested: PC browser first, others later.
-4. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-5. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+2. **Tablet and phone?** Suggested: PC browser first, others later.
+3. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+4. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.

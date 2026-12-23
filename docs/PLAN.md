@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 11, 2026-12-22, after a review by three LLMs ([REVIEW-1.md](REVIEW-1.md)). Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 12, 2026-12-22, after a review by three LLMs ([REVIEW-1.md](REVIEW-1.md)). Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -125,8 +125,9 @@ The game never blocks the breaking of a pact. It only records it.
 - Ceasefire: at the first attack on the partner.
 - Shared border: if one of the named territories you still own holds more than N armies at the end of your own turn.
   Territories taken later do not count.
-- Joint target: if you made no real try against the target before the deadline (same meaning as under Black Death). This is
-  judged per player. If the target is eliminated before you tried, the pact ends for you as neither kept nor broken.
+- Joint target: if you made no real try against the target before the deadline (same meaning as under Black Death, but compared
+  with the best chance against that target). This is judged per player. If the target is eliminated before you tried, or was never within your reach, the
+  pact ends for you as neither kept nor broken.
 
 **Contradicting pacts are allowed**, such as a ceasefire with Blue and a joint target against Blue. Double-dealing is part
 of the game, and refusing the second pact would reveal the first. Only the player with the conflict gets a private warning.
@@ -142,8 +143,12 @@ the other gives only a handshake. The offer is a bargaining chip, and a refusal 
 A pact starts only when both sides accept exactly the same terms.
 
 **How staked armies work** *(tune)*
-- They leave the board when the pact starts, so a stake makes you weaker for a while. At least one army must stay in
-  every territory.
+- Each side names the territories its armies come from. At least one army must stay in each.
+- They leave the board at the **end of the turn** in which the pact was signed. Until then they still defend, but cannot
+  attack or move. Otherwise the active player could talk someone into staking their guards and walk in the same turn.
+- Attacking a new partner in the same turn is possible. It is a break, with the full cost. The victim keeps their own
+  armies.
+- After that a stake makes you weaker for as long as the pact lasts.
 - Returned, won or gifted armies arrive in the owner's next reinforcement step.
 - If a player is eliminated while the pact is intact, their stake is lost and their partner's stake is returned.
 - A break costs the stake at once and for good. It is held for the victim, who receives it together with their own stake in
@@ -159,12 +164,14 @@ players are left, all pacts end by themselves. In each case all stakes are retur
 ### The Black Death
 A punishment for players who sit still. It keeps the game moving and puts pressure on comfortable alliances.
 
-- A turn is **idle** when the player neither takes nor really tries to take a new territory. A real try is one of these:
-  - the territory is taken,
-  - at least 3 armies are lost trying, added up over the turn,
-  - the attacking territory loses at least half of its armies, or is down to its last one. This one only
-    counts if the player had no larger army that could have attacked, also counting attacks that a pact forbids. Otherwise losing 1 army from a territory of 2 would
-    always be enough.
+- A turn is **idle** when the player neither takes a new territory nor really tries to.
+- **A real try:** the chance of success you played for was at least **half of the best chance you could have had** this turn.
+  - Your chance is the exact chance of taking the territory before losing as many armies as you really lost. It measures the
+    risk you accepted, so bad luck never counts against you. Several attacks are combined: the chance that at least one of
+    them succeeds.
+  - The best chance is the best single attack at the start of your turn, with all new armies placed there and fought to the
+    end. Attacks that a pact forbids are included. Empty land next to you counts as 100 %.
+  - The game shows both numbers: *your attack 63 %, needed 49 %*.
 - At the end of the **second idle turn in a row**, the Black Death starts: that player loses **2 armies**, picked at random.
 - It **never takes the last army of a territory** while the player still has a territory with more than one. Only when
   every territory is down to a single army does it take those too. Losing land is the last thing that happens.
@@ -185,8 +192,7 @@ Example for one player:
 | 5 | Nothing | 0 |
 | 6 | Nothing | 8 |
 
-- **The Final Plague:** two friendly players can still trade small losses forever, because they receive more
-  armies than a real try costs. So from a chosen round on, the Black Death hits **every** player at the end of each round,
+- **The Final Plague:** two friendly players can still take turns giving each other weakly held land. So from a chosen round on, the Black Death hits **every** player at the end of each round,
   all at the same moment and whatever they do: 2, 4, 8, 16... without limit. A player whose own Black Death would be worse
   gets that instead. If the last players fall together, the one with the most territories before the hit wins, then the one
   with the most armies. This guarantees an end. The round is
@@ -197,7 +203,8 @@ Example for one player:
 - Staking armies does not lower the number lost. The full number comes from the armies on the board.
 - Everyone sees each player's idle count and next loss. LLMs get it as a fact with every turn.
 - A person whose time runs out counts as idle. A paused or saved game does not.
-- Settings: on or off, idle turns allowed (2), first loss (2), growth (x2), round of the Final Plague. The Final Plague or a round limit must
+- Settings: on or off, idle turns allowed (2), first loss (2), growth (x2), share of the best chance needed (50 %), round of the
+  Final Plague. The Final Plague or a round limit must
   always be on. A theme may rename it.
 
 ### Winning *(tune)*
@@ -292,7 +299,7 @@ that followed, who it trusted, how often others fooled it, illegal answers, armi
 | Too slow | Time limit per decision, then the same fallback. Default: twice the slowest 5 % of answers measured for that model. Waiting in line for a shared server does not count |
 | Human peeking | With people playing, secret messages and AI thoughts stay sealed until the game is over, unless someone uses the cheat code or the host turns on *Open minds* (both unranked) |
 | The host changes the program or a save file | Local games trust the host, and the game says so. A checksum finds damage and careless edits, but it cannot stop a host who really wants to cheat |
-| Staking or giving armies you do not have | The engine checks and removes the armies when the pact starts |
+| Staking or giving armies you do not have | The engine checks and reserves the armies when the pact is signed |
 | A stronger model gets more help | Everyone gets the same facts and the same rules text. Handicaps are possible, but always visible |
 
 **About the AIs' thoughts.** Each AI writes a short private plan with every decision. Where a model also shares its
@@ -511,6 +518,7 @@ appear or vanish, every territory has one owner or is empty, and the game always
 | A player who is not active attacks, moves, or starts a talk | Rejected and logged |
 | Loading an older save to reuse a known dice roll | New dice, and the copy does not count |
 | Every player idle, or only token attacks for the whole game | The game still ends |
+| Sign a pact and attack the new partner in the same turn | Counts as a break. The partner is not weakened by their own stake |
 | Betray a partner, then let a third player eliminate them | The stake never comes back |
 | Pausing at every possible moment, or many times quickly | The running turn finishes once, and nothing is lost or repeated |
 | Extreme settings (2 players, 60 territories, 0 messages) | Works, or is refused before the game starts |
