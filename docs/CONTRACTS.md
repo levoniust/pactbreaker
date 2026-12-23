@@ -157,6 +157,8 @@ Ending in time, agreed or last two: each stake returns to its owner's `reserve` 
 `pacts_kept` +1 only when it ran out in time. joint_target at its end: seats in `tried` are credited; seats not in `tried` but in
 `reachable` broke it (both can break it; stakes of breakers go to the partner if the partner tried, else are destroyed);
 seats in neither: neutral. Target eliminated earlier: same check at once, but nobody breaks it: seats in `tried` are credited.
+A joint_target with at least one breaker ends as `broken` (`broken_by`: the first of them; one `pact_broken` event each).
+Taking armies off the board always leaves one behind, also when fighting left fewer than were promised.
 Eliminated party: pact `void`, their stake is destroyed, the partner's stake returns to the partner.
 
 ### talk.py
@@ -355,3 +357,21 @@ Tokens: 32 random bytes, header `Authorization: Bearer`, compared in constant ti
 without people, with open minds, after a cheat, or when the game is over. Bodies over 1 MB, bad JSON, unknown paths and wrong
 types get a clean 4xx answer; errors never show paths, keys or stack traces. `Host` headers other than IP addresses, `localhost` or
 `--allow-host` names are refused, and no CORS headers are sent.
+
+### series.py
+Plays a test series: many games by themselves, for comparing LLMs fairly.
+```python
+def schedule(world_seeds: list[int], entrants: list[dict], players: int, variants: list[dict]) -> list[dict]
+    # one dict per game: {"id", "world_seed", "seats": [entrant, ...], "variant": {setting: value}}
+    # every world is played once per rotation of the seats and once per variant (e.g. {"messages_per_turn": 0} against {}),
+    # so luck of the map and of the seat falls on everybody alike
+class Series:
+    def __init__(self, folder, games: list[dict], settings: Settings, make_runner, scoreboard=None)
+    def run(self, max_games: int | None = None, stop: threading.Event | None = None) -> None   # one after another; goes on after a restart
+    def progress(self) -> dict     # {"done", "total", "running", "failed": [{"id", "why"}]}
+    def summary(self) -> dict      # per entrant: games, wins, mean place, land over time, pacts offered/kept/broken, retries, fallbacks, seconds; per variant
+```
+`make_runner(game_spec, settings) -> Runner` is given by the caller. Results are appended to `results.jsonl` in the folder, one line
+per finished game, written before the next game starts. A game is never counted twice, also not after a crash between two writes.
+Differences between two entrants or variants come with the number of games and a 95 % interval; with too few games the summary
+says so in words instead of naming a winner.

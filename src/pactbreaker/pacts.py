@@ -56,7 +56,7 @@ def _amounts(raw: Any, name: str) -> dict[int, int]:
     for key, value in raw.items():
         if _is_int(key):
             seat = key
-        elif isinstance(key, str) and key.strip() and (key.lstrip("-").isdigit()):
+        elif isinstance(key, str) and key.isascii() and key.isdigit() and len(key) < 10:
             seat = int(key)
         else:
             raise RuleError("invalid_terms", f"{name} key {key!r} is not a seat")
@@ -95,8 +95,8 @@ def _take(state: Any, seat: int, allocations: Any) -> list[list[int]]:
     """Remove armies from the board for `seat`; only actual armies are taken.
 
     Returns merged [territory, taken] entries in first-appearance order.
-    Territories no longer owned by `seat` give nothing. A territory emptied
-    by the removal becomes unowned.
+    Territories no longer owned by `seat` give nothing. One army always stays, also when
+    fighting left fewer than were promised: a pact never empties a territory.
     """
     taken: list[list[int]] = []
     index: dict[int, int] = {}
@@ -107,12 +107,10 @@ def _take(state: Any, seat: int, allocations: Any) -> list[list[int]]:
             continue
         if not _is_int(tid) or not _is_int(amount) or amount <= 0:
             continue
-        if tid < 0 or tid >= len(state.armies) or state.owner[tid] != seat or state.armies[tid] <= 0:
+        if tid < 0 or tid >= len(state.armies) or state.owner[tid] != seat or state.armies[tid] <= 1:
             continue
-        n = min(amount, state.armies[tid])
+        n = min(amount, state.armies[tid] - 1)
         state.armies[tid] -= n
-        if state.armies[tid] == 0:
-            state.owner[tid] = None
         if tid in index:
             taken[index[tid]][1] += n
         else:
@@ -418,7 +416,8 @@ def _settle_joint_target(state: Any, pact: Pact, emit: Any, *, allow_breaks: boo
             _emit_armies_left(emit, breaker, stake_taken, sweet_taken)
             pact.stakes[breaker] = stake_taken
             pact.sweeteners[breaker] = sweet_taken
-    pact.status = "ended"
+    pact.status = "broken" if breakers else "ended"
+    pact.broken_by = breakers[0] if breakers else None
     for breaker in breakers:
         _emit(
             emit,

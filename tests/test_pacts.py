@@ -495,7 +495,7 @@ def test_joint_target_one_tried_one_reachable_breaker():
     events.clear()
     state.round = 3
     pacts.on_round_end(state, emit)
-    assert pact.status == "ended"
+    assert pact.status == "broken"
     assert state.players[0].pacts_kept == 1 and state.players[1].pacts_broken == 1
     # Tried seat keeps its own stake (2) and gets the breaker's stake (1).
     assert state.players[0].reserve == 3 and state.players[1].reserve == 0
@@ -717,7 +717,7 @@ def test_joint_target_uncollected_expiry_takes_breakers_armies():
     assert not pact.collected
     state.round = 3
     pacts.on_round_end(state, emit)
-    assert pact.status == "ended"
+    assert pact.status == "broken"
     assert state.players[0].pacts_kept == 1 and state.players[1].pacts_broken == 1
     # Breaker's stake leaves territory 2 and goes to the tried partner; tried seat's stake is lifted.
     assert state.armies[2] == 3 and state.players[0].reserve == 1 and state.players[1].reserve == 0
@@ -758,3 +758,19 @@ def test_check_terms_normalisation_is_idempotent(amounts):
     normalised = pacts.check_terms(make_state(), {"kind": "ceasefire", "rounds": 1, "stakes": amounts}, 0, 1)
     again = pacts.check_terms(make_state(), normalised, 0, 1)
     assert again == normalised
+
+
+def test_collecting_never_empties_a_territory_worn_down_by_fighting():
+    state, (events, emit) = make_state(), collector()
+    pact = sign_ceasefire(state, emit)
+    state.armies[2] = 2  # seat 1 promised two armies from here, then lost most of the others in battle
+    pacts.on_turn_end(state, 0, emit)
+    assert (state.owner[2], state.armies[2]) == (1, 1)
+    assert pact.stakes[1] == [[2, 1]] and pact.sweeteners[1] == []  # the stake is filled first
+    assert state.players[0].reserve == 0
+
+
+@pytest.mark.parametrize("key", ["\u00b2", "--1", "-", "", " 1", "1" * 50, None, 1.0, True])
+def test_odd_seat_keys_are_refused(key):
+    with pytest.raises(RuleError):
+        pacts.check_terms(make_state(), ceasefire(stakes={key: 1}), 0, 1)

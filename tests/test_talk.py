@@ -1,6 +1,4 @@
 import copy
-import sys
-import types
 import unicodedata
 from dataclasses import replace
 
@@ -9,151 +7,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from pactbreaker.model import GameState, Phase, Pact, Player, Region, RuleError, Settings, Territory, Turn, WorldMap
-
-
-def _is_int(value):
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _fake_check_terms(state, terms, a, b):
-    if not isinstance(terms, dict):
-        raise RuleError("bad_terms", "terms must be a dict")
-    out = copy.deepcopy(terms)
-    kind = out.get("kind")
-    if kind == "end_pact":
-        if not _is_int(out.get("pact_id")):
-            raise RuleError("bad_terms", "end_pact needs a pact_id")
-        return out
-    if kind not in ("ceasefire", "shared_border", "joint_target"):
-        raise RuleError("bad_terms", f"unknown kind {kind!r}")
-    if not _is_int(out.get("rounds")) or out["rounds"] < 1:
-        raise RuleError("bad_terms", "rounds must be at least 1")
-    for field in ("stakes", "sweeteners"):
-        raw = out.get(field, {})
-        if not isinstance(raw, dict):
-            raise RuleError("bad_terms", f"{field} must be a dict")
-        normalised = {}
-        for key, value in raw.items():
-            try:
-                key = int(key)
-            except (TypeError, ValueError):
-                raise RuleError("bad_terms", "army keys must be seats") from None
-            if not _is_int(value) or value < 0:
-                raise RuleError("bad_terms", "army amounts must be whole numbers >= 0")
-            normalised[key] = value
-        for seat in (a, b):
-            normalised.setdefault(seat, 0)
-        out[field] = normalised
-    if kind == "shared_border":
-        if not _is_int(out.get("max_armies")) or out["max_armies"] < 1:
-            raise RuleError("bad_terms", "shared_border needs max_armies >= 1")
-        borders = out.get("borders")
-        if not isinstance(borders, list) or not borders or not all(_is_int(t) for t in borders):
-            raise RuleError("bad_terms", "shared_border needs borders")
-        for tid in borders:
-            owner = state.owner[tid]
-            if owner not in (a, b):
-                raise RuleError("bad_terms", "border territory must be owned by a party")
-            other = b if owner == a else a
-            if not any(state.owner[n] == other for n in state.world.neighbours(tid)):
-                raise RuleError("bad_terms", "border territory must touch the other party")
-    if kind == "joint_target":
-        target = out.get("target")
-        if (not _is_int(target) or target in (a, b) or not 0 <= target < len(state.players)
-                or not state.players[target].alive):
-            raise RuleError("bad_terms", "joint_target needs a living third seat")
-    return out
-
-
-def _fake_check_sources(state, seat, terms, sources):
-    if not isinstance(sources, list):
-        raise RuleError("bad_sources", "sources must be a list")
-    needed = int(terms.get("stakes", {}).get(seat, 0)) + int(terms.get("sweeteners", {}).get(seat, 0))
-    stake, sweetener = [], []
-    remaining_stake = int(terms.get("stakes", {}).get(seat, 0))
-    for entry in sources:
-        if (not isinstance(entry, dict) or not _is_int(entry.get("territory"))
-                or not _is_int(entry.get("armies")) or entry["armies"] < 1):
-            raise RuleError("bad_sources", "each source needs a territory and armies >= 1")
-        tid, armies = entry["territory"], entry["armies"]
-        if not 0 <= tid < len(state.owner) or state.owner[tid] != seat:
-            raise RuleError("bad_sources", "sources must be the sender's own territories")
-        if state.armies[tid] - armies < 1:
-            raise RuleError("bad_sources", "at least one army must stay behind")
-        take = min(armies, remaining_stake)
-        if take:
-            stake.append([tid, take])
-            remaining_stake -= take
-            armies -= take
-        if armies:
-            sweetener.append([tid, armies])
-    if sum(n for _, n in stake) + sum(n for _, n in sweetener) != needed:
-        raise RuleError("bad_sources", "sources must match stake plus sweetener")
-    return stake, sweetener
-
-
-def _install_fake_pacts():
-    try:
-        import pactbreaker.pacts  # noqa: F401
-    except ImportError:
-        pass
-    else:
-        return None
-    module = types.ModuleType("pactbreaker.pacts")
-    module.calls = []
-
-    def check_terms(state, terms, a, b):
-        return _fake_check_terms(state, terms, a, b)
-
-    def check_sources(state, seat, terms, sources):
-        return _fake_check_sources(state, seat, terms, sources)
-
-    def sign(state, a, b, terms, sources_a, sources_b, emit):
-        module.calls.append(("sign", a, b, copy.deepcopy(terms)))
-        stake_a, sweet_a = _fake_check_sources(state, a, terms, sources_a)
-        stake_b, sweet_b = _fake_check_sources(state, b, terms, sources_b)
-        pact = Pact(
-            id=len(state.pacts),
-            a=a,
-            b=b,
-            terms=copy.deepcopy(terms),
-            signed_round=state.round,
-            last_round=state.round + int(terms.get("rounds", 0)),
-            stakes={a: stake_a, b: stake_b},
-            sweeteners={a: sweet_a, b: sweet_b},
-        )
-        state.pacts.append(pact)
-        emit(
-            "pact_signed",
-            {"pact_id": pact.id, "a": a, "b": b, "terms": copy.deepcopy(terms)},
-            [a, b] if terms.get("secret") else None,
-        )
-        return pact
-
-    def end_early(state, pact_id, emit):
-        module.calls.append(("end_early", pact_id))
-        for pact in state.pacts:
-            if pact.id == pact_id:
-                if pact.status != "active":
-                    raise RuleError("unknown_pact", "pact is not active")
-                pact.status = "ended"
-                emit(
-                    "pact_ended",
-                    {"pact_id": pact_id, "reason": "agreed", "kept": []},
-                    [pact.a, pact.b] if pact.terms.get("secret") else None,
-                )
-                return
-        raise RuleError("unknown_pact", "no such pact")
-
-    module.check_terms = check_terms
-    module.check_sources = check_sources
-    module.sign = sign
-    module.end_early = end_early
-    sys.modules["pactbreaker.pacts"] = module
-    return module
-
-
-FAKE_PACTS = _install_fake_pacts()
 
 from pactbreaker import talk  # noqa: E402
 
@@ -288,9 +141,6 @@ def test_invalid_recipients_change_nothing():
 
 
 def test_offer_full_to_and_fro_accept():
-    if FAKE_PACTS is None:
-        pytest.skip("real pacts module present; fake sign assertions do not apply")
-    FAKE_PACTS.calls.clear()
     state, emit = make_state(), Collector()
     talk.make_offer(state, 0, 1, ceasefire(), [{"territory": 0, "armies": 2}], "deal?", emit)
     assert state.turn.open[0]["kind"] == "offer" and state.turn.open[0]["terms"]["stakes"] == {0: 2, 1: 0}
@@ -422,16 +272,12 @@ def test_shared_border_and_joint_target_terms():
 
 
 def test_end_pact_offer_accept_ends_pact():
-    if FAKE_PACTS is None:
-        pytest.skip("real pacts module present; fake end_early assertions do not apply")
-    FAKE_PACTS.calls.clear()
     state, emit = make_state(), Collector()
     state.pacts.append(Pact(id=0, a=0, b=1, terms={"kind": "ceasefire", "rounds": 3, "secret": True},
                             signed_round=1, last_round=4))
     talk.make_offer(state, 0, 1, {"kind": "end_pact", "pact_id": 0}, [], None, emit)
     talk.answer(state, 1, 0, "accept", None, [], None, emit)
     assert state.pacts[0].status == "ended" and state.turn.open == []
-    assert ("end_early", 0) in FAKE_PACTS.calls
 
 
 def test_silence_answers_everything_for_one_seat_only():
