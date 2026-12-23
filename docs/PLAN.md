@@ -263,7 +263,7 @@ Before the start, the setup screen shows an estimate that changes with every set
 > *About 5 hours (between 3 and 9). Slowest part: Red, about 70 seconds per decision.*
 
 - It multiplies the expected number of decisions (map size, players, way to win, messages) by the time each LLM needs at
-  its chosen thinking level. LLMs that share one server also wait for each other.
+  its chosen thinking level. Only one player acts at a time, so sharing a server costs no extra time.
 - The number of decisions comes from bot games at first, the time per decision from the model test. Both are replaced by
   measurements from real finished games as soon as there are any.
 - It is always a range, because last one standing varies a lot. During the game it is updated.
