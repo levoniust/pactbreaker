@@ -54,6 +54,7 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 | `POST /api/games/ID/free` | host: `{seat}`; the seat's old token stops working and the seat is free in the room again (somebody lost their browser) |
 | `GET /api/speech` | `{"on": bool}`; `POST /api/speech` (admin) `{url, model, voices?: [names], key?}` or `{"off": true}`; `POST /api/games/ID/speech` `{no}` -> the sound (audio/wav or mpeg) of that message, reply, offer or answer, only for somebody who may see it; `no` as in the caller's own numbering |
 | own maps | `POST /api/world` and `POST /api/games` also take `"map"` instead of `world_code`: `{"name", "lands": [{"name","region","x","y","polygon"}], "regions": [{"name"}], "sea": [[a,b]]}`; `GET /api/maps`, `POST /api/maps`, `DELETE /api/maps/ID` (admin) keep them |
+| `GET/POST /api/series`, `GET /api/series/ID`, `POST /api/series/ID/stop`, `POST /api/series/ID/continue`, `DELETE /api/series/ID` | tournaments (admin): `{name, settings, entrants: [{"name","model_id","effort"?,"personality"?} or {"name","bot"}], worlds: 1..50, compare_talk: bool, parallel: 1..8}` -> `{"id"}`; one series: `{"id","name","state": "running"/"stopped"/"done"/"error", "progress", "summary", "live": [game ids now running]}` |
 
 ## js/ui.js
 ```js
