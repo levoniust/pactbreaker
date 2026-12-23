@@ -36,6 +36,8 @@ class Runner:
         self.game_id = game_id
         self.thoughts: list[dict[str, Any]] = []
         self.counted = True  # False once a seat was replaced: the game no longer counts for Elo
+        self.stats = [{"questions": 0, "retries": 0, "seconds": 0.0} for _ in seats]  # per seat, only LLM seats count
+        self.last_error: str | None = None  # details of a program mistake; never part of an event, those are public
         self._publish = publish
         self._sleep = sleep  # kept for the contract; waiting happens on the condition so stop() is prompt
         self._clock = clock
@@ -230,9 +232,17 @@ class Runner:
             if spinning:
                 self._fallback(seat, "no progress", gen)
                 return
+            count = self.stats[seat]
+            count["questions"] += 1
+            count["retries"] += 1 if retry_error is not None else 0
+            asked = self._clock()
             try:
-                result = obj.decide(self.game, seat, w, on_text=on_text, on_thinking=on_thinking,
-                                    error=retry_error)
+                try:
+                    result = obj.decide(self.game, seat, w, on_text=on_text, on_thinking=on_thinking,
+                                        error=retry_error)
+                finally:
+                    count["seconds"] += max(0.0, self._clock() - asked)
+                    count["retries"] += max(0, int(getattr(obj, "last_attempts", 1)) - 1)  # asked again by itself
             except Offline as exc:
                 with self._cv:
                     if self._stopped or self._gens[seat] != gen:
@@ -245,7 +255,8 @@ class Runner:
                 self._spin_tries = 0  # waiting out the retry is not spinning
                 continue
             except Exception as exc:
-                self._fallback(seat, f"model error: {exc!r}", gen)
+                self.last_error = repr(exc)
+                self._fallback(seat, "program error", gen)
                 return
             if self._stale(seat, gen):
                 return  # replaced or stopped while deciding: the late answer is ignored

@@ -398,6 +398,11 @@ class Series:
 per finished game, written before the next game starts. A game is never counted twice, also not after a crash between two writes.
 Differences between two entrants or variants come with the number of games and a 95 % interval; with too few games the summary
 says so in words instead of naming a winner.
+Variants are compared per entrant: same entrant, same seat, same world, once with each variant. An average over all seats would
+always be (players + 1) / 2. Below 10 pairs no winner is named; the interval uses Student's t.
+
+`Runner.stats[seat]` = `{"questions", "retries", "seconds"}` of the LLM seats; `LlmSeat.last_attempts` = how often the last
+`decide` asked the model. A program mistake during `decide` becomes the fallback reason "program error"; details only in `Runner.last_error`.
 
 ### tune.py
 Measures whether the rules are fair and how long games last, with bots, in parallel processes (`processes`, default: half the cores).

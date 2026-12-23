@@ -985,3 +985,39 @@ def test_publish_may_call_back_into_the_runner():
     assert wait_for(lambda: r.status()["state"] == "over")
     assert "state" in box
     r.stop()
+
+
+def test_thinking_time_and_retries_are_counted_and_mistakes_stay_private():
+    """Series compare models by these numbers; an exception text could name a server and events are public."""
+    from pactbreaker import settings as settings_module, worldmap
+    from pactbreaker.dice import SecretDice
+    from pactbreaker.engine import Game
+
+    ticks = iter(range(100_000))
+
+    class Clumsy:
+        last_attempts = 2
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def decide(self, *args, **kwargs):
+            raise TypeError("http://secret-server/v1 is broken")
+
+    before, _llm_seat_mod.LlmSeat = _llm_seat_mod.LlmSeat, Clumsy
+    try:
+        settings = settings_module.make("standard", players=2, win_mode="round_limit", round_limit=2)
+        game = Game.new(settings, worldmap.small_map(), SecretDice.fresh(), ["Ann", "Bob"])
+        runner = Runner(game, [{"kind": "llm", "model": object()}, {"kind": "bot", "bot": "greedy"}], None, None,
+                        clock=lambda: float(next(ticks)))
+        runner.start()
+        deadline = time.time() + 10
+        while runner.status()["state"] != "over" and time.time() < deadline:
+            time.sleep(0.01)
+    finally:
+        _llm_seat_mod.LlmSeat = before
+    assert runner.status()["state"] == "over"
+    assert runner.stats[0]["questions"] > 0 and runner.stats[0]["seconds"] > 0
+    assert runner.stats[0]["retries"] == runner.stats[0]["questions"]  # every question was asked twice
+    assert runner.stats[1] == {"questions": 0, "retries": 0, "seconds": 0.0}
+    assert "secret-server" in runner.last_error and "secret-server" not in repr(game.events)
