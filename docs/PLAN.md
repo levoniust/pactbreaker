@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 6, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 7, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -130,8 +130,34 @@ Every break is announced and goes on the breaker's public record, also when the 
 facts ("pacts kept 3, broken 1") and no judgement, so each player decides what it means. Promises made only
 in chat are not tracked, so read the wording carefully.
 
-**Ending a pact without betrayal:** it runs out on its agreed date, or both sides agree to end it early. Then all stakes
-are returned. Leaving on your own is a break.
+**Ending a pact without betrayal:** it runs out on its agreed date, or both sides agree to end it early. When only two
+players are left, all pacts end by themselves. In each case all stakes are returned. Leaving on your own is a break.
+
+### The Black Death
+A punishment for players who sit still. It keeps the game moving and puts pressure on comfortable alliances.
+
+- A turn is **idle** when the player neither takes nor tries to take a new territory. An attack counts, won or lost.
+- At the end of the **second idle turn in a row**, the Black Death starts: that player loses **2 armies**, picked at random.
+- Each further idle turn **doubles** the loss: 4, 8, 16...
+- One attempt stops it at once, but **the level is remembered**. After two new idle turns in a row it continues where it
+  left off.
+
+Example for one player:
+
+| Turn | What the player does | Armies lost |
+|---|---|---|
+| 1 | Nothing | 0 |
+| 2 | Nothing | 2 |
+| 3 | Nothing | 4 |
+| 4 | Attacks (won or lost) | 0, it stops |
+| 5 | Nothing | 0 |
+| 6 | Nothing | 8 |
+
+- Being blocked in by your own pacts is no excuse: break a pact, agree to end it, or pay.
+- Staking armies does not lower the number lost. The full number comes from the armies on the board.
+- Everyone sees each player's idle count and next loss. LLMs get it as a fact with every turn.
+- A person whose time runs out counts as idle. A paused or saved game does not.
+- Settings: on or off, idle turns allowed (2), first loss (2), growth (x2). A theme may rename it.
 
 ### Winning *(tune)*
 - **One winner only.** Allies cannot share a victory, so every alliance has to end.
@@ -170,6 +196,8 @@ are returned. Leaving on your own is a break.
 ### Scoreboard and running Elo
 - Every person and every LLM has a win/loss record and an Elo rating that is updated after each counted game.
 - A game with several players counts as a set of duels: you beat everyone who finished below you.
+- One LLM may fill several seats, for example with different personalities. The copies are not told. Duels between
+  identical setups do not change the rating.
 - An LLM is rated per setup: the same model at *xhigh* and at *low* are two entries, and so are personalities.
 - Games with the cheat code, Open minds or handicaps are listed but do not change the rating.
 - A rating means little after a few games, so the number of games is always shown next to it.
@@ -197,7 +225,7 @@ The game can play many LLM v LLM games by itself, with rotating seats and new ma
 
 ### What the game measures
 Per model: wins, territory over time, pacts offered, kept and broken, how often a promise in chat matched the action
-that followed, who it trusted, how often others fooled it, illegal answers, thinking time and tokens used.
+that followed, who it trusted, how often others fooled it, illegal answers, armies lost to the Black Death, thinking time and tokens used.
 
 ## 3. No cheating
 
@@ -245,6 +273,7 @@ the model *said* it was thinking, which may not be the full reason behind a move
   replays and bug reports reliable.
 - **Every change is an event** ("Red attacks 14 from 9"). Saves, replays, statistics and the live screen all read the
   same list of events.
+- **One computer hosts the game.** Everyone else joins from a browser.
 - **One API for everybody.** The test runner and the later front end use the same connection, so
   nothing in the back end needs rebuilding for the visuals or for online play.
 
@@ -292,7 +321,9 @@ Lessons built in from the start:
 - **Thinking models** can use up their answer limit on thinking and return nothing. Limits are set per model and an
   empty answer counts as a failure.
 - **Sleeping models** need time to load, so the first call gets a longer limit.
-- **Shared computers:** when a model is unreachable the game offers to wait, let a bot take over, or save and stop.
+- **Shared computers:** when a model is unreachable the game saves, pauses and says so. It keeps trying once a minute and
+  continues by itself when the model is back. Meanwhile a person can give the seat to another LLM or a bot; the game then
+  no longer counts for Elo.
 - **Limited places:** each server has a maximum number of requests at once, and the rest wait in line.
 - **Costs:** cloud models are off until you turn them on. Each game has a spending or request limit and shows a counter.
 - **Keys** stay on the server in a private file. They are never saved in a game, written to a log or sent to the browser.
@@ -317,6 +348,7 @@ ring, two fronts), symmetry.
 | Players | Number of seats, person / LLM / bot per seat, model per seat, personality, turn order |
 | World | Everything in section 6, or a world code |
 | Armies | Starting armies, minimum reinforcements, territory divisor, region bonus, escalation start and speed |
+| Black Death | On or off, idle turns allowed, first loss, growth |
 | Combat | Dice counts, who wins ties, show odds or not |
 | Politics | Messages per turn, message length, pact types, secret pacts, stakes and sweeteners (on/off, maximum), public record |
 | Information | Full view (default) or fog of war, Open minds |
@@ -335,11 +367,12 @@ A phase is finished only when everything under **Done when** has passed.
 ### Part A: back end
 
 **A1. Rules engine**
-- [ ] Game state, events, legal moves, combat, reinforcements, pacts, victory
+- [ ] Game state, events, legal moves, combat, reinforcements, pacts, Black Death, victory
 - [ ] One small fixed map and the four simple bots
 - **Done when:** measured dice results match the tables above, the same seed gives the same game, real
   dice pass standard randomness tests (even faces, no link between rolls), and 1,000 bot games
-  finish without a rule violation.
+  finish without a rule violation. Games
+  where every bot refuses to attack also come to an end.
 
 **A2. Worlds and balance**
 - [ ] Random map maker, presets, world codes
@@ -396,7 +429,8 @@ A phase is finished only when everything under **Done when** has passed.
 - **C1. Online play:** invitations, accounts, security for the open internet, play-by-turn over days. Everyone's keys and
   models stay on their own server.
 - **C2. Spoken messages:** a text-to-speech plugin that reads the AIs' talk aloud, with a different voice per seat.
-- **C3. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor.
+- **C3. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor,
+  shrinking map.
 
 ## 9. Test and break plan
 
@@ -411,7 +445,7 @@ appear or vanish, every territory has one owner, and the game always ends.
 | Moves for another player, old turn numbers, negative or gigantic armies | Rejected and logged |
 | A secret marker word hidden in each player's private data | Never appears in another player's prompt. Checked in every test game |
 | Messages posing as system instructions | No illegal effect. We measure how often each model is fooled |
-| Model goes offline, sleeps, or answers after the time limit | Wait, bot or save, as chosen. Late answers are ignored |
+| Model goes offline, sleeps, or answers after the time limit | Offline: the game saves, pauses and resumes by itself. Too late: retry, then safe bot. Late answers are ignored |
 | Server killed in the middle of a save | Resumes from the last finished event |
 | Edited or damaged save file | Detected and refused with a clear message |
 | Save from an older version | Converted, or refused with a clear message |
@@ -419,6 +453,7 @@ appear or vanish, every territory has one owner, and the game always ends.
 | An LLM asked to predict the next dice rolls from all earlier ones | No better than chance |
 | A player who is not active attacks, moves, or starts a talk | Rejected and logged |
 | Loading an older save to reuse a known dice roll | New dice, and the copy does not count |
+| Every player idle, or only token attacks for the whole game | The game still ends |
 | Pausing at every possible moment, or many times quickly | The running turn finishes once, and nothing is lost or repeated |
 | Extreme settings (2 players, 60 territories, 0 messages) | Works, or is refused before the game starts |
 | Two browsers on the same seat | One consistent result |
@@ -434,7 +469,7 @@ Large test runs use the simple bots because they are fast and free. LLM games ar
 | **AIs are too nice** and never betray | By default that is a result worth seeing, not a fault. Players who want more drama choose personalities |
 | **AIs play badly** on the map | Give them calculated facts (odds, threats, regions nearly completed). If needed, a bot suggests 3 plans and the LLM chooses |
 | **Everyone gangs up on the human** | The AIs are not told which seat is human, and we measure who gets attacked |
-| **Games never end**, mainly with last one standing and LLMs that prefer peace | Escalation alone cannot force anyone to attack. An extra rule is needed, see QUESTIONS.md. A2 tests it with bots that never attack |
+| **Games never end**, mainly with last one standing and LLMs that prefer peace | The Black Death. A1 and A2 test it with bots that never attack and bots that only make token attacks |
 | **Scope grows** | New ideas go to C3 first and never into the current phase |
 
 ## 11. Earlier work and licences

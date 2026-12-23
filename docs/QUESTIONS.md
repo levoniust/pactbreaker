@@ -25,6 +25,11 @@
 | Waiting for people | No limit alone; 5 minutes per turn and 1 per reply on the local network; adjustable |
 | Private talks | Others see that two players talked, not what was said |
 | Ending a pact early | Only if both agree. Otherwise it is a betrayal |
+| Players who sit still | Black Death: from the second idle turn in a row 2, 4, 8... armies are lost. An attempt stops it, the level is remembered |
+| Last two players | All pacts end, stakes are returned |
+| Hosting | One computer hosts, the others use a browser |
+| Same LLM in several seats | Allowed, also with different personalities |
+| LLM goes offline | Save, pause, keep trying, resume by itself |
 | Personalities | Optional, including random. Default is the plain LLM with no added character |
 | Purpose | A game and also a test of how LLMs work, think and cooperate |
 | Spoken messages | Stretch goal (text-to-speech plugin) |
@@ -34,15 +39,12 @@
 ## Open
 Each has a suggested answer, which is used if nothing else is decided.
 
-1. **What forces an ending with last one standing?** Peaceful LLMs could sit still forever. Suggested: a shrinking map.
-   After a chosen round, outer territories get a warning and go dark one round later, and armies there are lost. The rest
-   of the map always stays connected.
-2. **Pacts when only two players are left?** Suggested: they end automatically and all stakes are returned.
-3. **Where does the game run?** Suggested: on one computer that hosts it, and everyone opens it in a browser.
-4. **May one LLM fill several seats?** Suggested: yes. They do not know it, and duels between copies do not change Elo.
-5. **What if an LLM goes offline mid-game?** Suggested: wait and retry for 10 minutes, then save and pause. A bot takes
-   over only if a person chooses that.
-6. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-7. **Tablet and phone?** Suggested: PC browser first, others later.
-8. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-9. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **What is a real attempt?** If any attack counts, a player can send one army every second turn and stay safe forever.
+   Suggested: an attempt counts when the territory is taken, or when at least 3 armies were lost trying.
+2. **What if the Black Death kills the last army in a territory?** Suggested: it becomes empty and belongs to nobody. Anyone
+   next to it can walk in, which counts as taking a new territory. A player who loses everything is out.
+3. **What does knocking out a player give you?** Suggested: only their land. Nothing extra, so leaders do not run away.
+4. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+5. **Tablet and phone?** Suggested: PC browser first, others later.
+6. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+7. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
