@@ -299,3 +299,52 @@ def html(game: Game, thoughts: list[dict], models: dict[int, str]) -> str   # on
 def decisions(settings) -> tuple[float, float, float]                       # low, expected, high number of LLM decisions
 def duration(settings, seats: list[dict]) -> dict                            # {"low","expected","high" seconds, "slowest"}; seats: seconds per decision, server
 ```
+
+## Second wave: running and serving games
+
+### runner.py
+```python
+class Runner:   # plays one game in its own thread: asks bots and LlmSeats, waits for people, saves after every action
+    def __init__(self, game: Game, seats: list[dict], store: Store | None, game_id: str | None, publish=None, sleep=time.sleep)
+    def start(self) -> None;  def stop(self) -> None            # stop: after the current action, saved
+    def pause(self, on: bool) -> None                           # takes effect between turns; status "pausing" then "paused"
+    def submit(self, seat: int, action: dict, number: int) -> list[dict]   # a person's action; `number` = events so far, else RuleError("stale")
+    def replace(self, seat: int, spec: dict) -> None            # another LLM or bot takes a seat; the game no longer counts
+    def status(self) -> dict                                    # state: running|pausing|paused|offline|waiting|over, seat, since, message
+    thoughts: list[dict]                                        # {"no", "seat", "turn_no", "kind": "diary"|"thinking", "text"}
+```
+Seat spec: `{"kind": "person"|"llm"|"bot", "name", "bot", "model_id", "effort", "personality", "time_limit"}`. A model that raises
+`Offline`: save, state `offline`, try again every 60 s, go on when it is back. Time ran out or two bad answers: `game.fallback`.
+`publish(kind, data)` is called for `event`, `text`, `thinking`, `diary`, `status`.
+
+### models.py
+```python
+class ModelBook:   # JSON file, readable by its owner only; keys never leave it
+    def add(self, name, url, model, key=None, effort="xhigh", slots=1, cloud=False) -> str;  def remove(self, model_id) -> None
+    def list(self) -> list[dict]      # without keys, "has_key": bool
+    def open(self, model_id, effort=None) -> ChatModel
+    def test(self, model_id) -> dict  # {"verdict": "ready"|"slow"|"unsuitable", "why", "seconds", "legal": "5/5", "efforts": [...]}
+```
+Cloud models refuse to open unless `allow_cloud=True` was set for that game together with a request limit.
+
+### server.py
+`python -m pactbreaker.server --port 8140 --data DIR [--host 127.0.0.1]`. `http.server.ThreadingHTTPServer`, JSON, live updates as Server-Sent Events.
+
+| Call | Meaning |
+|---|---|
+| `GET /api/settings` | `describe()` and presets |
+| `POST /api/settings/check` | problems and time estimate |
+| `GET/POST /api/models`, `DELETE /api/models/ID`, `POST /api/models/ID/test` | model book |
+| `GET /api/games`, `POST /api/games` | list; create `{settings, seats, world_code?, open_minds?}` -> `{id, host_token, seat_tokens}` |
+| `GET /api/games/ID` | view for the caller's token: seat, host (watching) or none |
+| `GET /api/games/ID/live?after=NO` | SSE: events, text, status this caller may see |
+| `POST /api/games/ID/act` | `{action, number}` with a seat token |
+| `POST /api/games/ID/pause`, `/resume`, `/stop`, `/continue`, `/fork`, `/replace` | host token |
+| `GET /api/games/ID/report`, `/export`; `POST /api/import` | |
+| `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |
+| `GET /api/scoreboard` | |
+
+Tokens: 32 random bytes, header `Authorization: Bearer`, compared in constant time. Thoughts and secrets of others: only in games
+without people, with open minds, after a cheat, or when the game is over. Bodies over 1 MB, bad JSON, unknown paths and wrong
+types get a clean 4xx answer; errors never show paths, keys or stack traces. `Host` headers other than IP addresses, `localhost` or
+`--allow-host` names are refused, and no CORS headers are sent.
