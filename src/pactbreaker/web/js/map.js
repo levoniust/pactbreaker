@@ -1,5 +1,6 @@
 import { MARKS } from "./board.js";
 import { resolveTheme } from "./themes.js";
+import { loadCss } from "./ui.js";
 
 export { MARKS };
 
@@ -252,6 +253,7 @@ export function createMap(container, worldInput, themeInput) {
   if (!container || typeof container.setAttribute !== "function") {
     throw new TypeError("createMap needs a container element");
   }
+  loadCss("map.css");
   const world = normalizeWorld(worldInput);
   let theme = resolveTheme(themeInput ?? undefined);
   let destroyed = false;

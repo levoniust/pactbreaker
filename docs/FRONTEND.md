@@ -63,6 +63,7 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 export function el(tag, props = {}, ...children)  // el("button", {class: "primary", onclick: fn, "aria-label": "Close"}, "Text", node)
 export function svg(tag, attrs = {}, ...children)
 export function clear(node)
+export function loadCss(name)                     // loadCss("game.css"): the style of a part, added once; map.js loads map.css itself
 export function toast(text, kind = "info")        // info | good | error; read out by screen readers
 export function dialog({title, body, buttons})    // buttons: [{label, value, primary?, danger?}] -> Promise<value or null>; Escape = null
 export function confirmDialog(title, text, yes = "Yes", no = "Cancel")  // -> Promise<boolean>

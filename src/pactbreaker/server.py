@@ -87,7 +87,7 @@ _ROOM_FAILS = 20  # wrong room codes per minute for the whole server, then 429
 _ROOM_FAIL_WINDOW = 60.0  # seconds the wrong-code limit looks back
 # players of a tournament game: the names there are the models', and no model may learn who it plays against
 _PLAIN_NAMES = ("Ada", "Ben", "Cleo", "Dan", "Eve", "Finn")
-_CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+_CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
 _CSP = "default-src 'self'"  # the strict policy every page is sent with
 
 

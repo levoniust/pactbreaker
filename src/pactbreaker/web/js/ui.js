@@ -65,6 +65,15 @@ export function svg(tag, attrs = {}, ...children) {
   return node;
 }
 
+const loadedCss = new Set();
+
+// The style of one part, added once: loadCss("map.css").
+export function loadCss(name) {
+  if (loadedCss.has(name) || document.querySelector(`link[href$="css/${name}"]`)) return;
+  loadedCss.add(name);
+  document.head.appendChild(el("link", { rel: "stylesheet", href: `/css/${name}` }));
+}
+
 export function clear(node) {
   if (!node) return;
   while (node.firstChild) node.removeChild(node.firstChild);
