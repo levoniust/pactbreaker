@@ -358,6 +358,11 @@ def _from_actions(value: Any, kind: str, diary: str) -> tuple[list[dict], str]:
                            or not any(t in ("place", "message", "offer") for t in types)):
         raise BadAnswer("turn answer must contain at most one 'place' action, at most one talk action, "
                         "and at least one of them")
+    # both mean one thing only: ending the turn ends the attacks too, and the one move ends the turn anyway
+    if kind == "attack" and types[-2:] == ["end_attacks", "end_turn"]:
+        del actions[-2], types[-2]
+    if kind == "move" and types[-2:] == ["move", "end_turn"]:
+        del actions[-1], types[-1]
     if kind == "attack" and (types.count("end_attacks") > 1
                              or (types.count("end_attacks") and types[-1] != "end_attacks")
                              or types.count("end_turn") > 1
@@ -443,8 +448,6 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
             raise BadAnswer("end_attacks must be a boolean")
         if "end_turn" in data and type(data["end_turn"]) is not bool:
             raise BadAnswer("end_turn must be a boolean")
-        if data.get("end_attacks") is True and data.get("end_turn") is True:
-            raise BadAnswer("attack answer must not combine 'end_attacks' and 'end_turn'")
         if "attacks" not in data:
             if data.get("end_turn") is True:
                 return _optional_talk(data) + [{"type": "end_turn"}], diary
@@ -475,8 +478,6 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
                 main = [_move_from(data["move"], "move")]
             else:
                 raise BadAnswer("move must be an object or null")
-            if data.get("end_turn") is True:
-                raise BadAnswer("move answer must not combine 'move' with 'end_turn': true")
         elif data.get("end_turn") is True:
             main = [{"type": "end_turn"}]
         elif {"from", "to", "armies"} <= set(data):
@@ -886,7 +887,7 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
                 'attack phase in the same answer. Use an empty "attacks" list to end the attack phase '
                 f'with no attacks. Optionally add {talk} alone or before the attacks: it is sent first, '
                 'and you are then asked again for the attacks. '
-                'Add "end_turn": true as the last item to end your turn, with or without attacks.']
+                'Add "end_turn": true instead to end your whole turn and skip your move, with or without attacks.']
         return ("Make your attacks, or end the attack phase.", desc + _pact_format(settings, table)
                 + _offer_examples(settings, table),
                 '{"diary": "What I am attacking and why.", '

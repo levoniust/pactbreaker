@@ -327,3 +327,18 @@ def test_a_player_is_told_what_it_already_sent_this_turn():
     game.act(other, {"type": "reply", "id": number, "text": None})
     assert f"Already sent and answered this turn: message to seat {other} (texts" in ask()
     assert "Already sent" not in request(views.view(game, other), views.facts(game, other), "reply", [])
+
+
+@pytest.mark.parametrize("kind, answer, expected", [
+    ("attack", {"attacks": [], "end_attacks": True, "end_turn": True}, ["end_turn"]),
+    ("attack", {"end_attacks": True, "end_turn": True}, ["end_turn"]),
+    ("attack", {"attacks": [{"from": 0, "to": 1}], "end_attacks": True, "end_turn": True}, ["attack", "end_turn"]),
+    ("attack", {"actions": [{"type": "end_attacks"}, {"type": "end_turn"}]}, ["end_turn"]),
+    ("move", {"move": {"from": 0, "to": 1, "armies": 2}, "end_turn": True}, ["move"]),
+    ("move", {"move": None, "end_turn": True}, ["end_turn"]),
+    ("move", {"actions": [{"type": "move", "from": 0, "to": 1, "armies": 2}, {"type": "end_turn"}]}, ["move"]),
+])
+def test_ending_twice_in_one_answer_is_understood(kind, answer, expected):
+    """All four models answered like this in a marathon game; it can only mean one thing."""
+    actions, _ = parse(json.dumps({"diary": "d", **answer}), kind)
+    assert [a["type"] for a in actions] == expected

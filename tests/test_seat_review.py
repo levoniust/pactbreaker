@@ -420,7 +420,7 @@ def test_end_turn_in_attack_kind_is_accepted():
     to_attack(game)
     assert game.act(0, {"type": "end_turn"}) and game.state.phase == Phase.REINFORCE
     prompt = request(views_mod.view(game, 0), views_mod.facts(game, 0), "attack", [])
-    assert '"end_turn": true as the last item' in prompt
+    assert '"end_turn": true instead to end your whole turn' in prompt
 
 
 def test_talk_alone_in_attack_and_move_is_accepted():
