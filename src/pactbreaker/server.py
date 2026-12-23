@@ -54,6 +54,7 @@ from .odds import capture_chance, expected_losses
 from .report import html as report_html
 from .runner import Runner
 from .settings import PRESETS, check as check_settings, describe, make
+from .speech import SpeechError, Speaker
 from .store import SaveError, Store
 from .worldgen import generate as generate_world
 
@@ -601,6 +602,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._get_room(tail, query)
             elif target == "scoreboard" and not tail:
                 self._get_scoreboard(tail, query)
+            elif target == "speech" and not tail:
+                self._json(200, {"on": self.server.speaker.on()})
             else:
                 self._fail(404, "not_found", "no such call")
         elif method == "POST":
@@ -630,6 +633,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "import" and not tail:
                 if self._admin():
                     self._post_import(tail, query)
+            elif target == "speech" and not tail:
+                if self._admin():
+                    self._post_speech(tail, query)
             else:
                 self._fail(404, "not_found", "no such call")
         elif method == "DELETE":
@@ -802,6 +808,67 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._need(len(tail) == 2 and _ID_RE.fullmatch(tail[0]) and tail[1] == "test", "no such call")
         result = self.server.book.test(tail[0])
         self._json(200, result)
+
+    # -- /api/speech ---------------------------------------------------------------------
+
+    def _post_speech(self, tail: list[str], query: str) -> None:
+        """POST /api/speech (admin): {url, model, voices?, key?} turns speech on, {"off": true} off."""
+        body = self._read_json()
+        if body is None:
+            return
+        if body.get("off") is True:
+            self.server.speaker.off()
+            self._json(200, {"on": False})
+            return
+        url = self._str(body, "url")
+        model = self._str(body, "model", maximum=500)
+        voices = body.get("voices", ["alloy"])
+        self._need(isinstance(voices, list) and voices
+                   and all(isinstance(v, str) and 0 < len(v.strip()) <= 200 for v in voices),
+                   "voices must be a non-empty list of short names")
+        key = self._opt_str(body, "key", maximum=4096)
+        try:
+            self.server.speaker.configure(url, model, voices, key=key)
+        except ValueError as error:
+            self._fail(400, "bad_request", str(error))  # a message written here: safe to send
+        self._json(200, {"on": True})
+
+    def _game_speech(self, record: GameRecord, caller: _Caller) -> None:
+        """POST /api/games/ID/speech {no}: the sound of one message, reply, offer or answer, in the
+        caller's own numbering and only of what the caller may see. The words of the event only:
+        never a thought."""
+        if caller.role == "none":
+            self._fail(403, "no_access", "a seat or host token is needed")
+            return
+        body = self._read_json()
+        if body is None:
+            return
+        number = self._int(body, "no", minimum=1)
+        speaker = self.server.speaker
+        if not speaker.on():
+            self._fail(404, "speech_off", "speech is turned off")
+            return
+        viewer = caller.seat if caller.role == "seat" else len(record.game.state.players)  # a seat nobody has: public only
+
+        def pick(game: Any) -> dict | None:
+            shown = views.own_events(game.events, viewer) if not record.minds_open() \
+                else views.events_for(game.events, viewer)
+            return next((e for e in shown if e.get("no") == number), None)
+
+        event = record.runner.read(pick)
+        data = event.get("data") if event and event.get("type") in ("message", "reply", "offer", "answer") else None
+        text = data.get("text") if isinstance(data, dict) else None
+        if not isinstance(text, str) or not text.strip():
+            self._fail(404, "no_such_message", "no such message")
+            return
+        seat = data.get("from")
+        voice_seat = seat if isinstance(seat, int) and not isinstance(seat, bool) else 0
+        try:
+            sound, ctype = speaker.say(text, voice_seat)
+        except SpeechError:
+            self._fail(502, "speech_failed", "the speech server did not answer")
+            return
+        self._bytes(200, sound, ctype, {"Cache-Control": "no-store"})
 
     # -- /api/games: list, create, open (admin) ----------------------------------------------
 
@@ -1249,6 +1316,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._fail(403, "no_access", "a seat or host token is needed")
                 return
             self._cheat(record)
+        elif what == "speech":
+            self._game_speech(record, caller)
         else:
             self._fail(404, "not_found", "no such call")
 
@@ -1727,6 +1796,7 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.admin_token = _admin_token(self.data_dir)  # created once, kept in admin-token (0600)
         self.store = store if store is not None else Store(os.path.join(self.data_dir, "games.db"))
         self.book = ModelBook(os.path.join(self.data_dir, "models.json"))
+        self.speaker = Speaker(os.path.join(self.data_dir, "speech.json"))
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
         self.lock = threading.RLock()
