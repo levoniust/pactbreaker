@@ -152,7 +152,7 @@ def test_offer_full_to_and_fro_accept():
     assert state.turn.open == [] and len(state.pacts) == 1
     assert state.pacts[0].a == 0 and state.pacts[0].b == 1 and state.pacts[0].last_round == 4
     assert emit.find("answer") == [({"id": 0, "from": 1, "to": 0, "answer": "accept", "text": "done"}, [0, 1])]
-    assert emit.find("pact_signed")[0][0]["pact_id"] == 0
+    assert emit.find("pact_signed")[0][0]["pact_id"] == state.pacts[0].id
 
 
 def test_offer_refuse():

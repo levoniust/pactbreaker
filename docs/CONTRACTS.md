@@ -387,7 +387,7 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | `GET /api/games`, `POST /api/games` | list; create `{settings, seats, world_code?, open_minds?}` -> `{id, host_token, seat_tokens}` |
 | `GET /api/games/ID` | view for the caller's token: seat, host (watching) or none |
 | `GET /api/games/ID/live?after=NO` | SSE: events, text, status this caller may see |
-| `POST /api/games/ID/act` | `{action, number}` with a seat token |
+| `POST /api/games/ID/act` | `{action, number}` with a seat token; `number` comes from the last view |
 | `POST /api/games/ID/pause`, `/resume`, `/stop`, `/continue`, `/fork`, `/replace` | host token |
 | `GET /api/games/ID/report`, `/export`; `POST /api/import` | |
 | `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |
@@ -397,6 +397,10 @@ Three kinds of token: **admin** (file `admin-token` in the data folder, printed 
 listing saved games), **host** (one game) and **seat** (one person in one game). `POST /api/games/ID/open` loads a saved game, paused, with
 new tokens. Report and export hold every secret, so they are closed until thoughts may be seen. `cloud_requests` in the body of a new
 game is the request limit all its cloud models share.
+
+Numbers never give away hidden things: while minds are closed every caller gets the events numbered 1, 2, 3, ... for them alone, in
+the view, the stream (`after` counts the same way) and the answer to an action. Public pacts are numbered 0, 2, 4, ..., secret ones get
+odd numbers counted per pair, and a wrong pact number always gets the same refusal. When minds open, load the view again.
 
 Tokens: 32 random bytes, header `Authorization: Bearer`, compared in constant time. Thoughts and secrets of others: only in games
 without people, with open minds, after a cheat, or when the game is over. Bodies over 1 MB, bad JSON, unknown paths and wrong

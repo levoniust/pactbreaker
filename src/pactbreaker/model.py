@@ -201,7 +201,7 @@ class GameState:
     phase: Phase = Phase.PLACEMENT
     round: int = 1
     turn_no: int = 0  # counts every turn of the game, starting at 0
-    pacts: list[Pact] = field(default_factory=list)  # all, also finished ones; index = Pact.id
+    pacts: list[Pact] = field(default_factory=list)  # all, also finished ones, in the order of signing; numbers: pacts._new_id
     next_talk_id: int = 0
     winner: int | None = None
 

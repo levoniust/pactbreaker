@@ -7,6 +7,7 @@ import time
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any, Callable
 
+from . import views
 from .model import Phase, RuleError
 
 if TYPE_CHECKING:  # engine.py and store.py are written at the same time; only the types are needed here
@@ -136,7 +137,8 @@ class Runner:
             self._cv.notify_all()
 
     def submit(self, seat: int, action: dict[str, Any], number: int) -> list[dict[str, Any]]:
-        """A person's action. `number` must be the events so far, else RuleError("stale"); nothing changes.
+        """A person's action. `number` must be how many events this seat has been allowed to see so far (the view's
+        "number"), else RuleError("stale"); nothing changes. Events hidden from the seat neither count nor block it.
         A save failure is RuleError("save_failed"): the game was put back, so the same action may be sent again."""
         with self._cv:
             if self._stopped:
@@ -145,9 +147,9 @@ class Runner:
                 raise RuleError("paused", "the game is paused")
             if self._spec(seat).get("kind", "person") != "person":
                 raise RuleError("not_a_person", f"seat {seat} is not played by a person")
-            current = len(self.game.events)
+            current = len(views.events_for(self.game.events, seat))
             if number != current:
-                raise RuleError("stale", f"the game has {current} events, this answer said {number}")
+                raise RuleError("stale", f"the game has moved on: {current} events now, this answer said {number}")
             try:
                 events = self._commit(lambda: self.game.act(seat, action))
             except SaveFailed:

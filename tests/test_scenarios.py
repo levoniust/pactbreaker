@@ -752,7 +752,7 @@ def test_contradicting_pacts_private_warning():
     conf = [e for e in g.events if e["type"] == "pact_conflict"]
     assert len(conf) == 1
     assert conf[0]["visible_to"] == [ANN]
-    assert set(conf[0]["data"]["pact_ids"]) == {0, 1}
+    assert set(conf[0]["data"]["pact_ids"]) == {p.id for p in g.state.pacts}
     assert len(g.state.pacts) == 2
 
 

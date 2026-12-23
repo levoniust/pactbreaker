@@ -994,9 +994,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         read = record.runner.read
         if caller.role == "seat":
             if record.minds_open():
-                self._json(200, read(views.spectator))  # people see everything once minds are open
+                shown = views.spectator  # people see everything once minds are open
             else:
-                self._json(200, read(lambda game: views.view(game, caller.seat)))
+                def shown(game: Any) -> dict:
+                    return views.view(game, caller.seat)
+            # "number" goes back with the next action; it stays the seat's own count when minds open
+            self._json(200, read(lambda game: {**shown(game), "number": len(views.events_for(game.events, caller.seat))}))
         elif caller.role == "host":
             if record.minds_open():
                 self._json(200, read(views.spectator))
@@ -1072,6 +1075,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._need(isinstance(action, dict), "action must be an object")
         number = self._int(body, "number", minimum=0)
         events = record.runner.submit(caller.seat, action, number)  # stale number -> RuleError -> 409
+        if not record.minds_open():
+            before = len(views.events_for(record.game.events[:events[0]["no"] - 1], caller.seat)) if events else 0
+            events = [{**e, "no": before + n} for n, e in enumerate(views.events_for(events, caller.seat), 1)]
         self._json(200, {"events": list(events or [])})
 
     def _host_pause(self, record: GameRecord) -> None:
@@ -1200,7 +1206,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Server-Sent Events: events, text and status this caller may see; never blocks the game.
 
         Replay comes from the game's own events, bounded by the newest published event number:
-        an event appended but not published yet arrives live, nothing is missed or sent twice."""
+        an event appended but not published yet arrives live, nothing is missed or sent twice.
+
+        While minds are closed the events are numbered for this caller alone (views.own_events), and `after` counts the
+        same way. Once minds open the real numbers come; they are never smaller. Load the view again then."""
         after: int | None = None
         if query:
             params = urllib.parse.parse_qs(query, keep_blank_values=True)
@@ -1234,6 +1243,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(b"data: " + payload + b"\n\n")
                 self.wfile.flush()
 
+            outsider = len(record.game.state.players)
+            viewer = caller.seat if caller.role == "seat" else outsider
+            counted = 0  # events this caller was allowed to see with minds closed
+
+            def numbered(ev: dict) -> dict | None:
+                """The event as this caller may see it, or None."""
+                nonlocal counted
+                own = bool(views.events_for([ev], viewer))
+                counted += own
+                if not self._allowed({"kind": "event", "data": ev}, record, caller):
+                    return None
+                if record.minds_open():
+                    return ev
+                return {**ev, "no": counted} if own else None
+
             send({"kind": "status", "data": self._filter_status(record.status(), caller.role == "host")})
             for ev in record.game.events:  # the replay source: the game's own events
                 if conn.dead:
@@ -1243,12 +1267,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 no = ev.get("no")
                 if isinstance(no, bool) or not isinstance(no, int):
                     continue
-                if after is not None and no <= after:
-                    continue
                 if no > watermark:
                     continue  # not published yet: it arrives live, never twice
-                if self._allowed({"kind": "event", "data": ev}, record, caller):
-                    send({"kind": "event", "data": ev})
+                shown = numbered(ev)
+                if shown is not None and (after is None or shown["no"] > after):
+                    send({"kind": "event", "data": shown})
             for rec in backlog:  # text pieces only: events never enter the buffer
                 if not conn.dead and self._allowed(rec, record, caller):
                     send(rec)
@@ -1263,7 +1286,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     break
                 if rec.get("kind") == "status":
                     rec = {"kind": "status", "data": self._filter_status(rec["data"], caller.role == "host")}
-                if self._allowed(rec, record, caller):
+                if rec.get("kind") == "event":
+                    shown = numbered(rec["data"])
+                    if shown is not None:
+                        send({"kind": "event", "data": shown})
+                elif self._allowed(rec, record, caller):
                     send(rec)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass  # the reader went away: drop it, the game does not notice

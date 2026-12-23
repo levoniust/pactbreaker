@@ -916,7 +916,7 @@ def test_act_flow(env, monkeypatch):
     assert status == 409 and obj["error"]["code"] == "stale"
     # seat 2 is not the turn seat any more: refused
     status, _, obj = env.json("POST", f"/api/games/{gid}/act", token=game["seat_tokens"]["2"],
-                              body={"action": {"type": "place", "placements": []}, "number": number})
+                              body={"action": {"type": "place", "placements": []}, "number": number - 1})
     assert status == 400 and obj["error"]["code"] == "not_active"
     # an unknown action type: refused cleanly
     status, _, obj = env.json("POST", f"/api/games/{gid}/act", token=game["seat_tokens"]["1"],
@@ -1047,16 +1047,16 @@ def test_stream_visibility_per_visitor(env, monkeypatch):
         assert r0[-2]["data"]["data"]["text"] == "MKPRIV-wolf"
         r2 = s2.read(base + 2)  # seat 2 is not a party: only the public roll
         assert [r["kind"] for r in r2] == ["status"] + ["event"] * (base + 1)
-        assert r2[-1]["data"]["no"] == base + 2
+        assert r2[-1]["data"]["no"] == base + 1  # no gap: a gap would show that something was hidden
         rh = sh.read(base + 2)  # the host with minds closed: the public game only
-        assert rh[-1]["data"]["no"] == base + 2
+        assert rh[-1]["data"]["no"] == base + 1
         # live: a public event goes to every visitor, exactly once
         ev = {"no": base + 3, "type": "roll", "visible_to": None, "data": {}}
         record.game.events.append(ev)
         record.hub.publish("event", ev)
         assert s0.read(1)[0]["data"]["no"] == base + 3
-        assert s2.read(1)[0]["data"]["no"] == base + 3
-        assert sh.read(1)[0]["data"]["no"] == base + 3
+        assert s2.read(1)[0]["data"]["no"] == base + 2
+        assert sh.read(1)[0]["data"]["no"] == base + 2
         # a reader that vanishes must not stop the game
         s2.close()
         time.sleep(0.2)  # one ping cycle: the vanished reader is noticed and dropped
@@ -1064,7 +1064,7 @@ def test_stream_visibility_per_visitor(env, monkeypatch):
         record.game.events.append(ev)
         record.hub.publish("event", ev)
         assert s0.read(1)[0]["data"]["no"] == base + 4  # the game still runs for the others
-        assert sh.read(1)[0]["data"]["no"] == base + 4
+        assert sh.read(1)[0]["data"]["no"] == base + 3
     finally:
         s0.close()
         s2.close()
@@ -1084,18 +1084,18 @@ def test_stream_replay_no_miss_no_dup(env, monkeypatch):
         record.game.events.append(ev)  # the runner appends before it publishes, always
         record.hub.publish("event", ev)
     host = game["host_token"]
-    s = Stream(env, f"/api/games/{gid}/live?after={base + 1}", token=host)
+    s = Stream(env, f"/api/games/{gid}/live?after={base}", token=host)
     try:
         # status + the public seed + the three new ones; everything up to after is skipped
         recs = s.read(5)
         nos = [r["data"]["no"] for r in recs if r["kind"] == "event"]
-        assert nos == [base + 2, base + 3, base + 4, base + 5]
+        assert nos == [base + 1, base + 2, base + 3, base + 4]  # the host does not see the private seed
         with pytest.raises(TimeoutError):
             s.read(1, timeout=0.5)  # nothing arrives twice, nothing is missed
     finally:
         s.close()
     # published while the reader listens: each event arrives exactly once
-    s2 = Stream(env, f"/api/games/{gid}/live?after={base + 5}", token=host)
+    s2 = Stream(env, f"/api/games/{gid}/live?after={base + 4}", token=host)
     try:
         assert s2.read(1)[0]["kind"] == "status"
         for no in (base + 6, base + 7, base + 8, base + 9, base + 10):
@@ -1103,7 +1103,7 @@ def test_stream_replay_no_miss_no_dup(env, monkeypatch):
             record.game.events.append(ev)
             record.hub.publish("event", ev)
         nos = [r["data"]["no"] for r in s2.read(5) if r["kind"] == "event"]
-        assert nos == [base + 6, base + 7, base + 8, base + 9, base + 10]
+        assert nos == [base + 5, base + 6, base + 7, base + 8, base + 9]
     finally:
         s2.close()
 

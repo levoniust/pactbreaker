@@ -155,10 +155,8 @@ def check_terms(state, terms, a: int, b: int) -> dict:
 
     if kind == "end_pact":
         pact_id = terms.get("pact_id")
-        if not _is_int(pact_id) or pact_id < 0 or pact_id >= len(getattr(state, "pacts", [])):
-            raise RuleError("invalid_terms", f"unknown pact_id {pact_id!r}")
-        existing = state.pacts[pact_id]
-        if existing.id != pact_id or {existing.a, existing.b} != {a, b} or existing.status != "active":
+        existing = find(state, pact_id)  # one answer for every wrong number: others' pacts are none of their business
+        if existing is None or {existing.a, existing.b} != {a, b} or existing.status != "active":
             raise RuleError("invalid_terms", "pact_id does not name an active pact between these seats")
         if "rounds" in terms and terms["rounds"] is not None:
             raise RuleError("invalid_terms", "end_pact takes no rounds")
@@ -308,6 +306,23 @@ def _replace(state: Any, old: Pact, new_terms: dict, emit: Any) -> None:
     _end_pact_plain(state, old, "agreed" if hidden else "replaced", [], emit)
 
 
+def find(state: Any, pact_id: Any) -> Pact | None:
+    """The pact with this number, or None."""
+    return next((p for p in state.pacts if p.id == pact_id), None) if _is_int(pact_id) else None
+
+
+def _new_id(state: Any, a: int, b: int, secret: bool) -> int:
+    """Public pacts count 0, 2, 4, ...; secret ones have odd numbers, counted for each pair on its own.
+    With one count for all, the number of the next pact would tell how many secret ones others have signed."""
+    if not secret:
+        return 2 * sum(not p.terms.get("secret", False) for p in state.pacts)
+    low, high = sorted((a, b))
+    pair = high * (high - 1) // 2 + low
+    pairs = len(state.players) * (len(state.players) - 1) // 2
+    earlier = sum(p.terms.get("secret", False) and {p.a, p.b} == {a, b} for p in state.pacts)
+    return 2 * (pair + pairs * earlier) + 1
+
+
 def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
     """Create a pact after checking everything; nothing changes on RuleError."""
     normalised = check_terms(state, terms, a, b)
@@ -315,14 +330,14 @@ def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
         check_sources(state, a, normalised, sources_a)
         check_sources(state, b, normalised, sources_b)
         end_early(state, normalised["pact_id"], emit)
-        return state.pacts[normalised["pact_id"]]
+        return find(state, normalised["pact_id"])
     stake_a, sweet_a = check_sources(state, a, normalised, sources_a)
     stake_b, sweet_b = check_sources(state, b, normalised, sources_b)
     for old in list(state.active_pacts()):
         if {old.a, old.b} == {a, b} and old.terms.get("kind") == normalised["kind"]:
             _replace(state, old, normalised, emit)
     pact = Pact(
-        id=len(state.pacts),
+        id=_new_id(state, a, b, normalised["secret"]),
         a=a,
         b=b,
         terms=normalised,
@@ -375,7 +390,7 @@ def on_attack(state, attacker, defender, emit) -> None:
     """Break ceasefires between the two, before the first roll."""
     if attacker == defender:
         return
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if pact.status == "active" and pact.terms.get("kind") == "ceasefire":
             if {pact.a, pact.b} == {attacker, defender}:
                 _break_pact(state, pact, attacker, "attack", emit)
@@ -467,7 +482,7 @@ def _settle_joint_target(state: Any, pact: Pact, emit: Any, *, allow_breaks: boo
 def on_turn_end(state, seat, emit) -> None:
     """Check shared_border pacts of `seat`, then collect reserved armies."""
     violations: list[Pact] = []
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if pact.status != "active" or pact.terms.get("kind") != "shared_border" or seat not in (pact.a, pact.b):
             continue
         max_armies = pact.terms.get("max_armies", 0)
@@ -475,14 +490,14 @@ def on_turn_end(state, seat, emit) -> None:
             violations.append(pact)
     for pact in violations:
         _break_pact(state, pact, seat, "shared_border", emit)
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if pact.status == "active" and not pact.collected:
             _collect(state, pact, emit)
 
 
 def on_round_end(state, emit) -> None:
     """Settle pacts whose last_round has been reached."""
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if pact.status != "active" or state.round < pact.last_round:
             continue
         if pact.terms.get("kind") == "joint_target":
@@ -495,7 +510,7 @@ def on_round_end(state, emit) -> None:
 
 def on_eliminated(state, seat, emit) -> None:
     """Void pacts of the eliminated party; settle joint targets against them."""
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if pact.status != "active" or seat not in (pact.a, pact.b):
             continue
         pact.status = "void"
@@ -507,7 +522,7 @@ def on_eliminated(state, seat, emit) -> None:
             {"pact_id": pact.id, "reason": "eliminated", "kept": []},
             _visibility_of_pact(pact),
         )
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if (
             pact.status == "active"
             and pact.terms.get("kind") == "joint_target"
@@ -519,7 +534,7 @@ def on_eliminated(state, seat, emit) -> None:
 
 def on_last_two(state, emit) -> None:
     """End every active pact, returning stakes, with no kept credit."""
-    for pact in sorted(state.pacts, key=lambda p: p.id):
+    for pact in list(state.pacts):
         if pact.status == "active":
             _pay_gifts(state, pact, emit)
             _end_pact_plain(state, pact, "last_two", [], emit)
@@ -527,10 +542,10 @@ def on_last_two(state, emit) -> None:
 
 def end_early(state, pact_id, emit) -> None:
     """End one active pact by agreement, returning its stakes."""
-    if not _is_int(pact_id) or pact_id < 0 or pact_id >= len(getattr(state, "pacts", [])):
+    pact = find(state, pact_id)
+    if pact is None:
         raise RuleError("pact_not_found", f"unknown pact_id {pact_id!r}")
-    pact = state.pacts[pact_id]
-    if pact.id != pact_id or pact.status != "active":
+    if pact.status != "active":
         raise RuleError("pact_not_active", f"pact {pact_id} is not active")
     _pay_gifts(state, pact, emit)
     _end_pact_plain(state, pact, "agreed", [], emit)

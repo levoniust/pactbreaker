@@ -289,7 +289,7 @@ def test_sign_conflict_ceasefire_then_joint_target_against_partner():
     events.clear()
     pacts.sign(state, 0, 2, {"kind": "joint_target", "rounds": 1, "target": 1}, [], [], emit)
     # Only seat 0 promised to attack its ceasefire partner 1; seat 2 has no such pact.
-    assert [(d["pact_ids"], v) for d, v in visible(events, "pact_conflict")] == [([0, 1], [0])]
+    assert [(d["pact_ids"], v) for d, v in visible(events, "pact_conflict")] == [([p.id for p in state.pacts], [0])]
 
 
 def test_sign_conflict_joint_target_then_ceasefire():
@@ -298,7 +298,7 @@ def test_sign_conflict_joint_target_then_ceasefire():
     pacts.sign(state, 0, 2, {"kind": "joint_target", "rounds": 1, "target": 1}, [], [], emit)
     events.clear()
     sign_ceasefire(state, emit)  # 0-1 ceasefire, but 0 promised to attack 1
-    assert [(d["pact_ids"], v) for d, v in visible(events, "pact_conflict")] == [([0, 1], [0])]
+    assert [(d["pact_ids"], v) for d, v in visible(events, "pact_conflict")] == [([p.id for p in state.pacts], [0])]
 
 
 def test_no_conflict_joint_target_against_a_third_player():

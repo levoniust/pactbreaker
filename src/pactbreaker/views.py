@@ -7,7 +7,7 @@ from typing import Any
 
 from .model import GameState, Pact, Phase, Player, RuleError
 
-__all__ = ["view", "facts", "spectator", "events_for"]
+__all__ = ["view", "facts", "spectator", "events_for", "own_events"]
 
 
 def _copy_event(e: dict[str, Any]) -> dict[str, Any]:
@@ -32,6 +32,12 @@ def events_for(events: list[dict[str, Any]], seat: int | None) -> list[dict[str,
         if who is None or (not outsider and (seat is None or seat in who)):
             out.append(_copy_event(e))
     return out
+
+
+def own_events(events: list[dict[str, Any]], seat: int) -> list[dict[str, Any]]:
+    """Events this seat may see, numbered 1, 2, 3, ... for this seat alone. The real numbers would have gaps, and the
+    size of a gap tells whether two others signed something in secret."""
+    return [{**e, "no": number} if "no" in e else e for number, e in enumerate(events_for(events, seat), 1)]
 
 
 def _pact_shown(p: Pact, seat: int | None) -> bool:
@@ -119,7 +125,7 @@ def _build(game: Any, seat: int | None) -> dict[str, Any]:
         "territories": _territory_dicts(state, seat),
         "turn": _turn_dict(state, seat),
         "pacts": [_pact_dict(p, seat) for p in state.pacts if _pact_shown(p, seat)],
-        "events": events_for(game.events, seat),
+        "events": events_for(game.events, None) if seat is None else own_events(game.events, seat),
         "dice": {"fingerprint": game.dice.fingerprint()},
     }
 

@@ -591,7 +591,7 @@ def test_end_pact_alone_refused(engine):
     game = _game(engine)
     _to_reinforce(game)
     _signed_pact(game)
-    game.act(0, {"type": "offer", "to": 1, "terms": {"kind": "end_pact", "pact_id": 0}, "sources": []})
+    game.act(0, {"type": "offer", "to": 1, "terms": {"kind": "end_pact", "pact_id": game.state.pacts[0].id}, "sources": []})
     _assert_refused(game, 0, {"type": "answer", "id": _awaiting_id(game), "answer": "accept", "sources": []})
     _assert_refused(game, 2, {"type": "answer", "id": _awaiting_id(game), "answer": "accept", "sources": []})
     assert game.state.pacts[0].status == "active"
@@ -609,7 +609,7 @@ def test_end_pact_accept_twice_refused(engine):
     game = _game(engine)
     _to_reinforce(game)
     _signed_pact(game)
-    game.act(0, {"type": "offer", "to": 1, "terms": {"kind": "end_pact", "pact_id": 0}, "sources": []})
+    game.act(0, {"type": "offer", "to": 1, "terms": {"kind": "end_pact", "pact_id": game.state.pacts[0].id}, "sources": []})
     talk_id = _awaiting_id(game)
     game.act(1, {"type": "answer", "id": talk_id, "answer": "accept", "sources": []})
     assert game.state.pacts[0].status == "ended"
