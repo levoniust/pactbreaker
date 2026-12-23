@@ -1,0 +1,128 @@
+# Front end: contract for everybody who builds a part
+
+Part B of docs/PLAN.md. Read section 2 ("How a game works", "Watching the AIs talk and think") there and the server.py part of
+docs/CONTRACTS.md. The engine and its rules are finished: the front end never decides a rule, it asks the server.
+
+## Ground rules
+- Plain HTML, CSS and JavaScript (ES modules) in `src/pactbreaker/web/`. No framework, no build step, no download from the internet: no CDN,
+  no web fonts, no pictures. Everything drawn is inline SVG made of lines. Python side: standard library only.
+- Every text from players or models goes in with `textContent`, never `innerHTML`. `innerHTML` is not used at all.
+- Only the files of your part. Need something from another part: use it exactly as written here, and write a tiny stand-in for your test.
+- Works at 1280x720 and larger, at 820x1180 (tablet) and 390x844 (phone). Everything reachable by keyboard; visible focus; buttons are
+  `<button>`; text contrast at least 4.5:1; `prefers-reduced-motion` switches animations off. Colour is never the only sign for a player:
+  each seat also has a letter/shape (`seat.mark`).
+- Plain words. A person who has never seen the game must understand each label. No jargon, no debug texts, no JSON on screen.
+- Errors are shown with `ui.toast(text, "error")` in words, and the screen stays usable. Every request can fail or be slow: show it.
+- No global variables, no inline handlers (the server sends a strict Content-Security-Policy: `default-src 'self'`; `style` attributes set
+  through JS `element.style` are fine, `<style>`/`<script>` blocks inside the page are not).
+- Tests: Python + Playwright against the real server with bots (`tests/web/`, fixture `web` in `tests/web/conftest.py`). Look at your own
+  screenshots at the three sizes before you say you are done.
+
+## Files
+
+| File | Holds |
+|---|---|
+| `index.html` | `<div id="app">`, `<div id="toasts">`, loads `js/main.js` and the css |
+| `css/base.css` | variables, layout, buttons, forms, dialogs, toasts |
+| `css/game.css`, `css/start.css`, `css/after.css` | one per screen; class names start with `g-`, `s-`, `a-` |
+| `js/main.js` | router on `location.hash`, starts the screens |
+| `js/ui.js` | small helpers, dialogs, toasts |
+| `js/api.js` | everything that talks to the server |
+| `js/board.js` | the pure game state from events (no DOM), for live play and replay |
+| `js/map.js` | draws the map and its animations |
+| `js/themes.js` | themes: names, colours, line shapes |
+| `js/start.js` | start menu, new game, seats, models, saved games, join |
+| `js/game.js` | the play screen: turn controls, attack, move, header, pause |
+| `js/chat.js` | reading window: talk, thoughts, pacts, and writing messages and offers |
+| `js/after.js` | end of the game, replay, betrayal timeline, scoreboard |
+| `js/guide.js` | first-game guide and the rules page |
+
+## Addresses (hash)
+`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/replay/ID`, `#/scores`, `#/rules`.
+`#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar.
+
+## Server additions
+| Call | Meaning |
+|---|---|
+| `GET /`, `/css/..`, `/js/..` | the files of `web/`, nothing else (no `..`, no links, right content type, `Cache-Control: no-cache`, the CSP above) |
+| `GET /api/games/ID` | as before, plus `"you": {"seat": n or null, "role": "seat"/"host", "allowed": [...], "waiting": [entries of awaiting() for this seat], "minds_open": bool, "facts": views.facts or null}`, `"seats": [{"seat","name","kind","model","personality","effort"}]` (model names only when minds are open or no person plays; LLM players never get this), `"status"`, `"room"` (host only) |
+| `GET /api/games/ID/thoughts` | `{"thoughts": [...]}`, only while minds are open, else 403; `?after=N` index |
+| `POST /api/odds` | `{attackers, defenders, max_loss?}` -> `{"chance", "lose_attackers", "lose_defenders"}`; pure mathematics, no token |
+| `POST /api/world` | `{settings, world_code?}` -> `{"world": {...}, "code": "..."}` for the preview (admin) |
+| `POST /api/games` | the answer also has `"room"`: 8 letters without look-alikes |
+| `GET /api/rooms/CODE` | `{"game", "title", "free": [{"seat","name"}]}`; `POST /api/rooms/CODE/join` `{"seat", "name"}` -> `{"game","seat","token"}`. A seat is given away once. At most 20 wrong codes a minute for the whole server, then 429 |
+| `POST /api/games/ID/free` | host: `{seat}`; the seat's old token stops working and the seat is free in the room again (somebody lost their browser) |
+
+## js/ui.js
+```js
+export function el(tag, props = {}, ...children)  // el("button", {class: "primary", onclick: fn, "aria-label": "Close"}, "Text", node)
+export function svg(tag, attrs = {}, ...children)
+export function clear(node)
+export function toast(text, kind = "info")        // info | good | error; read out by screen readers
+export function dialog({title, body, buttons})    // buttons: [{label, value, primary?, danger?}] -> Promise<value or null>; Escape = null
+export function confirmDialog(title, text, yes = "Yes", no = "Cancel")  // -> Promise<boolean>
+export function field({label, help, input})       // label + (?) help + input, wired for screen readers
+export const store = {get(key, fallback), set(key, value), remove(key)}  // localStorage, never throws
+export function duration(seconds)                 // "about 2 hours", "40 seconds"
+```
+
+## js/api.js
+```js
+export class ApiError extends Error { code; status }     // message is ready to show
+export const admin = {has(), take(token), forget()}
+export const tokens = {forGame(id) -> {seat, token, host} | null, save(id, {seat, token, host}), all(), remove(id)}
+export async function call(method, path, body, token)    // JSON in and out, ApiError on failure, 20 s limit
+export const api = {settings(), checkSettings(s, seats), models(), addModel(m), removeModel(id), testModel(id), games(), createGame(body), openGame(id),
+  view(id), act(id, action, number), pause(id), resume(id), stop(id), fork(id, no), replace(id, seat, spec), cheat(id), free(id, seat), thoughts(id, after),
+  odds(attackers, defenders, maxLoss), world(settings, code), room(code), join(code, seat, name), scoreboard(), exportGame(id), importGame(file)}
+export function live(id, {after, onEvent, onText, onThinking, onDiary, onStatus, onState}) // fetch-streaming SSE with the token in the header (EventSource cannot);
+  // onState("connected" | "reconnecting"); reconnects by itself with after = last number, waits 1, 2, 4, ... 15 s; returns {close()}
+```
+
+## js/board.js (pure, tested without a page)
+```js
+export function boardFromView(view)               // {seats:[{seat,name,alive,mark}], owner:[], armies:[], reserved:[], round, turn, phase, pacts:Map, world, winner, lastNo}
+export function apply(board, event)               // new board (the old one is unchanged) after one event of CONTRACTS.md; unknown events only move lastNo
+export function boardAt(world, events, no)        // state right after event number no, from game_started on
+export function describe(event, board, themeNames)// one plain sentence: "Red took Rebgan from Blue (lost 2, beat 3)."; "" when not worth a line
+export function important(event)                  // conquered, pact_signed, pact_broken, eliminated, black_death, final_plague, game_over, offers and messages: true
+```
+
+## js/map.js
+```js
+export function createMap(container, world, theme) // -> {update(board, {animate}), select({from, to, choices: Set, hint}), onPick(fn(territoryId)), showAttack(rolls) -> Promise, zoomTo(ids), destroy()}
+```
+SVG, `viewBox` from the polygons with a margin; wheel and pinch zoom, drag, double click = whole map. A land is its polygon: thin outline in the
+region's tint, a glowing edge in the owner's colour, the army number in the middle with the seat's mark. Lands that may be picked glow and are
+`role="button"` with a label "Rebgan, Blue, 3 armies". Sea routes are dashed. Text never covers other text: the name shows on hover, focus or
+when there is room.
+
+## js/themes.js
+```js
+export const THEMES = {grid: {...}, space, medieval, plain, light}  // {id, title, css: {"--bg": ...}, seatColours: [6], seatNames: [6], armiesWord, landWord, pactWord, line: {width, glow, dash, corner}}
+export function applyTheme(id)                     // sets the css variables on <html>, remembers it
+export function current()
+```
+Grid (inside a computer, glowing cyan and orange lines on black) is the default. Names and films of others are not used anywhere.
+
+## js/chat.js
+```js
+export function createChat(container, {game, api, onSend}) // -> {event(e, board), text(p), thinking(p), diary(p), setBoard(board), setOpen(minds), compose(waiting), destroy()}
+```
+Tabs: *All talk* (with a one-line summary per turn), one per player (their talk, and thoughts when minds are open), *Pacts*. Newest at the bottom; it follows
+unless the reader scrolled up, then **To the bottom** appears with the number of new entries. Text arrives in pieces and is joined.
+Writing: a message to one player or to everyone; an offer made with simple controls (what kind, how many rounds, secret or public, deposit and gift
+of each side, from which lands) that says in one sentence what it means before it is sent; answers with **Accept**, **Refuse**, **Counter-offer**.
+
+## js/game.js
+Header: round, whose turn ("Blue is thinking..." with the seconds), phase, **Pause** (*Pause*, *Pausing...*, *Paused, go on*), theme, help, leave.
+Your turn is one clear sentence at a time with one main button: 1. "Place 5 armies: click your lands" (plus/minus, *undo*, *place them all here*),
+2. "Attack? Click one of your lands, then a neighbour" (shows the chance to win and the expected losses, asks how many armies must stay; **Attack**;
+**No more attacks**), 3. "Move armies once, or end your turn". Talking is possible at any point of the own turn. An attack that would break a pact
+asks first and names the pact and what it costs. When a message or offer waits for you, it comes to the front.
+Hold **I + L + M** (also typed quickly one after the other), not while writing: a dialog explains it, then the thoughts open for all people.
+Rolls are shown as dice for a moment and can be switched to fast or off.
+
+## Definition of done for each part
+The functions exist as written, the tests of your part pass, screenshots at the three sizes were looked at, no error in the browser console, and a
+second look for: long names, 6 players, 60 lands, empty lists, a slow or failing server, reload in the middle.
