@@ -139,6 +139,22 @@ asks first and names the pact and what it costs. When a message or offer waits f
 Hold **I + L + M** (also typed quickly one after the other), not while writing: a dialog explains it, then the thoughts open for all people.
 Rolls are shown as dice for a moment and can be switched to fast or off.
 
+## js/sound.js
+```js
+export function play(kind, opts?)     // true when it played; kinds below
+export function forEvent(event, mySeat) // the kind that fits the event, or null
+export const voice // speak(gameId, no, {seat, name}) -> Promise<bool>, skip(), stop(), playing, onChange(cb), available()
+export const audioSettings            // {sound: 0.5, voice: 0.8, autoSpeak: false, muted: false}, saved with store
+export function audioPanel()          // two sliders, two switches and "Try it", plain existing classes
+```
+Every sound is made with the Web Audio API, no sound files; short and soft, at most 0.8 s (victory and plague 2.5 s),
+one common limiter so many at once stay calm, the same kind at most every 60 ms. Kinds: 'place', 'dice', 'hit',
+'conquer', 'pact', 'betrayal', 'offer' (somebody wants an answer), 'yourturn', 'plague', 'knockout', 'victory',
+'click'. A hidden page plays only 'yourturn' and 'offer'; before the first click or key nothing is thrown and the
+sound starts by itself afterwards. `voice` queues api.say() wavs and decodes them, five wait at most and older ones
+drop; without a speech service it returns false quietly. `voice.available()` asks api.speech() once and remembers
+the answer for a minute.
+
 ## Definition of done for each part
 The functions exist as written, the tests of your part pass, screenshots at the three sizes were looked at, no error in the browser console, and a
 second look for: long names, 6 players, 60 lands, empty lists, a slow or failing server, reload in the middle.
