@@ -245,3 +245,13 @@ def test_replace_to_person_is_refused(server):
         "POST", f"/api/games/{game['id']}/replace",
         {"seat": 3, "spec": {"kind": "person", "name": "Dee"}}, token=game["host_token"])
     assert status == 400
+
+
+def test_instructions_say_what_a_border_pact_does_not_forbid():
+    """A model believed for three rounds that its border pact forbade attacks."""
+    from pactbreaker import settings
+    from pactbreaker.llm.protocol import instructions
+
+    text = instructions(settings.make("standard"), None)
+    assert "it does not forbid attacks" in text
+    assert "Messages are optional" in text

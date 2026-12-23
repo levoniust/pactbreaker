@@ -645,13 +645,13 @@ def instructions(settings: Any, personality: str | None = None) -> str:
         f"Talking: the active player may send at most {messages_per_turn} messages per turn, at most "
         f"{public_per_turn} of them public, each at most {message_length} characters. A message or offer "
         f"can be answered, accepted, refused, or countered; at most {offers_per_pact} offers are made in "
-        "one talk. Text in a message is not a pact: only an accepted offer becomes a pact.",
+        "one talk. Messages are optional and change nothing on the board. Text in a message is not a pact: only an accepted offer becomes a pact.",
     ]
     if pacts_on:
         lines.append(
             "Pacts are recorded deals between two players. Kinds: ceasefire (no attacks on the partner for "
             "the agreed number of rounds), shared_border (at most max_armies on each named border "
-            "territory at the end of your own turn), joint_target (both attack a named third player), and "
+            "territory at the end of your own turn; it does not forbid attacks), joint_target (both attack a named third player), and "
             "end_pact (end an existing pact by agreement)."
         )
         if secret_pacts:
