@@ -1,0 +1,1270 @@
+"""The web server of Pactbreaker (CONTRACTS.md, "Second wave", server.py).
+
+`python -m pactbreaker.server --port 8140 --data DIR [--host 127.0.0.1] [--allow-host NAME]`
+
+ThreadingHTTPServer, JSON bodies, live updates as Server-Sent Events. Rules kept here:
+- seat tokens (people seats only) and the host token are 32 random bytes, compared in constant
+  time; an admin token in admin-token (0600, printed at startup) guards the model book, creating,
+  importing, reopening and listing games;
+- everything a seat or spectator may see goes through views.py, nothing else is sent; people
+  seats see everything once minds are open (after a cheat, open minds, or the game is over),
+  LLM and bot seats never do; thoughts, diary and live text only when minds are open;
+- report and export carry every secret and the dice key: while minds are closed they are refused
+  for everyone, the host included;
+- bodies over 1 MB, bad JSON, NaN/Infinity, unknown paths and wrong types get a clean 4xx;
+  errors never show paths, keys or stack traces, and a refused request closes its connection so
+  an unread body cannot bleed into the next request;
+- slow or disconnected stream readers never block the game: publishers only put into a bounded
+  queue and drop a reader that falls behind; replay comes from the game's own events, bounded by
+  the newest published event number, so no event is missed or duplicated.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import http.server
+import json
+import math
+import os
+import queue
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+from . import views
+from .dice import SecretDice
+from .elo import Scoreboard, setup_key
+from .engine import Game
+from .estimate import duration
+from .llm.connect import Budget
+from .model import Phase, RuleError, Settings
+from .models import ModelBook
+from .report import html as report_html
+from .runner import Runner
+from .settings import PRESETS, check as check_settings, describe, make
+from .store import SaveError, Store
+from .worldgen import generate as generate_world
+
+__all__ = ["GameServer", "main"]
+
+MAX_BODY = 1 * 1024 * 1024  # bodies over this get a clean 413
+TOKEN_BYTES = 32  # 32 random bytes per token, hex in the header
+_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")  # game and model ids
+_SEAT_KINDS = ("person", "llm", "bot")
+_HEARTBEAT = 5.0  # seconds a stream waits before a keep-alive comment
+_QUEUE = 2000  # records a stream reader may fall behind before it is dropped
+_BUFFER = 1000  # text pieces kept for readers that connect late (events replay from the game)
+_READ_TIMEOUT = 30.0  # seconds to wait for a request line or body
+_LOG_MAX = 1000  # log lines kept: method and status only, never a path, header or body
+
+
+class BadRequest(Exception):
+    """A refused request with a message written here: safe to send to the caller."""
+
+
+def _new_token() -> str:
+    """A fresh token: 32 random bytes as hex."""
+    return secrets.token_hex(TOKEN_BYTES)
+
+
+def _same_token(given: str, wanted: str) -> bool:
+    """Constant-time comparison of two tokens."""
+    return hmac.compare_digest(given.encode("utf-8"), wanted.encode("utf-8"))
+
+
+def _is_ip(host: str) -> bool:
+    """True for an IPv4 or IPv6 literal, false for names."""
+    try:
+        import ipaddress
+
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def _no_constant(name: str) -> Any:
+    """Reject NaN, Infinity and -Infinity in every number of a body."""
+    raise ValueError("numbers must be finite")
+
+
+def _admin_token(data_dir: str) -> str:
+    """The admin token: 32 random bytes in admin-token (mode 0600), created once, printed at startup."""
+    path = os.path.join(data_dir, "admin-token")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            token = handle.read().strip()
+        if len(token) == 2 * TOKEN_BYTES:
+            return token
+    except OSError:
+        pass
+    token = _new_token()
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(token + "\n")
+        os.chmod(path, 0o600)
+    except OSError:
+        pass  # no file writable: the token lives in this process only
+    return token
+
+
+@dataclass
+class _Caller:
+    """Who a request comes from: a seat, the host, or nobody."""
+
+    record: GameRecord | None = None
+    role: str = "none"  # "seat" | "host" | "none"
+    seat: int = -1
+
+
+@dataclass
+class GameRecord:
+    """One running game and everything the server keeps about it."""
+
+    id: str
+    game: Game
+    runner: Runner
+    host_token: str
+    seat_tokens: dict[int, str]  # people seats only: LLM and bot seats are played by the runner
+    seats: list[dict]  # JSON-safe specs; the resolved ChatModel never enters here
+    open_minds: bool
+    cheat: bool = False
+    counted: bool = True
+    stopped: bool = False
+    recorded: bool = False  # the finished game is on the scoreboard, exactly once
+    cloud_requests: int | None = None  # the shared request limit of the cloud seats, if any
+    budget: Budget | None = None  # the one Budget of this game: continue and replace go on with it
+    hub: Hub = field(default_factory=lambda: Hub())
+    lock: threading.RLock = field(default_factory=threading.RLock)  # guards continue and the record
+
+    def has_person(self) -> bool:
+        """True when at least one seat is a person."""
+        return any(s.get("kind") == "person" for s in self.seats)
+
+    def minds_open(self) -> bool:
+        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over."""
+        if not self.has_person() or self.open_minds or self.cheat:
+            return True
+        return self.game.state.phase == Phase.OVER
+
+    def status(self) -> dict:
+        try:
+            return self.runner.status()
+        except Exception:  # a broken runner must not take the server down
+            return {"state": "offline", "seat": self.game.state.turn.seat, "since": time.time(), "message": ""}
+
+
+class _Conn:
+    """One stream reader: a bounded queue; a reader that falls behind is dropped, never waited for."""
+
+    def __init__(self) -> None:
+        self.queue: queue.Queue[dict | None] = queue.Queue(maxsize=_QUEUE)
+        self.dead = False
+
+    def offer(self, rec: dict) -> None:
+        if self.dead:
+            return
+        try:
+            self.queue.put_nowait(rec)
+        except queue.Full:
+            self.dead = True  # the reader is too slow: it will be closed at its next check
+
+
+class Hub:
+    """The stream of one game: text pieces for late readers, a queue per connected reader.
+
+    Events are not buffered: a reader replays them from the game's own events, bounded by
+    `last_event_no`, the newest event number published so far. Taking the watermark and adding
+    the reader happen in one lock step, so no event is missed or sent twice."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()  # reentrant: _stream holds it while calling add()
+        self.buffer: deque[dict] = deque(maxlen=_BUFFER)  # text pieces only
+        self.conns: list[_Conn] = []
+        self.last_event_no = 0
+
+    def publish(self, kind: str, data: Any) -> None:
+        """Called by the runner; never blocks: a slow reader is dropped, the game goes on."""
+        rec = {"kind": kind, "data": data}
+        with self.lock:
+            if kind == "event":
+                no = data.get("no") if isinstance(data, dict) else None
+                if isinstance(no, int) and not isinstance(no, bool):
+                    self.last_event_no = max(self.last_event_no, no)
+            elif kind in ("text", "thinking", "diary"):
+                self.buffer.append(rec)  # status needs no buffer: a new reader gets a fresh one
+            for conn in self.conns:
+                conn.offer(rec)
+
+    def add(self) -> _Conn:
+        conn = _Conn()
+        with self.lock:
+            self.conns.append(conn)
+        return conn
+
+    def remove(self, conn: _Conn) -> None:
+        with self.lock:
+            if conn in self.conns:
+                self.conns.remove(conn)
+
+    def snapshot(self) -> list[dict]:
+        with self.lock:
+            return list(self.buffer)
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    """One HTTP connection. Every answer is JSON or SSE; no CORS headers, no stack traces."""
+
+    protocol_version = "HTTP/1.1"
+    timeout = _READ_TIMEOUT  # seconds for the request line and the body; then the connection goes
+    server: GameServer  # set by the ThreadingHTTPServer
+
+    # -- plumbing ------------------------------------------------------------------------
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        """Log method and status only: never a path, a header or a body."""
+        text = fmt % args if args else fmt
+        if text.startswith("code "):  # send_error passes the whole request line along
+            text = text.split(",")[0]
+        self.server.log_lines.append(text)
+
+    def log_request(self, code: int = "-", size: int = "-") -> None:
+        """Override: the default would log the whole request line, path and query included."""
+        self.server.log_lines.append(f"{self.command} {code}")
+
+    def _fail(self, status: int, code: str, message: str) -> None:
+        """One clean error: a fixed code and a safe message, never a path, key or traceback.
+
+        The connection closes: a body that was refused before it was read would otherwise
+        bleed into the next request on this connection."""
+        self._drain_if_unread()
+        self.close_connection = True
+        body = json.dumps({"error": {"code": code, "message": message}}).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
+
+    def _json(self, status: int, obj: Any, headers: dict[str, str] | None = None) -> None:
+        body = json.dumps(obj).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
+
+    def _bytes(self, status: int, data: bytes, ctype: str, headers: dict[str, str] | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except OSError:
+            pass
+
+    def _host_ok(self) -> bool:
+        """Host must be an IP address, localhost, or an --allow-host name; anything else is refused."""
+        raw = self.headers.get("Host")
+        if raw is None:
+            return False
+        host = raw.strip()
+        if host.startswith("["):  # IPv6 literal with port
+            host = host[1 : host.find("]")] if "]" in host else ""
+        elif ":" in host:
+            host = host.rsplit(":", 1)[0]
+        host = host.strip("[]").lower()
+        if not host or host == "localhost":
+            return bool(host)  # empty is bad, localhost is good
+        return _is_ip(host) or host in self.server.allow_hosts
+
+    def _token(self) -> str | None:
+        """The bearer token of this request, or None. Never echoed anywhere."""
+        header = self.headers.get("Authorization")
+        if not header:
+            return None
+        parts = header.split(" ", 1)
+        if len(parts) != 2 or parts[0] != "Bearer" or not parts[1]:
+            return None
+        return parts[1]
+
+    def _admin_ok(self) -> bool:
+        """True when this request carries the admin token of the data folder."""
+        token = self._token()
+        return token is not None and _same_token(token, self.server.admin_token)
+
+    def _admin(self) -> bool:
+        """The admin gate: answers 403 and returns False when the caller is no admin."""
+        if self._admin_ok():
+            return True
+        self._fail(403, "admin_required", "an admin token is needed for this call")
+        return False
+
+    def _caller(self) -> _Caller:
+        """Who this request is, by constant-time token comparison over all live games."""
+        token = self._token()
+        if token is None:
+            return _Caller()
+        for record in self.server.games():
+            if _same_token(token, record.host_token):
+                return _Caller(record=record, role="host")
+            for seat, seat_token in record.seat_tokens.items():
+                if _same_token(token, seat_token):
+                    return _Caller(record=record, role="seat", seat=seat)
+        return _Caller()
+
+    def _drain_if_unread(self) -> None:
+        """Read and drop a request body nobody touched (bounded), so the close is clean.
+
+        On some systems closing a connection over unread body data resets it and destroys
+        the answer already written."""
+        if getattr(self, "_body_read", False):
+            return
+        length = self.headers.get("Content-Length")
+        if not length:
+            return
+        try:
+            size = min(int(length), MAX_BODY + 65536)
+        except ValueError:
+            return
+        try:
+            while size > 0:
+                chunk = self.rfile.read(min(size, 65536))
+                if not chunk:
+                    break
+                size -= len(chunk)
+        except OSError:
+            pass
+
+    def _read_body(self) -> bytes | None:
+        """The request body up to MAX_BODY; None and a 4xx when it is missing, wrong or too big."""
+        length = self.headers.get("Content-Length")
+        if length is None:
+            self._fail(411, "no_body", "this call needs a body with Content-Length")
+            return None
+        try:
+            size = int(length)
+        except ValueError:
+            self._fail(400, "bad_body", "Content-Length is not a number")
+            return None
+        if size < 0:
+            self._fail(400, "bad_body", "Content-Length is not a number")
+            return None
+        self._body_read = True  # this call owns the body now: _fail must not drain it again
+        if size > MAX_BODY:
+            # drain the body (bounded) so the connection closes cleanly: closing over unread
+            # body data would reset the connection and destroy the answer
+            remaining = min(size, MAX_BODY + 65536)
+            try:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 65536))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            except OSError:
+                pass
+            self._fail(413, "body_too_large", f"the body must be at most {MAX_BODY} bytes")
+            return None
+        if size == 0:
+            return b""
+        try:
+            return self.rfile.read(size)
+        except OSError:
+            self._fail(400, "bad_body", "the body could not be read")
+            return None
+
+    def _read_json(self) -> dict | None:
+        """A JSON object body; clean 4xx for empty, broken, too big, non-finite or not-an-object."""
+        raw = self._read_body()
+        if raw is None:
+            return None
+        if not raw.strip():
+            self._fail(400, "bad_json", "the body is empty")
+            return None
+        try:
+            obj = json.loads(raw.decode("utf-8"), parse_constant=_no_constant)
+        except (ValueError, UnicodeDecodeError):
+            self._fail(400, "bad_json", "the body is not valid JSON")
+            return None
+        if not isinstance(obj, dict):
+            self._fail(400, "bad_json", "the body must be a JSON object")
+            return None
+        return obj
+
+    # -- dispatch ------------------------------------------------------------------------
+
+    def _route(self, method: str) -> None:
+        if not self._host_ok():
+            self._fail(403, "bad_host", "this server only answers IP addresses, localhost and allowed names")
+            return
+        path, _, query = self.path.partition("?")  # no urlsplit: it would read //host as a netloc
+        if "\\" in path or "\x00" in path or path.startswith("//"):
+            self._fail(400, "bad_path", "the path is not allowed")
+            return
+        try:
+            path = urllib.parse.unquote(path, errors="strict")
+        except UnicodeDecodeError:
+            self._fail(400, "bad_path", "the path is not valid UTF-8")
+            return
+        if "\\" in path or "\x00" in path or path.startswith("//"):
+            self._fail(400, "bad_path", "the path is not allowed")
+            return
+        segments = path.split("/")
+        # strict segments: empty, "." and ".." anywhere (also from %2e tricks) are refused
+        if any(seg in ("", ".", "..") for seg in segments[1:]):
+            self._fail(404, "not_found", "no such call")
+            return
+        try:
+            self._dispatch(method, segments[1:], query)
+        except BadRequest as error:
+            self._fail(400, "bad_request", str(error))  # a message written here: safe to send
+        except RuleError as error:
+            status = 409 if error.code == "stale" else 400
+            self._fail(status, error.code, str(error.message))
+        except SaveError:
+            self._fail(400, "bad_save", "the save is damaged or unknown")
+        except ValueError:
+            self._fail(400, "bad_request", "the request has the wrong shape")  # never the raw text
+        except BrokenPipeError:
+            pass
+        except Exception:  # never a stack trace, never a path, never a key
+            self.server.log_lines.append(f"internal error in {type(self).__name__}")
+            self._fail(500, "internal", "the server met an unexpected problem")
+
+    def _dispatch(self, method: str, segments: list[str], query: str) -> None:
+        """Strict routing: only the calls in the contract exist, ids are matched literally."""
+        head = segments[0] if segments else ""
+        if head != "api":
+            self._fail(404, "not_found", "no such call")
+            return
+        rest = segments[1:]
+        if not rest:
+            self._fail(404, "not_found", "no such call")
+            return
+        target, tail = rest[0], rest[1:]
+        if method == "GET":
+            if target == "settings" and not tail:
+                self._get_settings(tail, query)
+            elif target == "models" and not tail:
+                if self._admin():
+                    self._get_models(tail, query)
+            elif target == "games" and not tail:
+                if self._admin():
+                    self._get_games(tail, query)
+            elif target == "games" and _ID_RE.fullmatch(tail[0]):
+                self._get_game(tail, query)
+            elif target == "scoreboard" and not tail:
+                self._get_scoreboard(tail, query)
+            else:
+                self._fail(404, "not_found", "no such call")
+        elif method == "POST":
+            if target == "settings" and tail == ["check"]:
+                self._post_settings_check(tail, query)
+            elif target == "models" and not tail:
+                if self._admin():
+                    self._post_models(tail, query)
+            elif target == "models" and len(tail) == 2 and _ID_RE.fullmatch(tail[0]) and tail[1] == "test":
+                if self._admin():
+                    self._post_model_test(tail, query)
+            elif target == "games" and not tail:
+                if self._admin():
+                    self._post_games(tail, query)
+            elif target == "games" and len(tail) == 2 and _ID_RE.fullmatch(tail[0]) and tail[1] == "open":
+                if self._admin():
+                    self._open_saved(tail[0])
+            elif target == "games" and _ID_RE.fullmatch(tail[0]):
+                self._post_game(tail, query)
+            elif target == "import" and not tail:
+                if self._admin():
+                    self._post_import(tail, query)
+            else:
+                self._fail(404, "not_found", "no such call")
+        elif method == "DELETE":
+            if target == "models" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
+                if self._admin():
+                    self._delete_model(tail, query)
+            else:
+                self._fail(404, "not_found", "no such call")
+        else:
+            self._fail(405, "bad_method", "this call needs another method")
+
+    def do_GET(self) -> None:
+        self._route("GET")
+
+    def do_POST(self) -> None:
+        self._route("POST")
+
+    def do_DELETE(self) -> None:
+        self._route("DELETE")
+
+    def do_PUT(self) -> None:
+        self._fail(405, "bad_method", "this call needs another method")
+
+    def do_HEAD(self) -> None:
+        self._fail(405, "bad_method", "this call needs another method")
+
+    def do_PATCH(self) -> None:
+        self._fail(405, "bad_method", "this call needs another method")
+
+    def do_OPTIONS(self) -> None:
+        # no CORS headers are ever sent, not even for a preflight
+        self._fail(405, "bad_method", "this call needs another method")
+
+    # -- helpers for bodies ----------------------------------------------------------------
+
+    @staticmethod
+    def _need(cond: bool, message: str) -> None:
+        if not cond:
+            raise BadRequest(message)
+
+    @staticmethod
+    def _int(obj: dict, key: str, *, minimum: int | None = None, maximum: int | None = None) -> int:
+        value = obj.get(key)
+        Handler._need(isinstance(value, int) and not isinstance(value, bool), f"{key} must be an integer")
+        if minimum is not None:
+            Handler._need(value >= minimum, f"{key} must be at least {minimum}")
+        if maximum is not None:
+            Handler._need(value <= maximum, f"{key} must be at most {maximum}")
+        return value
+
+    @staticmethod
+    def _str(obj: dict, key: str, *, maximum: int = 4096) -> str:
+        value = obj.get(key)
+        Handler._need(isinstance(value, str) and 0 < len(value) <= maximum, f"{key} must be a short non-empty string")
+        return value
+
+    @staticmethod
+    def _opt_str(obj: dict, key: str, *, maximum: int = 4096) -> str | None:
+        value = obj.get(key)
+        Handler._need(value is None or (isinstance(value, str) and len(value) <= maximum),
+                      f"{key} must be a string or null")
+        return value
+
+    @staticmethod
+    def _opt_bool(obj: dict, key: str) -> bool:
+        value = obj.get(key, False)
+        Handler._need(isinstance(value, bool), f"{key} must be a bool")
+        return value
+
+    @staticmethod
+    def _opt_number(obj: dict, key: str, *, minimum: float = 0.0) -> float | None:
+        value = obj.get(key)
+        Handler._need(value is None or (isinstance(value, (int, float)) and not isinstance(value, bool)
+                                        and math.isfinite(value) and value >= minimum),
+                      f"{key} must be a finite number >= {minimum} or null")
+        return None if value is None else float(value)
+
+    # -- /api/settings ---------------------------------------------------------------------
+
+    def _get_settings(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        self._json(200, {"specs": describe(), "presets": PRESETS})
+
+    def _post_settings_check(self, tail: list[str], query: str) -> None:
+        body = self._read_json()
+        if body is None:
+            return
+        preset = body.get("preset", "standard")
+        self._need(isinstance(preset, str), "preset must be a string")
+        changes = body.get("changes", {})
+        self._need(isinstance(changes, dict), "changes must be an object")
+        try:
+            settings = make(preset, **changes)
+            problems = check_settings(settings)
+        except ValueError as exc:
+            # what settings.py says is wrong is the point of this call: its own words, safe to say
+            settings, problems = None, [str(exc)]
+        seats = body.get("seats")
+        estimate: dict | None = None
+        if seats is not None:
+            self._need(isinstance(seats, list), "seats must be a list")
+            for seat in seats:
+                self._need(isinstance(seat, dict), "each seat must be an object")
+            if settings is not None:
+                estimate = duration(settings, seats)
+        self._json(200, {"problems": problems, "estimate": estimate})
+
+    # -- /api/models (admin only) -------------------------------------------------------------
+
+    def _get_models(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        self._json(200, {"models": self.server.book.list()})  # never with keys
+
+    def _post_models(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        name = self._str(body, "name", maximum=200)
+        url = self._str(body, "url")
+        model = self._str(body, "model", maximum=500)
+        key = self._opt_str(body, "key", maximum=4096)
+        effort = body.get("effort", "xhigh")
+        self._need(isinstance(effort, str), "effort must be a string")
+        slots = body.get("slots", 1)
+        self._need(isinstance(slots, int) and not isinstance(slots, bool) and slots >= 1,
+                   "slots must be an integer >= 1")
+        cloud = self._opt_bool(body, "cloud")
+        model_id = self.server.book.add(name, url, model, key=key, effort=effort, slots=slots, cloud=cloud)
+        self._json(201, {"id": model_id})
+
+    def _delete_model(self, tail: list[str], query: str) -> None:
+        self._need(len(tail) == 1 and _ID_RE.fullmatch(tail[0]), "no such call")
+        self.server.book.remove(tail[0])
+        self._json(200, {"ok": True})
+
+    def _post_model_test(self, tail: list[str], query: str) -> None:
+        self._need(len(tail) == 2 and _ID_RE.fullmatch(tail[0]) and tail[1] == "test", "no such call")
+        result = self.server.book.test(tail[0])
+        self._json(200, result)
+
+    # -- /api/games: list, create, open (admin) ----------------------------------------------
+
+    def _get_games(self, tail: list[str], query: str) -> None:
+        """GET /api/games (admin): the saved games and which are open; never a token."""
+        self._need(not tail, "no such call")
+        live = {record.id: record for record in self.server.games()}
+        games = []
+        for entry in self.server.store.list():
+            meta = entry.get("meta") or {}
+            game_id = entry.get("id")
+            record = live.get(game_id)
+            item: dict[str, Any] = {"id": game_id, "counted": bool(meta.get("counted", True)),
+                                    "recorded": bool(meta.get("recorded", False)), "open": record is not None}
+            if record is not None:
+                item["status"] = record.status()
+            games.append(item)
+        self._json(200, {"games": games})
+
+    def _seat_spec(self, raw: Any, known_models: set[str], index: int) -> dict:
+        """One seat spec, validated exactly as at creation; used for create and replace alike."""
+        self._need(isinstance(raw, dict), f"seat {index} must be an object")
+        kind = raw.get("kind")
+        self._need(kind in _SEAT_KINDS, f"seat {index}: kind must be person, llm or bot")
+        spec: dict[str, Any] = {"kind": kind, "name": self._str(raw, "name", maximum=100)}
+        if kind == "llm":
+            model_id = raw.get("model_id")
+            self._need(isinstance(model_id, str) and model_id in known_models,
+                       f"seat {index}: model_id must name a model in the book")
+            spec["model_id"] = model_id
+            effort = raw.get("effort")
+            self._need(effort is None or isinstance(effort, str), f"seat {index}: effort must be a string or null")
+            if effort:
+                spec["effort"] = effort
+        bot = raw.get("bot")
+        self._need(bot is None or isinstance(bot, str), f"seat {index}: bot must be a string or null")
+        if bot:
+            spec["bot"] = bot
+        personality = self._opt_str(raw, "personality", maximum=100)
+        if personality:
+            spec["personality"] = personality
+        time_limit = self._opt_number(raw, "time_limit")
+        if time_limit is not None:
+            spec["time_limit"] = time_limit
+        reply_limit = self._opt_number(raw, "reply_limit")
+        if reply_limit is not None:
+            spec["reply_limit"] = reply_limit
+        return spec
+
+    def _post_games(self, tail: list[str], query: str) -> None:
+        """POST /api/games (admin): create {settings, seats, world_code?, open_minds?, cloud_requests?}."""
+        self._need(not tail, "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        raw_settings = body.get("settings")
+        self._need(isinstance(raw_settings, dict), "settings must be an object")
+        settings = Settings.from_dict(raw_settings)  # unknown keys raise RuleError -> 400
+        problems = check_settings(settings)
+        self._need(not problems, "the settings have problems: " + "; ".join(str(p) for p in problems))
+        raw_seats = body.get("seats")
+        self._need(isinstance(raw_seats, list), "seats must be a list")
+        self._need(len(raw_seats) == settings.players, "the number of seats must equal settings.players")
+        known_models = {m["id"] for m in self.server.book.list()}
+        seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(raw_seats)]
+        cloud_requests = body.get("cloud_requests")
+        if cloud_requests is not None:
+            self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
+                       and cloud_requests >= 1, "cloud_requests must be an integer >= 1")
+        self._budget_for(seats, cloud_requests)  # a cloud seat without a limit: a clean 400
+        world_code = self._opt_str(body, "world_code", maximum=200)
+        open_minds = self._opt_bool(body, "open_minds")
+        world = generate_world(settings, world_code)
+        dice = SecretDice.fresh()
+        names = [str(seat["name"]) for seat in seats]
+        game = Game.new(settings, world, dice, names)
+        meta = {"settings": settings.to_dict(), "seats": seats, "names": names, "world_code": world.code,
+                "open_minds": open_minds, "counted": not open_minds, "created": time.time(),
+                "cloud_requests": cloud_requests, "recorded": False}
+        game_id = self.server.store.create(game, dice, meta)
+        record = self._register(game_id, game, seats, open_minds, counted=meta["counted"],
+                                cloud_requests=cloud_requests)
+        self._json(201, self._tokens(record))
+
+    def _open_saved(self, game_id: str) -> None:
+        """POST /api/games/ID/open (admin): load a saved game, paused, with new tokens.
+
+        One lock over find, load and register: two opens at the same moment make one runner.
+        The cloud budget comes only from the body, never from the save."""
+        cloud_requests = self._opt_cloud_requests()
+        if cloud_requests is self._BAD_BODY:
+            return
+        with self.server.lock:
+            if self.server.find(game_id) is not None:
+                self._fail(409, "already_open", "this game is open already")
+                return
+            try:
+                game, meta = self.server.store.load(game_id)
+            except SaveError:
+                self._fail(404, "no_game", "no such saved game")
+                return
+            seats = meta.get("seats", [])
+            # a save is foreign data: its seats are checked like at creation, so it cannot name
+            # a cloud model that is not in the book
+            self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
+            known_models = {m["id"] for m in self.server.book.list()}
+            seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
+            record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
+                                    counted=bool(meta.get("counted", True)), paused=True,
+                                    cloud_requests=cloud_requests,
+                                    recorded=bool(meta.get("recorded", False)))
+        self._record_if_over(record)
+        self._json(201, self._tokens(record))
+
+    _BAD_BODY = object()  # _opt_cloud_requests found a body it could not use
+
+    def _opt_cloud_requests(self) -> Any:
+        """cloud_requests from an optional body; None when there is no body, _BAD_BODY on a wrong one."""
+        length = self.headers.get("Content-Length")
+        if not length:
+            return None
+        try:
+            if int(length) == 0:
+                return None  # an empty body is no body: clients may send Content-Length: 0
+        except ValueError:
+            pass  # a broken length is left to _read_json for a clean error
+        body = self._read_json()
+        if body is None:
+            return self._BAD_BODY
+        value = body.get("cloud_requests")
+        if value is not None:
+            self._need(isinstance(value, int) and not isinstance(value, bool) and value >= 1,
+                       "cloud_requests must be an integer >= 1")
+        return value
+
+    @staticmethod
+    def _tokens(record: GameRecord) -> dict:
+        """The answer of create and open: id and the tokens, seat keys as strings."""
+        return {"id": record.id, "host_token": record.host_token,
+                "seat_tokens": {str(seat): token for seat, token in record.seat_tokens.items()}}
+
+    def _budget_for(self, seats: list[dict], cloud_requests: int | None) -> Budget | None:
+        """One Budget shared by all cloud seats of the game; a cloud seat without a limit is a 400."""
+        cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
+        if not cloud:
+            return None
+        self._need(cloud_requests is not None, "a cloud model needs cloud_requests in the body")
+        return Budget(cloud_requests)
+
+    def _is_cloud(self, model_id: Any) -> bool:
+        if not isinstance(model_id, str):
+            return False
+        for entry in self.server.book.list():
+            if entry.get("id") == model_id:
+                return bool(entry.get("cloud"))
+        return False
+
+    def _resolve_models(self, seats: list[dict], budget: Budget | None) -> list[dict]:
+        """Seat specs for the runner: every llm seat carries its ChatModel. The ChatModel never leaves."""
+        out: list[dict] = []
+        for spec in seats:
+            spec = dict(spec)
+            if spec.get("kind") == "llm":
+                use_budget = budget if self._is_cloud(spec.get("model_id")) else None
+                spec["model"] = self.server.book.open(spec["model_id"], effort=spec.get("effort") or None,
+                                                      budget=use_budget)
+            out.append(spec)
+        return out
+
+    def _publish_hook(self, record: GameRecord):
+        """The runner's publish: into the hub, and a check whether a finished game must be recorded."""
+        def publish(kind: str, data: Any) -> None:
+            record.hub.publish(kind, data)
+            self._record_if_over(record)
+        return publish
+
+    def _register(self, game_id: str, game: Game, seats: list[dict], open_minds: bool, counted: bool = True,
+                  paused: bool = False, cloud_requests: int | None = None,
+                  recorded: bool = False) -> GameRecord:
+        """Build the record and the runner; seat tokens only for people.
+
+        A game that starts paused gets pause(True) BEFORE start(), so no model is asked in between;
+        the hub watermark covers the events the game already has, so a reader gets the whole replay."""
+        budget = self._budget_for(seats, cloud_requests)
+        runner_seats = self._resolve_models(seats, budget)
+        record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
+                            seat_tokens={i: _new_token() for i, seat in enumerate(seats)
+                                         if seat.get("kind") == "person"},
+                            seats=seats, open_minds=open_minds, counted=counted, budget=budget,
+                            cloud_requests=cloud_requests, recorded=recorded)
+        record.hub.last_event_no = len(game.events)  # the events the game has are published
+        record.runner = Runner(game, runner_seats, self.server.store, game_id,
+                               publish=self._publish_hook(record), sleep=time.sleep)
+        if paused:
+            record.runner.pause(True)  # before start: the first turn must not reach a model
+        record.runner.start()
+        with self.server.lock:
+            self.server.games_list().append(record)
+        return record
+
+    # -- /api/games/ID: view, live, report, export ------------------------------------------
+
+    def _get_game(self, tail: list[str], query: str) -> None:
+        self._need(len(tail) >= 1 and _ID_RE.fullmatch(tail[0]), "no such call")
+        record = self.server.find(tail[0])
+        if record is None:
+            self._fail(404, "no_game", "no such game")
+            return
+        what = tail[1] if len(tail) > 1 else ""
+        if len(tail) == 1:
+            self._game_view(record)
+        elif len(tail) == 2 and what == "live":
+            caller = self._caller_of(record)
+            if caller.role == "none":
+                self._fail(403, "no_access", "the stream needs a seat or host token of this game")
+                return
+            self._stream(record, caller, query)
+        elif len(tail) == 2 and what in ("report", "export"):
+            caller = self._caller_of(record)
+            if what == "report":
+                # the report carries every secret: while minds are closed, nobody, not even
+                # the host (who may be a player), may take it out
+                if not record.minds_open():
+                    self._fail(403, "no_access", "report needs open minds")
+                    return
+                if caller.role != "host":
+                    self._fail(403, "no_access", "only the host may do this")
+                    return
+                self._report(record)
+            elif self._admin_ok() or (record.game.state.phase == Phase.OVER
+                                      and caller.role in ("host", "seat")):
+                # the export contains the dice key: the admin only while the game runs (the host
+                # may be a player); once it is over, every seat too
+                self._export(record)
+            else:
+                self._fail(403, "no_access", "export needs the admin, or a game that is over")
+        else:
+            self._fail(404, "not_found", "no such call")
+
+    def _caller_of(self, record: GameRecord) -> _Caller:
+        """The caller, checked to belong to this game."""
+        caller = self._caller()
+        if caller.record is not None and caller.record.id != record.id:
+            return _Caller()
+        return caller
+
+    def _game_view(self, record: GameRecord) -> None:
+        """The view for the caller's token; always through views.py."""
+        caller = self._caller_of(record)
+        if caller.role == "seat":
+            if record.minds_open():
+                self._json(200, views.spectator(record.game))  # people see everything once minds are open
+            else:
+                self._json(200, views.view(record.game, caller.seat))
+        elif caller.role == "host":
+            if record.minds_open():
+                self._json(200, views.spectator(record.game))
+            else:
+                # a watching host sees the public game only while minds are closed
+                self._json(200, views.view(record.game, len(record.game.state.players)))
+        else:
+            self._fail(403, "no_access", "a seat or host token is needed")
+
+    def _report(self, record: GameRecord) -> None:
+        thoughts = record.runner.thoughts
+        models = {i: str(seat.get("model_id") or seat.get("bot") or seat.get("name") or "")
+                  for i, seat in enumerate(record.seats)}
+        page = report_html(record.game, thoughts, models)
+        self._bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _export(self, record: GameRecord) -> None:
+        data = self.server.store.export(record.id)
+        self._bytes(200, data, "application/octet-stream",
+                    {"Content-Disposition": f'attachment; filename="pactbreaker-{record.id}.export"'})
+
+    def _post_import(self, tail: list[str], query: str) -> None:
+        """POST /api/import (admin): store the save and answer its id; never counted, never run."""
+        raw = self._read_body()
+        if raw is None:
+            return
+        try:
+            game_id = self.server.store.import_(raw)
+        except SaveError as exc:
+            self._fail(400, "bad_save", str(exc))  # the store's own words: safe to say
+            return
+        except Exception:
+            self._fail(400, "bad_save", "the save could not be read")  # never a crash, never a traceback
+            return
+        self._json(201, {"id": game_id})
+
+    # -- /api/games/ID/act and the host calls ------------------------------------------------
+
+    def _post_game(self, tail: list[str], query: str) -> None:
+        self._need(len(tail) >= 2 and _ID_RE.fullmatch(tail[0]), "no such call")
+        record = self.server.find(tail[0])
+        if record is None:
+            self._fail(404, "no_game", "no such game")
+            return
+        what = tail[1]
+        caller = self._caller_of(record)
+        if what == "act":
+            if caller.role != "seat":
+                self._fail(403, "no_access", "a seat token is needed")
+                return
+            self._act(record, caller)
+        elif what in ("pause", "resume", "stop", "continue", "fork", "replace"):
+            if caller.role != "host":
+                self._fail(403, "no_access", "only the host may do this")
+                return
+            getattr(self, f"_host_{what}")(record)
+        elif what == "cheat":
+            if caller.role not in ("seat", "host"):
+                self._fail(403, "no_access", "a seat or host token is needed")
+                return
+            self._cheat(record)
+        else:
+            self._fail(404, "not_found", "no such call")
+
+    def _act(self, record: GameRecord, caller: _Caller) -> None:
+        """A person's action: the seat comes from the token, never from the body."""
+        body = self._read_json()
+        if body is None:
+            return
+        action = body.get("action")
+        self._need(isinstance(action, dict), "action must be an object")
+        number = self._int(body, "number", minimum=0)
+        events = record.runner.submit(caller.seat, action, number)  # stale number -> RuleError -> 409
+        self._json(200, {"events": list(events or [])})
+
+    def _host_pause(self, record: GameRecord) -> None:
+        record.runner.pause(True)
+        self._json(200, {"status": record.status()})
+
+    def _host_resume(self, record: GameRecord) -> None:
+        record.runner.pause(False)
+        self._json(200, {"status": record.status()})
+
+    def _host_stop(self, record: GameRecord) -> None:
+        record.runner.stop()
+        record.stopped = True
+        self._json(200, {"status": record.status()})
+
+    def _host_continue(self, record: GameRecord) -> None:
+        """Resume a paused game, or start a stopped one again from the store.
+
+        The record lock claims the decision (two presses at once start one runner) but is never
+        held while the runner is touched: the runner publishes while holding its own lock, and a
+        publish checks the record, so the two locks must not be held at once by different threads.
+        The game keeps its one Budget; the hub watermark covers the events the reloaded game has."""
+        with record.lock:
+            stopped = record.stopped
+            record.stopped = False  # claim it: the other press takes the paused path
+        if not stopped:
+            record.runner.pause(False)
+            self._json(200, {"status": record.status()})
+            return
+        game, meta = self.server.store.load(record.id)
+        record.game = game
+        record.hub.last_event_no = len(game.events)
+        runner_seats = self._resolve_models(record.seats, record.budget)
+        new_runner = Runner(game, runner_seats, self.server.store, record.id,
+                            publish=self._publish_hook(record), sleep=time.sleep)
+        record.runner = new_runner
+        new_runner.start()
+        self._record_if_over(record)
+        self._json(200, {"status": record.status()})
+
+    def _host_fork(self, record: GameRecord) -> None:
+        """A copy from an older point with new dice: a separate game, not counted, starts paused.
+
+        The cloud budget comes only from this body, never from the save."""
+        body = self._read_json()
+        if body is None:
+            return
+        event_no = self._int(body, "event_no", minimum=0)
+        cloud_requests = body.get("cloud_requests")
+        if cloud_requests is not None:
+            self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
+                       and cloud_requests >= 1, "cloud_requests must be an integer >= 1")
+        new_id = self.server.store.fork(record.id, event_no)
+        game, meta = self.server.store.load(new_id)
+        seats = meta.get("seats", record.seats)
+        new_record = self._register(new_id, game, seats, bool(meta.get("open_minds", False)), counted=False,
+                                    paused=True, cloud_requests=cloud_requests)
+        self._json(201, self._tokens(new_record))
+
+    def _host_replace(self, record: GameRecord) -> None:
+        """Another LLM or bot takes a seat; the spec is validated like a seat at creation; not counted."""
+        body = self._read_json()
+        if body is None:
+            return
+        seat = self._int(body, "seat", minimum=0, maximum=len(record.seats) - 1)
+        known_models = {m["id"] for m in self.server.book.list()}
+        spec = self._seat_spec(body.get("spec"), known_models, seat)
+        resolved = self._resolve_models([spec], record.budget)[0]  # the game's one Budget
+        record.runner.replace(seat, resolved)
+        record.seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
+        record.counted = False
+        self.server.store.set_meta(record.id, seats=record.seats, counted=False)  # survives a restart
+        self._json(200, {"status": record.status(), "counted": False})
+
+    def _cheat(self, record: GameRecord) -> None:
+        """Open all thoughts for all people, mark the game not counted, tell everyone."""
+        self.server.store.set_meta(record.id, cheat=True, counted=False)  # written the moment it changes
+        record.cheat = True
+        record.counted = False
+        record.hub.publish("status", dict(record.status(), message="cheat used: thoughts opened, not counted"))
+        self._json(200, {"ok": True, "counted": False})
+
+    # -- the event stream --------------------------------------------------------------------
+
+    def _allowed(self, rec: dict, record: GameRecord, caller: _Caller) -> bool:
+        """May this caller see this record? Status is public; everything else is gated."""
+        kind = rec["kind"]
+        data = rec["data"]
+        if kind == "status":
+            return True
+        if kind == "event":
+            if caller.role == "none":
+                return False  # the stream needs a seat or host token of this game
+            if record.minds_open():
+                return True  # people seats and the host see everything once minds are open
+            if caller.role == "seat":
+                return bool(views.events_for([data], caller.seat))
+            return data.get("visible_to") is None  # host with minds closed: the public game
+        if kind in ("text", "thinking", "diary"):
+            if caller.role == "none" or not record.minds_open():
+                return False
+            if caller.role == "seat":
+                spec = record.seats[caller.seat] if 0 <= caller.seat < len(record.seats) else {}
+                return spec.get("kind") != "llm"  # LLM seats never see thoughts, whatever the setting
+            return True
+        return False
+
+    def _stream(self, record: GameRecord, caller: _Caller, query: str) -> None:
+        """Server-Sent Events: events, text and status this caller may see; never blocks the game.
+
+        Replay comes from the game's own events, bounded by the newest published event number:
+        an event appended but not published yet arrives live, nothing is missed or sent twice."""
+        after: int | None = None
+        if query:
+            params = urllib.parse.parse_qs(query, keep_blank_values=True)
+            if "after" in params:
+                try:
+                    after = int(params["after"][0])
+                except ValueError:
+                    self._fail(400, "bad_query", "after must be a whole number")
+                    return
+                if after < 0:
+                    self._fail(400, "bad_query", "after must be a whole number")
+                    return
+        hub = record.hub
+        with hub.lock:  # connect, take the watermark and the buffer in one step
+            conn = hub.add()
+            watermark = hub.last_event_no
+            backlog = list(hub.buffer)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+
+            def send(rec: dict) -> None:
+                payload = json.dumps(rec).encode("utf-8")
+                self.wfile.write(b"data: " + payload + b"\n\n")
+                self.wfile.flush()
+
+            send({"kind": "status", "data": record.status()})
+            for ev in record.game.events:  # the replay source: the game's own events
+                if not isinstance(ev, dict):
+                    continue
+                no = ev.get("no")
+                if isinstance(no, bool) or not isinstance(no, int):
+                    continue
+                if after is not None and no <= after:
+                    continue
+                if no > watermark:
+                    continue  # not published yet: it arrives live, never twice
+                if self._allowed({"kind": "event", "data": ev}, record, caller):
+                    send({"kind": "event", "data": ev})
+            for rec in backlog:  # text pieces only: events never enter the buffer
+                if self._allowed(rec, record, caller):
+                    send(rec)
+            while not conn.dead:
+                try:
+                    rec = conn.queue.get(timeout=_HEARTBEAT)
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")  # keep-alive: a dead reader is noticed here
+                    self.wfile.flush()
+                    continue
+                if rec is None:
+                    break
+                if self._allowed(rec, record, caller):
+                    send(rec)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass  # the reader went away: drop it, the game does not notice
+        finally:
+            hub.remove(conn)
+
+    # -- the scoreboard ------------------------------------------------------------------------
+
+    def _setup_key(self, record: GameRecord, seat: int) -> str:
+        """One rating entry per setup: the same model at another level or personality is a new key."""
+        spec = record.seats[seat] if 0 <= seat < len(record.seats) else {}
+        kind = spec.get("kind")
+        if kind == "llm":
+            model = str(spec.get("model_id") or "")
+            for entry in self.server.book.list():
+                if entry.get("id") == model:
+                    model = str(entry.get("model") or model)
+                    break
+            return setup_key(model, str(spec.get("effort") or ""), spec.get("personality"))
+        if kind == "bot":
+            return setup_key(f"bot:{spec.get('bot') or spec.get('name') or ''}", "", spec.get("personality"))
+        return setup_key(str(spec.get("name") or ""), "person", spec.get("personality"))
+
+    def _ranking(self, record: GameRecord) -> list[list[str]]:
+        """The final ranking of a finished game as setup keys, best first (the game_over event)."""
+        seats_rank = None
+        for ev in reversed(record.game.events):
+            data = ev.get("data") if isinstance(ev, dict) else None
+            if (isinstance(ev, dict) and ev.get("type") == "game_over" and isinstance(data, dict)
+                    and isinstance(data.get("ranking"), list)):
+                seats_rank = data["ranking"]
+                break
+        if not seats_rank:
+            return []
+        return [[self._setup_key(record, seat)] for seat in seats_rank
+                if isinstance(seat, int) and not isinstance(seat, bool)
+                and 0 <= seat < len(record.seats)]
+
+    def _record_if_over(self, record: GameRecord) -> None:
+        """A counted game that is over goes on the scoreboard exactly once, also across a restart.
+
+        The check and the mark happen under the record lock; a failure is logged, never silent."""
+        try:
+            with record.lock:
+                if record.recorded or not record.counted:
+                    return
+                if record.game.state.phase != Phase.OVER:
+                    return
+                ranking = self._ranking(record)
+                if not ranking:
+                    return
+                self.server.scoreboard.record({"ranking": ranking, "counted": True,
+                                               "reason": f"game {record.id}"})
+                record.recorded = True
+                self.server.store.set_meta(record.id, recorded=True)
+        except Exception as exc:
+            self.server.log_lines.append(f"scoreboard record failed: {type(exc).__name__}")
+
+    def _get_scoreboard(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        self._json(200, {"rows": self.server.scoreboard.table()})
+
+
+class GameServer(http.server.ThreadingHTTPServer):
+    """One server for all games: the store, the model book, the scoreboard and the live registry."""
+
+    daemon_threads = True  # a stuck stream reader must never hold the server back
+    allow_reuse_address = True
+
+    def __init__(self, addr: tuple[str, int], data_dir: str | os.PathLike[str],
+                 allow_hosts: tuple[str, ...] | list[str] = (), store: Store | None = None):
+        super().__init__(addr, Handler)
+        self.data_dir = os.fspath(data_dir)
+        os.makedirs(self.data_dir, exist_ok=True)
+        self.allow_hosts = {str(name).lower() for name in allow_hosts}
+        self.admin_token = _admin_token(self.data_dir)  # created once, kept in admin-token (0600)
+        self.store = store if store is not None else Store(os.path.join(self.data_dir, "games.db"))
+        self.book = ModelBook(os.path.join(self.data_dir, "models.json"))
+        self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
+        self.lock = threading.RLock()
+        self._games: list[GameRecord] = []
+        self.log_lines: deque[str] = deque(maxlen=_LOG_MAX)  # method and status only
+
+    def games(self) -> list[GameRecord]:
+        with self.lock:
+            return list(self._games)
+
+    def games_list(self) -> list[GameRecord]:
+        """The live list; only call it while holding the lock."""
+        return self._games
+
+    def find(self, game_id: str) -> GameRecord | None:
+        with self.lock:
+            for record in self._games:
+                if record.id == game_id:
+                    return record
+        return None
+
+    def handle_error(self, request: bytes, client_address: tuple) -> None:
+        """A reader that vanished mid-stream is normal here: no traceback on the console."""
+
+    def stop_games(self) -> None:
+        """Stop every runner: used when the server shuts down."""
+        for record in self.games():
+            try:
+                record.runner.stop()
+            except Exception:
+                pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line: python -m pactbreaker.server --port 8140 --data DIR [--host 127.0.0.1]."""
+    parser = argparse.ArgumentParser(prog="python -m pactbreaker.server",
+                                     description="The Pactbreaker game server")
+    parser.add_argument("--port", type=int, default=8140, help="port to listen on (default 8140)")
+    parser.add_argument("--data", default="pactbreaker-data", help="directory for saves, models and scores")
+    parser.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
+    parser.add_argument("--allow-host", action="append", default=[], metavar="NAME",
+                        help="extra Host name to accept (repeatable)")
+    args = parser.parse_args(argv)
+    if not (0 <= args.port <= 65535):
+        parser.error("--port must be between 0 and 65535")
+    server = GameServer((args.host, args.port), args.data, allow_hosts=args.allow_host)
+    bound = server.server_address[1]
+    print(f"pactbreaker server on http://{args.host}:{bound}, data in {args.data}")
+    print(f"admin token: {server.admin_token}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.stop_games()
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
