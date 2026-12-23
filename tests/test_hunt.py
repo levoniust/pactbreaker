@@ -454,3 +454,53 @@ def test_a_save_can_be_read_while_another_program_writes_to_it(tmp_path):
         stop.set()
         thread.join(10)
     assert not trouble
+
+
+def _with_pact(terms, attacker_next_to_partner=True):
+    """A two- or three-player game in ATTACK in which the active seat has one active pact."""
+    game = simulate._build_game(3, 2, 2, "mixed", {})
+    while game.state.round < 1 or game.state.phase != Phase.REINFORCE:
+        seat = game.awaiting()[0]["seat"]
+        due = game.state.turn.armies_due
+        game.act(seat, {"type": "place", "placements": [{"territory": game.state.owned(seat)[0], "armies": due}]})
+    seat = game.state.turn.seat
+    for t in game.state.owned(seat):
+        game.state.armies[t] = 5
+    partner = next(a["owner"] for a in game.attacks(seat))
+    other = next(p.seat for p in game.state.players if p.seat not in (seat, partner))
+    terms = {k: other if v == "other" else v for k, v in terms.items()}
+    game.state.pacts.append(Pact(id=0, a=partner, b=seat, terms={"rounds": 2, "secret": True, "sweeteners": {}, **terms,
+                                                                "stakes": {seat: 1, partner: 0}},
+                                 signed_round=1, last_round=3))
+    return game, seat, partner
+
+
+def test_a_player_is_told_which_attacks_would_break_its_ceasefire():
+    """Four of four betrayals in one marathon game were oversights: the attack list did not show whose land was a partner's."""
+    from pactbreaker.llm.protocol import request
+
+    game, seat, partner = _with_pact({"kind": "ceasefire"})
+    game.state.phase = Phase.ATTACK
+    attacks = views.facts(game, seat)["attacks"]
+    assert {a["owner"] for a in attacks if a.get("breaks_ceasefire")} == {partner}
+    assert all("breaks_ceasefire" not in a for a in attacks if a["owner"] != partner)
+    text = request(views.view(game, seat), views.facts(game, seat), "attack", [])
+    hit = ", ".join(map(str, sorted({a["to"] for a in attacks if a["owner"] == partner})))
+    assert (f"You have a ceasefire with seat {partner} until the end of round 3. Attacking {hit} breaks it: these belong to seat "
+            f"{partner}. Seat {partner} would get your stake of 1, and all players see that you broke a pact.") in text
+    third = next(p.seat for p in game.state.players if p.seat not in (seat, partner))
+    assert "breaks_ceasefire" not in json.dumps(views.facts(game, third))  # secret: nobody else learns of it
+    game.state.pacts[0].status = "ended"
+    assert "You have a ceasefire" not in request(views.view(game, seat), views.facts(game, seat), "attack", [])
+
+
+def test_a_player_is_reminded_of_its_other_pacts():
+    from pactbreaker.llm.protocol import request
+
+    game, seat, partner = _with_pact({"kind": "joint_target", "target": "other"})
+    assert f"You agreed with seat {partner} on a joint target: a real try against seat" in request(
+        views.view(game, seat), views.facts(game, seat), "turn", [])
+    game, seat, partner = _with_pact({"kind": "shared_border", "max_armies": 2, "borders": []})
+    game.state.pacts[0].terms["borders"] = [game.state.owned(seat)[0], game.state.owned(partner)[0]]
+    text = request(views.view(game, seat), views.facts(game, seat), "move", [])
+    assert f"holds more than 2 armies: {game.state.owned(seat)[0]}." in text

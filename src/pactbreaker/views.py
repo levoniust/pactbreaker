@@ -157,7 +157,7 @@ def facts(game: Any, seat: int) -> dict[str, Any]:
         "armies_due": state.turn.armies_due if active else 0,
         "regions": _near_complete(state, seat),
         "threats": _threats(state, seat),
-        "attacks": _attacks(game, seat),
+        "attacks": _marked(state, seat, _attacks(game, seat)),
         "pacts": _own_pacts(state, seat),
         "reserve": player.reserve,
         "idle_streak": player.idle_streak,
@@ -218,6 +218,12 @@ def _attacks(game: Any, seat: int) -> list[dict[str, Any]]:
                 continue
             out.append({"from": t, "to": e, "free": free, "defenders": state.armies[e], "owner": owner})
     return out
+
+
+def _marked(state: GameState, seat: int, attacks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attacks on a ceasefire partner say so: a betrayal is a decision, not an oversight."""
+    partners = {p.b if p.a == seat else p.a for p in state.active_pacts(seat) if p.terms.get("kind") == "ceasefire"}
+    return [{**a, "breaks_ceasefire": True} if a.get("owner") in partners else a for a in attacks]
 
 
 def _own_pacts(state: GameState, seat: int) -> list[dict[str, Any]]:

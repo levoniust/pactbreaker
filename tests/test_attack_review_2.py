@@ -226,25 +226,18 @@ def test_small_and_large_maps_finish_with_conservation(territories: int):
     seats = 2 if territories == 12 else 4
     s = S.make("standard", players=seats, territories=territories,
                regions=max(1, territories // 4), final_plague_round=2)
-    world = worldgen.generate(s, code=None)
+    world = worldgen.generate(s, worldgen.encode(s, territories))  # always the same map: a test must not depend on luck
     g = Game.new(s, world, SecretDice(bytes([3]) * 32), [f"P{i}" for i in range(seats)],
                  order=list(range(seats)))
     rng = random.Random(territories)
     acts = 0
-    while g.state.phase != Phase.OVER and acts < 200:
+    while g.state.phase != Phase.OVER and acts < 2000:
         acts += 1
         st = g.state
         seat = st.turn.seat
         before = _snapshot(g)
         nev = len(g.events)
-        try:
-            action = bots.BOTS["greedy"](seed=rng.randint(0, 10**6)).act(g, seat)
-            if action:
-                g.act(seat, action)
-            else:
-                g.fallback(seat, "probe")
-        except Exception:
-            g.fallback(seat, "probe")
+        g.act(seat, bots.BOTS["greedy"](seed=rng.randint(0, 10**6)).act(g, seat))
         simulate.check_invariants(before, g.events[nev:], g)
     assert g.state.phase == Phase.OVER
 

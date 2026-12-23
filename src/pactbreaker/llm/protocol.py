@@ -1047,7 +1047,8 @@ def _event_line(event: dict) -> str:
     elif kind == "talked":
         detail = f"{data.get('from')}->{data.get('to')}"
     elif kind == "pact_signed":
-        detail = f"pact {data.get('pact_id')} {data.get('a')} v {data.get('b')} last_round={data.get('last_round')}"
+        detail = (f"pact {data.get('pact_id')} {data.get('a')} v {data.get('b')} {_dict(data.get('terms')).get('kind')} "
+                  f"for {_dict(data.get('terms')).get('rounds')} rounds")
     elif kind == "pact_broken":
         detail = (f"pact {data.get('pact_id')} broken by {data.get('by')}, "
                   f"victim {data.get('victim')} why={data.get('why')}")
@@ -1307,6 +1308,41 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     return lines
 
 
+def _pact_duties(view: dict, facts: dict, kind: str) -> list[str]:
+    """What the seat's own pacts mean for this decision. In real games small models attacked partners without noticing."""
+    me = view.get("seat")
+    if kind not in ("talk", "turn", "attack", "move") or not _is_int(me):
+        return []
+    lines = []
+    for pact in view.get("pacts") or []:
+        pact = _dict(pact)
+        if pact.get("status") != "active" or me not in (pact.get("a"), pact.get("b")):
+            continue
+        partner = pact["b"] if pact["a"] == me else pact["a"]
+        terms, until = _dict(pact.get("terms")), pact.get("last_round")
+        if terms.get("kind") == "ceasefire":
+            line = f"You have a ceasefire with seat {partner} until the end of round {until}."
+            if kind == "attack":
+                hit = sorted({a["to"] for a in _dict(facts).get("attacks") or [] if a.get("owner") == partner})
+                if hit:
+                    staked = _dict(terms.get("stakes")).get(str(me), _dict(terms.get("stakes")).get(me)) or 0
+                    line += (f" Attacking {', '.join(map(str, hit))} breaks it: these belong to seat {partner}."
+                             + (f" Seat {partner} would get your stake of {staked}, and" if staked else " Then")
+                             + " all players see that you broke a pact. Keeping or breaking it is your decision.")
+            lines.append(line)
+        elif terms.get("kind") == "shared_border":
+            mine = {t.get("id") for t in _world_and_territories(view)[2] if t.get("owner") == me}
+            borders = [t for t in terms.get("borders") or [] if t in mine]
+            if borders:
+                lines.append(f"Your shared_border pact with seat {partner} (until the end of round {until}) is broken if at the end "
+                             f"of your turn one of these territories holds more than {terms.get('max_armies')} armies: "
+                             f"{', '.join(map(str, borders))}.")
+        elif terms.get("kind") == "joint_target":
+            lines.append(f"You agreed with seat {partner} on a joint target: a real try against seat {terms.get('target')} "
+                         f"by the end of round {until}.")
+    return lines
+
+
 def _messages_left(view: dict, kind: str) -> list[str]:
     if kind not in ("talk", "turn", "attack", "move") or not _is_int(view.get("seat")):
         return []
@@ -1357,6 +1393,7 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
         f"You are seat {me}, named {json.dumps(names.get(me), ensure_ascii=False)}. Everything marked seat {me} is yours.",
         f"Decision: {kind}. {title}",
         *_own_numbers(view, facts, kind),
+        *_pact_duties(view, facts, kind),
         *_messages_left(view, kind),
         *_already_said(view, kind),
         *description,
