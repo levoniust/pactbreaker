@@ -307,7 +307,7 @@ class LlmSeat:  # keeps the diary; one retry, then None so the caller uses Game.
 
 ### watch.py, watch.html
 Read-only page for games without people, until the real front end exists: `python -m pactbreaker.watch game.json --folder DIR`,
-later `--replay DIR/game.json`. Shows every secret except the dice key. `GET /data?after=REVISION` = new or grown records,
+later `--replay DIR/game.json`. Every action is in `DIR/games.db` at once; `--resume` with the same config goes on after a stop or a kill. Shows every secret except the dice key. `GET /data?after=REVISION` = new or grown records,
 status, `spectator` view with labels. Labels (which model plays) are never told to the models. Model text only via `textContent`.
 
 ### simulate.py

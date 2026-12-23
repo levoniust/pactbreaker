@@ -34,7 +34,8 @@ class Runner:
         self.game = game
         self.store = store
         self.game_id = game_id
-        self.thoughts: list[dict[str, Any]] = []
+        load = getattr(store, "thoughts", None)  # a resumed game goes on with the thoughts and diaries it had
+        self.thoughts: list[dict[str, Any]] = list(load(game_id)) if load is not None and game_id is not None else []
         self.counted = True  # False once a seat was replaced: the game no longer counts for Elo
         self.stats = [{"questions": 0, "retries": 0, "seconds": 0.0} for _ in seats]  # per seat, only LLM seats count
         self.last_error: str | None = None  # details of a program mistake; never part of an event, those are public
@@ -116,6 +117,8 @@ class Runner:
             self._bots.pop(seat, None)
             self._llm.pop(seat, None)
             self.counted = False
+            self._keep_thought({"no": len(self.game.events), "seat": seat, "turn_no": self.game.state.turn_no,
+                                "kind": "replaced", "text": ""})  # the new player does not get the old diary
             self._message = "a seat was replaced: the game no longer counts"
             self._poke = True
             self._cv.notify_all()
@@ -211,7 +214,9 @@ class Runner:
             if model is None:
                 self._fallback(seat, "no model", gen)
                 return
-            obj = LlmSeat(model, self.game.state.settings, spec.get("personality"), spec.get("time_limit", 600))
+            diary = self._saved_diary(seat)
+            obj = LlmSeat(model, self.game.state.settings, spec.get("personality"), spec.get("time_limit", 600),
+                          **({"diary": diary} if diary else {}))
             self._llm[seat] = obj
 
         def on_text(piece: str) -> None:
@@ -262,7 +267,7 @@ class Runner:
                 return  # replaced or stopped while deciding: the late answer is ignored
             was_retry = retry_error is not None
             retry_error = None  # only the immediate re-ask carries the error
-            self._collect_thoughts(obj, seat)
+            self._collect_thoughts(obj, seat, used=result is not None)
             if result is None:
                 self._fallback(seat, "no answer", gen)
                 return
@@ -327,7 +332,26 @@ class Runner:
             self._cv.notify_all()
             return "played"
 
-    def _collect_thoughts(self, obj: Any, seat: int) -> None:
+    def _saved_diary(self, seat: int) -> list[str]:
+        """The diary lines of who plays this seat now, from before a restart."""
+        lines: list[str] = []
+        for t in self.thoughts:
+            if t["seat"] == seat and t["kind"] == "replaced":
+                lines = []
+            elif t["seat"] == seat and t["kind"] == "diary" and not t.get("unused"):
+                lines.append(t["text"])
+        return lines
+
+    def _keep_thought(self, thought: dict[str, Any]) -> None:
+        self.thoughts.append(thought)
+        keep = getattr(self.store, "add_thoughts", None)
+        if keep is not None and self.game_id is not None:
+            try:
+                keep(self.game_id, [thought])
+            except Exception as exc:  # losing a thought must not end the game; the game itself is saved by _save
+                self.last_error = repr(exc)
+
+    def _collect_thoughts(self, obj: Any, seat: int, used: bool = True) -> None:
         """The diary and thinking text the LlmSeat kept from the last decide(); thoughts, not events."""
         turn_no = self.game.state.turn_no
         for kind, attr in (("diary", "last_diary"), ("thinking", "last_thinking")):
@@ -335,7 +359,9 @@ class Runner:
             if text:
                 thought = {"no": len(self.game.events), "seat": seat, "turn_no": turn_no,
                            "kind": kind, "text": text}
-                self.thoughts.append(thought)
+                if not used:
+                    thought["unused"] = True  # the answer was refused, so the seat did not note it down either
+                self._keep_thought(thought)
                 self._emit(kind, thought)
 
     def _wait_retry(self, seat: int, gen: int) -> bool:

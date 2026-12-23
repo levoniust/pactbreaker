@@ -98,3 +98,82 @@ def test_an_existing_game_is_not_overwritten(tmp_path):
     with pytest.raises(SystemExit):
         watch.main([str(tmp_path / "config.json"), "--folder", str(tmp_path), "--port", "0"])
     assert (tmp_path / "game.json").read_text() == "{}"
+
+
+def _finish(show, seconds=20):
+    show.runner.start()
+    deadline = time.time() + seconds
+    while show.runner.status()["state"] != "over" and time.time() < deadline:
+        time.sleep(0.01)
+    assert show.runner.status()["state"] == "over", show.runner.status()
+
+
+@pytest.mark.parametrize("page", ["as saved", "lost", "damaged"])
+def test_a_stopped_game_goes_on_where_it_was(tmp_path, page):
+    first = watch.Show(_config(), tmp_path)
+    first.runner.start()
+    while first.game.state.round < 3:
+        time.sleep(0.001)
+    first.runner.stop()  # and no save of the page, like after a kill
+    before = json.loads(json.dumps(first.game.events))
+    if page == "lost":
+        (tmp_path / "game.json").unlink()
+    elif page == "damaged":
+        (tmp_path / "game.json").write_text("{")
+    second = watch.Show(_config(), tmp_path, resume=True)
+    assert json.loads(json.dumps(second.game.events)) == before
+    _finish(second)
+    shown = [r["event"] for r in second.data(-1)["records"] if r["kind"] == "event"]
+    assert json.loads(json.dumps(shown)) == json.loads(json.dumps(second.game.events)) and shown[: len(before)] == before
+    revisions = [r["revision"] for r in second.data(-1)["records"]]
+    assert revisions == sorted(set(revisions))
+
+
+def test_thoughts_that_the_page_did_not_save_come_back_at_their_place():
+    log = watch.Log()
+    old = [{"no": 0, "revision": 1, "kind": "event", "time": 1, "until": 1, "event": {"no": 0}}]
+    thoughts = [{"no": n, "seat": 1, "turn_no": 0, "kind": k, "text": f"{k} {n}"} for n in (0, 1, 2) for k in ("thinking", "diary")]
+    log.restore(old, [{"no": 0}, {"no": 1}], thoughts)
+    assert [r.get("text") or r["event"]["no"] for r in log.records] == [
+        0, "thinking 1", '{"diary": "diary 1"}', 1, "thinking 2", '{"diary": "diary 2"}']
+
+
+def test_resume_needs_the_same_players_and_a_save(tmp_path):
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(_config()))
+    with pytest.raises(SystemExit):
+        watch.main([str(config), "--folder", str(tmp_path / "empty"), "--resume", "--port", "0"])
+    watch.Show(_config(), tmp_path)
+    other = _config()
+    other["seats"][0]["name"] = "Zoe"
+    config.write_text(json.dumps(other))
+    with pytest.raises(SystemExit):
+        watch.main([str(config), "--folder", str(tmp_path), "--resume", "--port", "0"])
+
+
+def test_a_model_keeps_its_diary_after_a_restart_but_a_new_player_does_not_get_it(tmp_path):
+    from pretend_llm import PretendLLM
+
+    with PretendLLM(delay=0) as pretend:
+        config = _config(win_mode="round_limit", round_limit=4)
+        config["seats"][0] = {"name": "Ann", "label": "Model A", "url": pretend.url, "model": "good", "effort": "low"}
+        first = watch.Show(config, tmp_path)
+        first.runner.start()
+        deadline = time.time() + 20
+        while first.game.state.round < 3 and time.time() < deadline:
+            time.sleep(0.005)
+        first.runner.stop()
+        assert first.game.state.round >= 3
+        noted = list(first.runner._llm[0].diary)
+        second = watch.Show(config, tmp_path, resume=True)
+        saved = second.runner._saved_diary(0)
+        assert saved and noted[: len(saved)] == saved and len(noted) - len(saved) <= 1  # an answer that came after stop()
+        noted = saved
+        assert second.runner.stats[0]["questions"] > 0
+        asked = second.runner.stats[0]["questions"]
+        _finish(second)
+        if second.runner.stats[0]["questions"] > asked:  # else Ann was knocked out before her next turn
+            assert second.runner._llm[0].diary[: len(noted)] == noted and len(second.runner._llm[0].diary) > len(noted)
+        second.runner.replace(0, {"kind": "bot", "bot": "greedy"})
+        third = watch.Show(config, tmp_path, resume=True)
+        assert third.runner._saved_diary(0) == []

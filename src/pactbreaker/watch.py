@@ -1,6 +1,7 @@
 """Watch one game live in a browser: board, talk, pacts, battles and what every model thinks.
 
 python -m pactbreaker.watch game.json --folder DIR [--host 127.0.0.1] [--port 8140]
+python -m pactbreaker.watch game.json --folder DIR --resume      go on with a game that was stopped or killed
 python -m pactbreaker.watch --replay DIR/game.json
 
 A plain viewing page until the real front end exists. It is read-only: nobody can change the game with it. It shows
@@ -28,6 +29,7 @@ from .dice import SecretDice
 from .engine import Game
 from .llm.connect import ChatModel
 from .runner import Runner
+from .store import Store
 
 PAGE = Path(__file__).with_name("watch.html")
 
@@ -68,6 +70,22 @@ class Log:
         self.records.append(record)
         return record
 
+    def restore(self, records: list[dict[str, Any]], events: list[dict[str, Any]], thoughts: list[dict[str, Any]]) -> None:
+        """Continue a saved log. What happened after it was written comes from the store."""
+        with self._lock:
+            self.records = [dict(r) for r in records]
+            self.revision = max((r["revision"] for r in records), default=0)
+            known = sum(r["kind"] == "event" for r in records)
+            late = [t for t in thoughts if t["no"] > known or (t["no"] == known and known < len(events))]
+            for no in range(known, len(events) + 1):
+                for t in (t for t in late if t["no"] == no):
+                    if t["kind"] == "diary":  # the page finds a diary line in the raw answer
+                        self._add("text", {"seat": t["seat"], "turn_no": t["turn_no"], "text": json.dumps({"diary": t["text"]})})
+                    elif t["kind"] == "thinking":
+                        self._add("thinking", {"seat": t["seat"], "turn_no": t["turn_no"], "text": t["text"]})
+                if no < len(events):
+                    self._add("event", {"event": events[no]})
+
     def since(self, revision: int) -> dict[str, Any]:
         with self._lock:
             changed = [dict(r) for r in self.records if r["revision"] > revision]
@@ -75,21 +93,46 @@ class Log:
 
 
 class Show:
-    """One game with its runner, its log and its saved copy."""
+    """One game with its runner, its log, its save (games.db) and the copy for the page (game.json)."""
 
-    def __init__(self, config: dict[str, Any], folder: Path):
+    def __init__(self, config: dict[str, Any], folder: Path, resume: bool = False):
         seats = config["seats"]
+        self.labels = [s.get("label") or f"bot: {s.get('bot')}" for s in seats]
+        self.log = Log()
+        self.file = folder / "game.json"
+        self.store = Store(folder / "games.db")
+        saved = self._resume(seats) if resume else None
+        if saved is None:
+            self._create(config, seats)
+        self.runner = Runner(self.game, [self._seat(s) for s in seats], self.store, self.game_id, publish=self._publish)
+        for now, before in zip(self.runner.stats, saved or []):
+            now.update(before)
+
+    def _create(self, config: dict[str, Any], seats: list[dict[str, Any]]) -> None:
         settings = settings_module.make("standard", **{**config.get("settings", {}), "players": len(seats)})
         world = worldgen.generate(settings, config.get("world_code"))
         names = [s["name"] for s in seats]
-        self.labels = [s.get("label") or f"bot: {s.get('bot')}" for s in seats]
-        self.game = Game.new(settings, world, SecretDice.fresh(), names)
-        self.log = Log()
-        self.log.publish("event", self.game.events[0])
-        for event in self.game.events[1:]:
-            self.log.publish("event", event)
-        self.file = folder / "game.json"
-        self.runner = Runner(self.game, [self._seat(s) for s in seats], None, None, publish=self._publish)
+        dice = SecretDice.fresh()
+        self.game = Game.new(settings, world, dice, names)
+        self.game_id = self.store.create(self.game, dice, {"labels": self.labels})  # no addresses in a save
+        self.log.restore([], self.game.events, [])
+
+    def _resume(self, seats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Load the game; returns the statistics so far. The log may be older than the save, or lost."""
+        games = self.store.list()
+        if len(games) != 1:
+            raise ValueError(f"expected one saved game in this folder, found {len(games)}")
+        self.game_id = games[0]["id"]
+        self.game, _meta = self.store.load(self.game_id)
+        if [p.name for p in self.game.state.players] != [s["name"] for s in seats]:
+            raise ValueError("the names in the config are not those of the saved game")
+        try:
+            page = json.loads(self.file.read_text(encoding="utf-8"))
+            records, stats = page["records"], page["board"]["stats"]
+        except (OSError, ValueError, KeyError, TypeError):
+            records, stats = [], []
+        self.log.restore(records, self.game.events, self.store.thoughts(self.game_id))
+        return stats
 
     @staticmethod
     def _seat(spec: dict[str, Any]) -> dict[str, Any]:
@@ -177,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--folder", default=".", help="where game.json is saved after every turn")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8140)
+    parser.add_argument("--resume", action="store_true", help="go on with the game saved in --folder")
     args = parser.parse_args(argv)
     if bool(args.config) == bool(args.replay):
         parser.error("give a config file or --replay")
@@ -185,9 +229,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         folder = Path(args.folder)
         folder.mkdir(parents=True, exist_ok=True)
-        show = Show(json.loads(Path(args.config).read_text(encoding="utf-8")), folder)
-        if show.file.exists():
-            parser.error(f"{show.file} exists already; choose another folder")
+        there = [f.name for f in (folder / "games.db", folder / "game.json") if f.exists()]
+        if args.resume and "games.db" not in there:
+            parser.error(f"no saved game in {folder}")
+        if there and not args.resume:
+            parser.error(f"{there[0]} exists already in {folder}; choose another folder, or --resume")
+        try:
+            show = Show(json.loads(Path(args.config).read_text(encoding="utf-8")), folder, args.resume)
+        except ValueError as exc:
+            parser.error(str(exc))
     server = serve(show, args.host, args.port)  # first the page: when the port is taken, no game starts
     if not args.replay:
         show.runner.start()
