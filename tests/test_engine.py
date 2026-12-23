@@ -44,6 +44,7 @@ def make_line_world(n=4):
 
 
 def new_game(names=("A", "B"), owner=(0, 0, 0, 1, 1, 1), order=(0, 1), dice=None, **settings):
+    settings.setdefault("duel_handicap", 0)  # the plain rules; the handicap has its own test
     return Game.new(Settings(players=len(names), **settings), make_world(), dice or DeterministicDice(1),
                     list(names), order=list(order), owner=list(owner))
 
@@ -488,3 +489,17 @@ def test_a_refused_action_leaves_no_trace_even_with_finished_pacts():
     assert game.to_dict() == before and game.state is old
     game.act(0, {"type": "end_turn"})
     assert old.to_dict() == before["state"]  # the state from before the move was not touched
+
+
+@pytest.mark.parametrize(("handicap", "first_due"), [(0, 3), (2, 1), (3, None), (20, None)])
+def test_duel_handicap_takes_starting_armies_from_who_goes_first(handicap, first_due):
+    game = new_game(order=(1, 0), duel_handicap=handicap)  # 3 lands each; seat 1 goes first
+    if first_due is not None:
+        assert (game.state.turn.seat, game.state.turn.armies_due) == (1, first_due)
+        game.act(1, {"type": "place", "placements": [{"territory": 3, "armies": first_due}]})
+    assert (game.state.phase, game.state.turn.seat, game.state.turn.armies_due) == (Phase.PLACEMENT, 0, 3)
+
+
+def test_duel_handicap_is_only_for_two_players():
+    game = new_game(names=("A", "B", "C"), owner=(0, 0, 1, 1, 2, 2), order=(0, 1, 2), duel_handicap=2)
+    assert game.state.turn.armies_due == 2

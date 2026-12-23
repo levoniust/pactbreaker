@@ -112,7 +112,7 @@ class Game:
             raise RuleError("bad_names", "names must be a non-empty list of strings")
         if not world.territories:
             raise RuleError("bad_world", "world has no territories")
-        for field in ("start_armies", "start_pool", "late_bonus"):
+        for field in ("start_armies", "start_pool", "late_bonus", "duel_handicap"):
             value = getattr(settings, field)
             if not _is_int(value) or value < 0:
                 raise RuleError("bad_settings", f"{field} must be a non-negative int")
@@ -182,8 +182,7 @@ class Game:
             state.turn_no += 1
         state.phase = phase
         if phase == Phase.PLACEMENT:
-            position = state.order.index(seat)
-            due = state.settings.start_pool * len(state.owned(seat)) + state.settings.late_bonus * position
+            due = self._pool_due(state, state.order.index(seat))
             state.turn = Turn(seat=seat, armies_due=due)
             emit("turn_started", {"armies_due": due, "best_chance": 0.0}, None)
         else:
@@ -194,11 +193,20 @@ class Game:
             plague.start_turn(state, seat)
             emit("turn_started", {"armies_due": due, "best_chance": state.turn.best_chance}, None)
 
+    @staticmethod
+    def _pool_due(state: GameState, position: int) -> int:
+        """Starting armies to place for the player at this position in the turn order."""
+        rules = state.settings
+        due = rules.start_pool * len(state.owned(state.order[position])) + rules.late_bonus * position
+        if len(state.order) == 2 and position == 0:
+            due -= rules.duel_handicap
+        return max(0, due)
+
     def _placement_from(self, state: GameState, emit, position: int, first: bool = False) -> None:
         """The next starting placement from `position` in the order on, or round 1. Who has nothing to place is skipped."""
         for pos in range(position, len(state.order)):
             seat = state.order[pos]
-            if state.settings.start_pool * len(state.owned(seat)) + state.settings.late_bonus * pos > 0:
+            if self._pool_due(state, pos) > 0:
                 self._start_turn(state, emit, seat, Phase.PLACEMENT, first=first)
                 return
         self._start_turn(state, emit, state.order[0], Phase.REINFORCE, first=first)

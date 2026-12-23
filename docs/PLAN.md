@@ -63,7 +63,7 @@ anything.** Everyone else can only react to that player.
 - A counter-offer replaces the earlier offer. After 3 offers on the same pact in one turn, the talk about it ends.
 
 After the last player, the round ends: conquests, broken pacts and eliminations are summed up, and each AI updates its
-diary. Victory is checked before any Final Plague losses. Players later in the order start with a few extra armies *(tune)*, at the start of the game only, to balance the advantage of going first.
+diary. Victory is checked before any Final Plague losses. With two players, whoever goes first places 2 starting armies fewer: measured with bots, going first won about 64 % of the games without this and 49 to 56 % with it. With three or more players going first is no clear advantage, so nothing is changed there. (Setting, *tune* again with LLMs.)
 
 ### Starting numbers *(tune)*
 First guess for the bot tests: 2 armies on every territory, plus 1 per territory that players place themselves. Placement

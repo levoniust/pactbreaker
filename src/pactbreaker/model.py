@@ -96,6 +96,7 @@ class Settings:
     start_armies: int = 2  # on every owned territory
     start_pool: int = 1  # per owned territory, placed by the player before round 1
     late_bonus: int = 0  # extra starting pool per position in the turn order (position 0 gets none)
+    duel_handicap: int = 2  # only with 2 players: fewer starting pool armies for who goes first (measured: 64 % wins without)
     min_reinforcement: int = 3
     territory_divisor: int = 3
     escalation_start: int = 10  # first round with extra armies, 0 = never

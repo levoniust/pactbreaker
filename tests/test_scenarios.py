@@ -400,7 +400,7 @@ def test_final_plague_numbers():
     - The plague is not taken twice with the Black Death: in a final round the end-of-turn
       BD does not fire (the final plague covers it).
     """
-    st = Settings(players=2, start_pool=2, final_plague_round=2)
+    st = Settings(players=2, start_pool=2, final_plague_round=2, duel_handicap=0)
     g = new_game(ring_world(6, ((0, 1, 2), (3, 4, 5))), [0, 0, 0, 1, None, None],
                  names=["Ann", "Bob"], settings=st, picks=[0] * 100)
     place_starting(g)
@@ -420,7 +420,7 @@ def test_final_plague_tie():
     wiped out at once (due 16). Tie-break: most territories before the hit -> Ann (2)
     beats Bob (1); Ann wins and stays alive.
     """
-    st = Settings(players=2, final_plague_round=2)
+    st = Settings(players=2, final_plague_round=2, duel_handicap=0)
     g = new_game(WORLD_A, [0, 0, 1, None, None, None, None, None], names=["Ann", "Bob"],
                  settings=st, picks=[0] * 100)
     place_starting(g)

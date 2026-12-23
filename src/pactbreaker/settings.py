@@ -100,6 +100,9 @@ def _table() -> list[tuple]:
         ("late_bonus", "Armies", "Late bonus",
          "Extra starting armies for later players in the turn order: the 2nd player gets this many, the 3rd gets twice as many, and so on.",
          "int", 0, 20, None, True),
+        ("duel_handicap", "Armies", "Handicap in a duel",
+         "Only with two players: who goes first places this many starting armies fewer, because going first is an advantage.",
+         "int", 0, 20, None, True),
         ("min_reinforcement", "Armies", "Minimum reinforcements",
          "The smallest number of armies a player receives every round, even on a small map.",
          "int", 1, 50, None, False),
@@ -333,6 +336,10 @@ def check(settings: Settings) -> list[str]:
     elif start_pool < 0:
         add(f"start_pool may not be negative, got {start_pool}")
 
+    if not _is_int(settings.duel_handicap):
+        add(f"duel_handicap must be a whole number, got {settings.duel_handicap!r}")
+    elif settings.duel_handicap < 0:
+        add(f"duel_handicap may not be negative, got {settings.duel_handicap}")
     late_bonus = settings.late_bonus
     if not _is_int(late_bonus):
         add(f"late_bonus must be a whole number, got {late_bonus!r}")
