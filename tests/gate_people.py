@@ -61,7 +61,7 @@ class Person:
         self.got: list[str] = []
         self.done: set = set()
         self.refused: list[str] = []
-        self.last = ""
+        self.ended_it = False
         threading.Thread(target=self._listen, daemon=True).start()
 
     def call(self, path: str, body=None):
@@ -72,7 +72,9 @@ class Person:
                 text, status = answer.read().decode(), answer.status
         except urllib.error.HTTPError as error:
             text, status = error.read().decode(), error.code
-        if not self.last == "over":
+        if '"game_over"' in text:
+            self.ended_it = self.ended_it or path == "/act"  # the last move: its answer holds the end and the dice key, as it should
+        else:
             self.got.append(text)
         return status, json.loads(text)
 
@@ -92,8 +94,6 @@ class Person:
         status, view = self.call("")
         assert status == 200, view
         if view["phase"] == "over":
-            self.got.pop()  # after the end everything may be seen
-            self.last = "over"
             return True
         action = self.decide(view, others)
         if action:
@@ -177,6 +177,7 @@ def main(servers: list[str]) -> bool:
     events, thoughts = record.game.events, record.runner.thoughts
     received = {seat: "\n".join(p.got) for seat, p in people.items()} | {seat: "\n".join(texts) for seat, texts in asked.items()}
     problems, checked = [], 0
+    last = max(thought["no"] for thought in thoughts)
     for seat, text in received.items():
         for event in events:
             who = event.get("visible_to")
@@ -186,6 +187,8 @@ def main(servers: list[str]) -> bool:
                 if json.dumps(words)[1:-1] in text or words in text or json.dumps(words, ensure_ascii=False)[1:-1] in text:
                     problems.append(f"seat {seat} received the private words of event {event['no']}")
         for thought in thoughts:
+            if thought["no"] == last:
+                continue  # thought for the last move: may be sent once that move has ended the game, just before the end itself
             if thought["seat"] != seat and len(thought["text"]) > 40:
                 checked += 1
                 if thought["text"][:200] in text or json.dumps(thought["text"][:200])[1:-1] in text:
@@ -199,6 +202,7 @@ def main(servers: list[str]) -> bool:
     print("events", len(events), talk, f"| {time.time() - begun:.0f} s | LLM requests", {s: len(a) for s, a in asked.items()})
     print("refused actions of the people:", len(people[0].refused) + len(people[2].refused), people[0].refused[:2] + people[2].refused[:2])
     print(f"{checked} secrets looked for; words of people that did reach the LLM they were meant for: {own} of 4")
+    print("the last move was made by a person:", [seat for seat, p in people.items() if p.ended_it])
     print("problems:", problems[:5] or "none", "| PASSED" if not problems and own and checked > 50 else "| FAILED")
     httpd.stop_games()
     httpd.shutdown()

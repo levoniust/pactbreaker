@@ -22,41 +22,41 @@ def two_seats(seconds: float = 60.0) -> list[dict]:
 
 
 def test_hand_computed_decisions():
-    """(3 core + 6/2 messages) * (1 + 12/48 map) = 7.5 per turn; (10 + 2*2) rounds * 4 players = 56 turns."""
+    """(3 core + 6/4 messages) * (1 + 12/48 map) = 5.625 per turn; (10 + 2*2) rounds * 4 players = 56 turns."""
     low, expected, high = decisions(BASE)
-    assert expected == pytest.approx(56 * 7.5)  # 420
+    assert expected == pytest.approx(56 * 5.625)  # 315
     assert low == pytest.approx(0.5 * expected)
     assert high == pytest.approx(2.0 * expected)
     assert low <= expected <= high
 
 
-def test_round_limit_is_exact():
+def test_round_limit_fixes_the_rounds_but_not_the_length_of_a_turn():
     s = dataclasses.replace(BASE, win_mode="round_limit", round_limit=7, final_plague_round=0)
     low, expected, high = decisions(s)
-    assert low == expected == high == 7 * 4 * 7.5
+    assert (low, expected, high) == pytest.approx((0.7 * 157.5, 157.5, 1.5 * 157.5))
 
 
 def test_final_plague_caps_the_high():
     s = dataclasses.replace(BASE, final_plague_round=5)
     low, expected, high = decisions(s)
     # armies 24, income 4, losses 4, 12, 28, 60: 60 >= 24 + 4*4 at k=4 -> cap 5 + 4
-    assert expected == pytest.approx(9 * 4 * 7.5)
-    # armies 72: losses add to 124 >= 72 + 4*5 at k=5 -> cap 5 + 5
-    assert high == pytest.approx(10 * 4 * 7.5)
-    assert low == pytest.approx(7 * 4 * 7.5)  # base low of 7 rounds stays
+    assert expected == pytest.approx(9 * 4 * 5.625)
+    # armies 72: losses add to 124 >= 72 + 4*5 at k=5 -> cap 5 + 5, but turns may be long: 9 * 1.5 rounds' worth
+    assert high == pytest.approx(9 * 1.5 * 4 * 5.625)
+    assert low == pytest.approx(9 * 0.7 * 4 * 5.625)
 
 
 def test_final_plague_growth_one_is_linear():
     s = dataclasses.replace(BASE, final_plague_round=5, plague_growth=1, plague_first=8)
     # losses 8 per round, the first in round 5: 8n >= 24 + 4n at the 6th loss -> round 10; high armies 72: 18th -> 22
     low, expected, high = decisions(s)
-    assert expected == pytest.approx(10 * 4 * 7.5)
-    assert high == pytest.approx(22 * 4 * 7.5)
+    assert expected == pytest.approx(10 * 4 * 5.625)
+    assert high == pytest.approx(22 * 4 * 5.625)
 
 
 def test_duration_hand_computed():
     out = duration(BASE, two_seats(60.0))
-    assert out["expected"] == pytest.approx(420 * 60.0)  # decisions x average seconds
+    assert out["expected"] == pytest.approx(315 * 60.0)  # decisions x average seconds
     assert out["slowest"] == "Red"
     assert out["low"] < out["expected"] < out["high"]
 
@@ -67,7 +67,7 @@ def test_server_key_is_unused_and_missing_seconds_count_as_zero():
     without_server = duration(BASE, [{"seconds": 60}, {"seconds": 60}])
     assert with_server == without_server
     mixed = duration(BASE, [{"name": "Red", "seconds": 60}, {"name": "Ann"}])  # Ann has no seconds
-    assert mixed["expected"] == pytest.approx(420 * 30.0)  # average of 60 and 0
+    assert mixed["expected"] == pytest.approx(315 * 30.0)  # average of 60 and 0
     assert mixed["slowest"] == "Red"
 
 

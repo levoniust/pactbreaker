@@ -1,6 +1,7 @@
 """Nobody else may notice that a secret pact was signed: not by numbers, gaps or refusals."""
 import json
 import threading
+import urllib.error
 import urllib.request
 
 import pytest
@@ -151,3 +152,52 @@ def test_asking_for_wrong_pact_numbers_tells_nothing():
         answers.append(heard)
     assert answers[0] == answers[1]
     assert len(set(answers[0])) == 1
+
+
+def test_secrets_open_only_when_the_end_is_saved(tmp_path):
+    """The last move is calculated but its save fails: the game goes back, so nobody may have seen anything."""
+    server = GameServer(("127.0.0.1", 0), str(tmp_path))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}/api/games"
+
+    def call(path, token, body=None):
+        request = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            return json.load(answer)
+
+    try:
+        admin = (tmp_path / "admin-token").read_text().strip()
+        made = call("", admin, {"settings": {"win_mode": "round_limit", "round_limit": 1, "final_plague_round": 0},
+                                "seats": [{"kind": "person", "name": f"P{s}"} for s in range(4)]})
+        tokens = {int(seat): token for seat, token in made["seat_tokens"].items()}
+        record = server.find(made["id"])
+        real, seen = record.runner.store.append, []
+
+        def act(action):
+            seat = record.game.state.turn.seat
+            number = call(f"/{made['id']}", tokens[seat])["number"]
+            return call(f"/{made['id']}/act", tokens[seat], {"action": action, "number": number})
+
+        def broken(game_id, game, events):
+            if any(e["type"] == "game_over" for e in events):
+                seen.append(record.minds_open())
+                raise OSError("disk full")
+            return real(game_id, game, events)
+
+        record.runner.store.append = broken
+        with pytest.raises(urllib.error.HTTPError):
+            for _ in range(60):
+                seat, due = record.game.state.turn.seat, record.game.state.turn.armies_due
+                if record.game.state.phase in (Phase.PLACEMENT, Phase.REINFORCE):
+                    act({"type": "place", "placements": [{"territory": record.game.state.owned(seat)[0], "armies": due}]})
+                else:
+                    act({"type": "end_turn"})
+        assert seen and not any(seen) and not record.minds_open()
+        record.runner.store.append = real
+        act({"type": "end_turn"})
+        assert record.minds_open()
+        assert any(e["type"] == "dice_revealed" for e in call(f"/{made['id']}", tokens[0])["events"])
+    finally:
+        server.stop_games()
+        server.shutdown()
+        server.server_close()

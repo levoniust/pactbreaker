@@ -13,7 +13,8 @@ from typing import Any
 from .model import Settings
 
 CORE_DECISIONS = 3  # place armies, attack, move/end turn
-MESSAGE_SHARE = 0.5  # on average about half of the message budget is used per turn
+MESSAGE_SHARE = 0.25  # part of the message budget used per turn (first 10 games of the talking test, 2026-12-23)
+TURN_LOW, TURN_HIGH = 0.7, 1.5  # turns differ too, even when the number of rounds is fixed
 LOW_FACTOR = 0.5
 HIGH_FACTOR = 2.0
 
@@ -99,7 +100,8 @@ def decisions(settings: Settings, measured: dict[str, Any] | None = None) -> tup
     per_turn = (CORE_DECISIONS + MESSAGE_SHARE * settings.messages_per_turn) * _size_factor(settings.territories)
     low_r, exp_r, high_r = _rounds(settings)
     turns = settings.players
-    return low_r * turns * per_turn, exp_r * turns * per_turn, high_r * turns * per_turn
+    low, high = min(low_r, exp_r * TURN_LOW), max(high_r, exp_r * TURN_HIGH)
+    return low * turns * per_turn, exp_r * turns * per_turn, high * turns * per_turn
 
 
 def duration(

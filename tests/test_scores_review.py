@@ -432,7 +432,7 @@ def test_final_plague_cap_matches_plague_loss_formula():
         if cumulative >= armies + income * loss_rounds:
             wipe_round = settings.final_plague_round + loss_rounds - 1
             break
-    per_turn = (3 + 0.5 * settings.messages_per_turn) * (1 + (settings.territories - 12) / 48)
+    per_turn = (3 + estimate.MESSAGE_SHARE * settings.messages_per_turn) * (1 + (settings.territories - 12) / 48)
     assert wipe_round == 7
     assert estimate.decisions(settings)[1] == pytest.approx(wipe_round * settings.players * per_turn)
 

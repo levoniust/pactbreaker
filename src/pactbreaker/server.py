@@ -162,16 +162,18 @@ class GameRecord:
         """True when at least one seat is a person."""
         return any(s.get("kind") == "person" for s in self.seats)
 
-    def minds_open(self) -> bool:
-        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over.
+    def over(self) -> bool:
+        """The game is over and its end is saved and shown. Between working out the last move and saving it the phase
+        already says OVER, but a failed save takes that move back: secrets shown by then could not be taken back.
 
-        The phase is read straight off the game object, not under the runner's lock: the runner holds
-        that lock across act and save, so taking it here would let one stuck save stall every request.
-        The read is a single atomic reference, so it can be a turn behind but never torn; for a
-        visibility decision that is harmless — the worst case is thoughts shown or hidden one action late."""
-        if not self.has_person() or self.open_minds or self.cheat:
-            return True
-        return self.game.state.phase == Phase.OVER
+        Read without the runner's lock: the runner holds it across act and save, so one stuck save would stall
+        every request."""
+        game = self.game
+        return game.state.phase == Phase.OVER and self.hub.last_event_no >= len(game.events)
+
+    def minds_open(self) -> bool:
+        """Thoughts and the secrets of others may be shown: no people, open minds, cheat, or over."""
+        return not self.has_person() or self.open_minds or self.cheat or self.over()
 
     def status(self) -> dict:
         try:
@@ -971,7 +973,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._fail(403, "no_access", "only the host may do this")
                     return
                 self._report(record)
-            elif self._admin_ok() or (record.game.state.phase == Phase.OVER
+            elif self._admin_ok() or (record.over()
                                       and caller.role in ("host", "seat")):
                 # the export contains the dice key: the admin only while the game runs (the host
                 # may be a player); once it is over, every seat too
