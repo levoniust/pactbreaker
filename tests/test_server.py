@@ -1448,19 +1448,20 @@ def test_scoreboard_recorded_once_and_across_restart(env, tmp_path):
     gid = game["id"]
     host = game["host_token"]
     record = env.record(gid)
-    st = record.game.state
-    # the game is over, the ranking in the game_over event the way victory.py emits it
-    st.phase = Phase.OVER
-    st.winner = 0
-    st.players[0].rank = 1
-    for rank, seat in enumerate([1, 2, 3], start=2):
-        st.players[seat].rank = rank
-    record.game.events.append({
-        "no": len(record.game.events) + 1, "round": st.round, "turn_no": st.turn_no, "seat": 0,
-        "type": "game_over", "visible_to": None,
-        "data": {"winner": 0, "ranking": [0, 1, 2, 3], "reason": "test"},
-    })
-    env.httpd.store.append(gid, record.game, record.game.events[-1:])
+    with record.runner._cv:  # like every change of the game: the runner may be playing the bot seat
+        st = record.game.state
+        # the game is over, the ranking in the game_over event the way victory.py emits it
+        st.phase = Phase.OVER
+        st.winner = 0
+        st.players[0].rank = 1
+        for rank, seat in enumerate([1, 2, 3], start=2):
+            st.players[seat].rank = rank
+        record.game.events.append({
+            "no": len(record.game.events) + 1, "round": st.round, "turn_no": st.turn_no, "seat": 0,
+            "type": "game_over", "visible_to": None,
+            "data": {"winner": 0, "ranking": [0, 1, 2, 3], "reason": "test"},
+        })
+        env.httpd.store.append(gid, record.game, record.game.events[-1:])
     # the runner publishes nothing more; a stopped game that is continued records it
     env.json("POST", f"/api/games/{gid}/stop", token=host)
     status, _, obj = env.json("POST", f"/api/games/{gid}/continue", token=host)
