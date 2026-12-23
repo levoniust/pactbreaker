@@ -1,14 +1,12 @@
 """Tests for pactbreaker.runner: the turn loop, threads, stale answers, replace, offline retry, pause, limits.
 
 engine.py, bots.py, store.py and llm/seat.py are written at the same time, so the tests use small fakes
-that follow CONTRACTS.md. The missing modules are stubbed in sys.modules; when a real one exists, the
-stubbed tests are skipped instead of failing against the real API.
+that follow CONTRACTS.md. Bots and LlmSeat are replaced by stand-ins during each test,
+also when the real modules exist.
 """
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import sys
 import threading
 import time
@@ -19,6 +17,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import pactbreaker.runner as rmod
+from pactbreaker.llm.connect import Offline
 from pactbreaker.model import GameState, Phase, Player, Region, RuleError, Settings, Territory, Turn, WorldMap
 from pactbreaker.runner import Runner
 
@@ -177,33 +176,17 @@ class QuickBot:
 # -- stubs for the modules that are written at the same time -----------------------------
 
 
-def _make_stub(fullname: str):
-    if importlib.util.find_spec(fullname) is not None:
-        return None  # the real module exists; do not shadow it
-    mod = types.ModuleType(fullname)
-    sys.modules[fullname] = mod
-    parent, _, attr = fullname.rpartition(".")
-    if parent:
-        setattr(importlib.import_module(parent), attr, mod)
-    return mod
+_bots_mod = types.ModuleType("pactbreaker.bots")
+_bots_mod.BOTS = {}
+_llm_seat_mod = types.ModuleType("pactbreaker.llm.seat")
+_llm_seat_mod.LlmSeat = None
 
 
-_bots_mod = _make_stub("pactbreaker.bots")
-_llm_seat_mod = _make_stub("pactbreaker.llm.seat")
-_llm_conn_mod = _make_stub("pactbreaker.llm.connect")
-STUBBED = None not in (_bots_mod, _llm_seat_mod, _llm_conn_mod)
-
-if _bots_mod is not None:
-    _bots_mod.BOTS = {}
-if _llm_conn_mod is not None:
-    class Offline(Exception):
-        """The model cannot be reached."""
-
-    _llm_conn_mod.Offline = Offline
-if _llm_seat_mod is not None:
-    _llm_seat_mod.LlmSeat = None
-
-needs_stubs = pytest.mark.skipif(not STUBBED, reason="real bots/llm modules exist; stubs not used")
+@pytest.fixture(autouse=True)
+def stand_ins(monkeypatch):
+    """The runner imports bots and LlmSeat when it needs them: give it the stand-ins, for one test only."""
+    monkeypatch.setitem(sys.modules, "pactbreaker.bots", _bots_mod)
+    monkeypatch.setitem(sys.modules, "pactbreaker.llm.seat", _llm_seat_mod)
 
 
 def wait_for(fn, timeout: float = 5.0):
@@ -223,7 +206,6 @@ def make_runner(game, seats, store=None, publish=None, sleep=None) -> Runner:
 # -- the turn loop -----------------------------------------------------------------------
 
 
-@needs_stubs
 def test_bot_game_runs_to_end_and_saves_after_every_action():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = []
@@ -243,7 +225,6 @@ def test_bot_game_runs_to_end_and_saves_after_every_action():
     r.stop()
 
 
-@needs_stubs
 def test_bot_gets_the_game_object():
     class GrabBot:
         def __init__(self):
@@ -262,7 +243,6 @@ def test_bot_gets_the_game_object():
     r.stop()
 
 
-@needs_stubs
 def test_person_seat_waits_and_submit_applies_once():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = []
@@ -282,7 +262,6 @@ def test_person_seat_waits_and_submit_applies_once():
     r.stop()
 
 
-@needs_stubs
 def test_submit_refuses_a_seat_that_is_not_a_person():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = []
@@ -310,7 +289,6 @@ def test_message_is_published_as_text():
 # -- LLM answers: refusal rules ----------------------------------------------------------
 
 
-@needs_stubs
 def test_llm_none_answer_uses_fallback():
     class NoneSeat:
         def __init__(self, model, settings, personality=None, time_limit=600):
@@ -328,7 +306,6 @@ def test_llm_none_answer_uses_fallback():
     r.stop()
 
 
-@needs_stubs
 def test_llm_without_model_falls_back():
     game = FakeGame(seats=1, max_rounds=1)
     r = make_runner(game, [{"kind": "llm", "name": "M"}])  # no model key
@@ -338,7 +315,6 @@ def test_llm_without_model_falls_back():
     r.stop()
 
 
-@needs_stubs
 def test_refused_first_action_asks_again_with_the_error():
     class RetrySeat:
         calls = 0
@@ -367,7 +343,6 @@ def test_refused_first_action_asks_again_with_the_error():
     r.stop()
 
 
-@needs_stubs
 def test_second_refusal_uses_fallback():
     class StubbornSeat:
         calls = 0
@@ -390,7 +365,6 @@ def test_second_refusal_uses_fallback():
     r.stop()
 
 
-@needs_stubs
 def test_refused_later_action_drops_the_rest_and_asks_afresh():
     class PartialSeat:
         calls = 0
@@ -418,7 +392,6 @@ def test_refused_later_action_drops_the_rest_and_asks_afresh():
     r.stop()
 
 
-@needs_stubs
 def test_message_leaving_something_open_drops_the_rest():
     class TalkSeat:
         calls = 0
@@ -457,7 +430,6 @@ def test_message_leaving_something_open_drops_the_rest():
 # -- LLM seats that were asked to reply or answer -----------------------------------------
 
 
-@needs_stubs
 def test_llm_replies_to_a_private_message():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = [{"type": "message", "to": 1, "text": "join me"}]
@@ -487,7 +459,6 @@ def test_llm_replies_to_a_private_message():
     r.stop()
 
 
-@needs_stubs
 def test_three_llms_reply_to_one_public_message():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = [{"type": "message", "to": "all", "text": "everyone"}]
@@ -512,7 +483,6 @@ def test_three_llms_reply_to_one_public_message():
     r.stop()
 
 
-@needs_stubs
 def test_offer_counter_answer_chain():
     class ChainSeat:
         seen = []
@@ -545,7 +515,6 @@ def test_offer_counter_answer_chain():
     r.stop()
 
 
-@needs_stubs
 def test_llm_refuses_twice_to_answer_then_fallback():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = [{"type": "message", "to": 1, "text": "hi"}]
@@ -573,7 +542,6 @@ def test_llm_refuses_twice_to_answer_then_fallback():
     r.stop()
 
 
-@needs_stubs
 def test_public_message_to_person_bot_and_llms():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = [{"type": "message", "to": "all", "text": "everyone"}]
@@ -600,7 +568,6 @@ def test_public_message_to_person_bot_and_llms():
     r.stop()
 
 
-@needs_stubs
 def test_spin_guard_falls_back_when_a_seat_keeps_being_silent():
     class SilentSeat:
         calls = 0
@@ -627,7 +594,6 @@ def test_spin_guard_falls_back_when_a_seat_keeps_being_silent():
 # -- thoughts ------------------------------------------------------------------------------
 
 
-@needs_stubs
 def test_thoughts_come_from_the_seat_not_from_events():
     class DiarySeat:
         def __init__(self, model, settings, personality=None, time_limit=600):
@@ -670,7 +636,6 @@ def test_stop_while_waiting_for_a_person_always_returns():
     assert not r._thread.is_alive()
 
 
-@needs_stubs
 def test_stop_while_a_model_thinks_returns_within_two_seconds():
     release = threading.Event()
     entered = threading.Event()
@@ -698,7 +663,6 @@ def test_stop_while_a_model_thinks_returns_within_two_seconds():
     assert game.actions == []  # the late answer was ignored
 
 
-@needs_stubs
 def test_stop_while_waiting_out_an_offline_retry_returns_fast(monkeypatch):
     monkeypatch.setattr(rmod, "OFFLINE_RETRY_SECONDS", 30.0)
 
@@ -737,7 +701,6 @@ def test_start_twice_keeps_one_thread():
     r.stop()
 
 
-@needs_stubs
 def test_replace_ignores_the_late_answer_of_the_old_seat():
     entered = threading.Event()
     release = threading.Event()
@@ -782,7 +745,6 @@ def test_replace_of_a_waiting_seat_wakes_the_runner():
     r.stop()
 
 
-@needs_stubs
 def test_two_threads_submitting_the_same_number_apply_it_once():
     _bots_mod.BOTS["quick"] = QuickBot
     QuickBot.queue = []
@@ -815,7 +777,6 @@ def test_two_threads_submitting_the_same_number_apply_it_once():
 # -- pause --------------------------------------------------------------------------------
 
 
-@needs_stubs
 def test_pause_waits_for_the_running_turn_to_finish():
     entered = threading.Event()
     release = threading.Event()
@@ -870,7 +831,6 @@ def test_pause_does_not_stop_a_reply_wait():
 # -- offline model ------------------------------------------------------------------------
 
 
-@needs_stubs
 def test_offline_model_is_saved_waited_and_retried(monkeypatch):
     monkeypatch.setattr(rmod, "OFFLINE_RETRY_SECONDS", 0.05)
 
