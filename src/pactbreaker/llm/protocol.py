@@ -26,7 +26,7 @@ PERSONALITIES: dict[str, str] = {
     "bold": "Play boldly: take good-odds attacks and strong positions, even when the risk is higher than usual.",
     "loyal": "Keep pacts you sign and prefer partners you have dealt with before.",
     "schemer": "Look for angles in negotiation and timing, within the rules of the game.",
-    "trader": "Prefer exchanges, offers and sweeteners over pure fighting.",
+    "trader": "Prefer exchanges and offers over pure fighting.",
     "avenger": "Remember attacks on you and answer them when the odds allow.",
     "diplomat": "Prefer talking, offers and pacts to open fighting.",
     "opportunist": "Take chances when a weak neighbour appears, and pass when the odds are poor.",
@@ -678,21 +678,31 @@ def instructions(settings: Any, personality: str | None = None) -> str:
         if secret_pacts:
             lines.append("A pact may be public or secret. Secret pacts are not shown to other players.")
         if stakes_on:
-            stake_text = ("Stakes are armies held as security; a sweetener is a gift when the pact starts. "
-                          "Stakes and sweeteners leave the board at the end of the turn in which the pact "
-                          "is signed.")
-            if max_stake:
-                stake_text += f" A stake is at most {max_stake} armies per player and pact."
-            lines.append(stake_text)
-        if not sweeteners_on:
-            lines.append("This game has no sweeteners.")
+            lines.append("Stakes are armies held as security."
+                         + (f" A stake is at most {max_stake} armies per player and pact." if max_stake else ""))
+        if sweeteners_on:
+            lines.append("A sweetener is a gift of armies when the pact starts. It is not returned.")
+        paid = " and ".join(word for word, on in (("stakes", stakes_on), ("sweeteners", sweeteners_on)) if on)
+        if paid:
+            lines.append(f"{paid.capitalize()} leave the board at the end of the turn in which the pact is signed.")
+        off = " and no ".join(word for word, on in (("stakes", stakes_on), ("sweeteners", sweeteners_on)) if not on)
+        if off:
+            lines.append(f"This game has no {off}.")
+        reserved = " and ".join(word for word, on in (("stake", stakes_on), ("sweetener", sweeteners_on)) if on)
+        broken = "the breaker's pacts_broken count goes up by one"
+        if reserved:
+            broken = (f"the breaker's reserved {reserved} leave the board and go to the victim's reserve"
+                      + (", or, once collected, both stakes go to the victim's reserve" if stakes_on else "")
+                      + f", and {broken}")
+        replaced = "".join([", its stakes are returned" if stakes_on else "",
+                            ", an agreed sweetener is still paid" if sweeteners_on else ""])
         lines.append(
-            "A pact can be kept or broken. The game records the outcome: when a pact runs out in time or "
-            "ends by agreement, stakes return to their owners; when a pact is broken, the breaker's "
-            "reserved stake and sweetener leave the board and go to the victim's reserve, or, once "
-            "collected, both stakes go to the victim's reserve, and the breaker's pacts_broken count goes "
-            "up by one. Every broken pact is announced to all players, even if the pact was secret. "
-            "Pacts end when two players are left. Pacts between different partners may overlap. With the same partner only one pact of each kind can be active: a new one replaces the old one, which then ends without counting as kept or broken; its stakes are returned and an agreed sweetener is still paid."
+            "A pact can be kept or broken. The game records the outcome: "
+            + ("when a pact runs out in time or ends by agreement, stakes return to their owners; " if stakes_on else "")
+            + f"when a pact is broken, {broken}. Every broken pact is announced to all players, even if the pact "
+            "was secret. Pacts end when two players are left. Pacts between different partners may overlap. With the "
+            "same partner only one pact of each kind can be active: a new one replaces the old one, which then ends "
+            f"without counting as kept or broken{replaced}."
         )
     final_text = (f"The Final Plague starts in round {final_round} and hits every player at the end of "
                   f"each round from then on: {plague_first} armies in round {final_round}, multiplied by "

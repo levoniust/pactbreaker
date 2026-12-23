@@ -290,3 +290,18 @@ def test_the_task_names_the_own_lands_and_the_armies_due():
     assert f"never into them: {own}." in request(view, facts, "attack", [])
     assert f"You own these territories: {own}." in request(view, facts, "move", [])
     assert "You own these territories" not in request(view, facts, "reply", [])
+
+
+@pytest.mark.parametrize("stakes", [True, False])
+@pytest.mark.parametrize("sweeteners", [True, False])
+@pytest.mark.parametrize("personality", [None, "trader"])
+def test_rules_text_names_only_what_is_switched_on(stakes, sweeteners, personality):
+    """In a game without gifts the trader kept asking for a sweetener."""
+    from pactbreaker import settings
+    from pactbreaker.llm.protocol import instructions
+
+    text = instructions(settings.make("standard", stakes=stakes, sweeteners=sweeteners), personality)
+    without_note = " ".join(part for part in text.replace("\n", " ").split(". ") if "This game has no" not in part)
+    assert ("stake" in without_note.lower()) == stakes
+    assert ("sweetener" in without_note.lower()) == sweeteners
+    assert ("no stakes" in text) == (not stakes)
