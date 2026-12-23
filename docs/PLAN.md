@@ -285,6 +285,13 @@ The game can play many LLM v LLM games by itself, with rotating seats and new ma
 Per model: wins, territory over time, pacts offered, kept and broken, how often a promise in chat matched the action
 that followed, who it trusted, how often others fooled it, illegal answers, armies lost to the Black Death, thinking time and tokens used.
 
+### Fog of war *(setting)*
+With the `fog` setting on, everybody still sees **who** owns each land, but a seat only knows the army counts on its own
+lands, lands touching one of its own (borders and sea routes) and lands of a ceasefire / shared-border partner;
+everywhere else the count is hidden (`armies: null`), and event numbers follow the same rule. Knocked-out seats and
+spectators see everything; the host of a game with people, who may be one of them, only what all may know. Bots and LLMs play only from their seat's view, treating unknown counts as the
+visible average.
+
 ## 3. No cheating
 
 **The basic rule: an LLM never changes the game. It sends a request, and the game program decides.**

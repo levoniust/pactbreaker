@@ -182,6 +182,9 @@ def _table() -> list[tuple]:
         ("round_limit", "Ending", "Round limit",
          "How many rounds the game lasts before the highest score wins. Required for the round limit way to win. 0 turns it off.",
          "int", 0, 1000, None, False),
+        ("fog", "World", "Fog of war",
+         "A seat only sees how many armies stand on lands it owns, lands touching its own, or lands of a ceasefire / shared-border partner; everywhere else the count is hidden.",
+         "bool", None, None, None, False),
     ]
 
 

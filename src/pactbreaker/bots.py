@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import random
 from typing import Any, Protocol
+
+from .views import _visible_for
 
 
 class Bot(Protocol):
@@ -14,6 +17,19 @@ class Bot(Protocol):
 
 def _state(view: Any) -> Any:
     return getattr(view, "state", view)
+
+
+def _fog_state(state: Any, seat: int) -> Any:
+    """With fog of war a copy in which every army count the seat may not see is the average of those it sees."""
+    if not _field(_field(state, "settings", None), "fog", False):
+        return state
+    visible = _visible_for(state, seat)
+    armies = _armies(state)
+    seen = [armies[t] for t in visible]
+    average = round(sum(seen) / len(seen)) if seen else 1
+    masked = copy.copy(state)
+    masked.armies = [n if t in visible else average for t, n in enumerate(armies)]
+    return masked
 
 
 def _phase(state: Any) -> str:
@@ -342,7 +358,7 @@ class _BaseBot:
 
     # -- main entry ---------------------------------------------------
     def act(self, view: Any, seat: int) -> dict:
-        state = _state(view)
+        state = _fog_state(_state(view), seat)
         if _turn_no(state) != self._last_turn:
             self._last_turn = _turn_no(state)
             self._attacked_turn = None

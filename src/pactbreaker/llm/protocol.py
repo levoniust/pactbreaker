@@ -1046,8 +1046,9 @@ def _board_lines(view: dict) -> list[str]:
     lines = []
     for territory in territories:
         tid = territory.get("id")
+        armies = territory.get("armies")
         row = {"id": tid, "name": by_id.get(tid, {}).get("name"), "region": by_id.get(tid, {}).get("region"),
-               "owner": territory.get("owner"), "armies": territory.get("armies")}
+               "owner": territory.get("owner"), "armies": armies if _is_int(armies) else "?"}
         if "reserved" in territory:
             row["reserved"] = territory["reserved"]
         row["neighbours"] = adjacency.get(tid, [])
@@ -1072,6 +1073,7 @@ def _region_lines(view: dict) -> list[str]:
 
 def _player_lines(view: dict) -> list[str]:
     _, _, territories = _world_and_territories(view)
+    fog = bool(_dict(view.get("settings")).get("fog"))
     counts: dict[int, list[int]] = {}
     for territory in territories:
         owner = territory.get("owner")
@@ -1085,7 +1087,8 @@ def _player_lines(view: dict) -> list[str]:
             continue
         seat = player.get("seat")
         lines.append(_compact({"seat": seat, "name": player.get("name"), "alive": player.get("alive"),
-                               "territories": counts.get(seat, [0, 0])[0], "armies": counts.get(seat, [0, 0])[1],
+                               "territories": counts.get(seat, [0, 0])[0],
+                               "armies": "?" if fog else counts.get(seat, [0, 0])[1],
                                "pacts_kept": player.get("pacts_kept"), "pacts_broken": player.get("pacts_broken"),
                                "idle_streak": player.get("idle_streak"), "next_loss": player.get("next_loss")}))
     return lines
@@ -1095,15 +1098,20 @@ def _pact_lines(view: dict) -> list[str]:
     return [_compact(pact) for pact in view.get("pacts", []) or [] if isinstance(pact, dict)]
 
 
+def _seen(number: Any) -> Any:
+    return "?" if number is None else number  # fog of war
+
+
 def _event_line(event: dict) -> str:
     data = _dict(event.get("data"))
     prefix = f"r{event.get('round')} t{event.get('turn_no')} {event.get('type')} seat{event.get('seat')}"
     kind = event.get("type")
     if kind == "placed" and isinstance(data.get("placements"), list):
         total = sum(p.get("armies", 0) for p in data["placements"] if isinstance(p, dict) and _is_int(p.get("armies")))
-        detail = f"placed {total} armies"
+        hidden = any(isinstance(p, dict) and p.get("armies") is None for p in data["placements"])
+        detail = f"placed {total} armies" + (" that you see, more elsewhere" if hidden else "")
     elif kind in ("moved",):
-        detail = f"{data.get('from')}->{data.get('to')} {data.get('armies')}"
+        detail = f"{data.get('from')}->{data.get('to')} {_seen(data.get('armies'))}"
     elif kind in ("message", "reply", "offer", "answer"):
         extra = f" answer={data['answer']}" if kind == "answer" and isinstance(data.get("answer"), str) else ""
         detail = f"{data.get('from')}->{data.get('to')} id={data.get('id')}{extra}"  # text never shown here
@@ -1118,14 +1126,14 @@ def _event_line(event: dict) -> str:
     elif kind == "pact_ended":
         detail = f"pact {data.get('pact_id')} reason={data.get('reason')}"
     elif kind == "attack_ended":
-        detail = (f"{data.get('from')}->{data.get('to')} lost={data.get('lost')} killed={data.get('killed')} "
+        detail = (f"{data.get('from')}->{data.get('to')} lost={_seen(data.get('lost'))} killed={_seen(data.get('killed'))} "
                   f"captured={data.get('captured')}")
     elif kind in ("turn_started",):
-        detail = f"armies_due={data.get('armies_due')}"
+        detail = f"armies_due={_seen(data.get('armies_due'))}"
     elif kind == "eliminated":
         detail = f"seat {data.get('seat')} by {data.get('by')} rank={data.get('rank')}"
     elif kind == "black_death":
-        detail = f"seat {data.get('seat')} loss={data.get('loss')}"
+        detail = f"seat {data.get('seat')} loss={_seen(data.get('loss'))}"
     elif kind == "final_plague":
         detail = f"round {data.get('round')}"
     elif kind == "armies_left":
@@ -1508,6 +1516,12 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
     names = {p.get("seat"): p.get("name") for p in view.get("players") or [] if isinstance(p, dict)}
     lines = [
         f"You are seat {me}, named {json.dumps(names.get(me), ensure_ascii=False)}. Everything marked seat {me} is yours.",
+    ]
+    if bool(_view_settings(view).get("fog")):
+        lines.append("Fog of war: \"?\" marks an army count you cannot see (only lands you own, lands touching your "
+                     "own, and ceasefire / shared-border partners are visible); attack only neighbours, whose "
+                     "counts you know.")
+    lines += [
         f"Decision: {kind}. {title}",
         *_own_numbers(view, facts, kind),
         *_pact_duties(view, facts, kind),

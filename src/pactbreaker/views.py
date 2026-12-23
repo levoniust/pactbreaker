@@ -24,13 +24,23 @@ def _copy_event(e: dict[str, Any]) -> dict[str, Any]:
 def events_for(events: list[dict[str, Any]], seat: int | None) -> list[dict[str, Any]]:
     """Events this seat may see: `visible_to` None = everybody, else the listed seats. seat None = spectator.
 
-    A non-int seat (bool included, since True == 1) is an outsider: public events only."""
+    A non-int seat (bool included, since True == 1) is an outsider: public events only.
+
+    Only under fog of war does the engine mark an army-number event with `clear_to` (the seats allowed to see its
+    numbers). Everybody else gets the numbers as null, and no single rolls of a fight they cannot see. With fog off no event carries `clear_to`, so nothing is redacted. `clear_to` is
+    engine-internal and never exposed."""
     out = []
     outsider = seat is not None and (isinstance(seat, bool) or not isinstance(seat, int))
     for e in events:
         who = e.get("visible_to")
         if who is None or (not outsider and (seat is None or seat in who)):
-            out.append(_copy_event(e))
+            copied = _copy_event(e)
+            clear_to = copied.pop("clear_to", None)
+            if clear_to is not None and seat is not None:
+                copied = _covered(copied, clear_to, -1 if outsider else seat)
+                if copied is None:
+                    continue
+            out.append(copied)
     return out
 
 
@@ -38,6 +48,74 @@ def own_events(events: list[dict[str, Any]], seat: int) -> list[dict[str, Any]]:
     """Events this seat may see, numbered 1, 2, 3, ... for this seat alone. The real numbers would have gaps, and the
     size of a gap tells whether two others signed something in secret."""
     return [{**e, "no": number} if "no" in e else e for number, e in enumerate(events_for(events, seat), 1)]
+
+
+# -- fog of war: who may know an army count, and what an event hands over when they may not --
+
+
+def _partners(state: GameState, seat: int) -> set[int]:
+    """Seats with an active ceasefire or shared-border pact with `seat`: their lands are visible."""
+    out: set[int] = set()
+    for p in state.pacts:
+        if p.status == "active" and p.terms.get("kind") in ("ceasefire", "shared_border"):
+            if p.a == seat:
+                out.add(p.b)
+            elif p.b == seat:
+                out.add(p.a)
+    return out
+
+
+def _visible_for(state: GameState, seat: int) -> set[int]:
+    """Territory ids whose army count `seat` may see: its own, its neighbours' (borders and sea routes), and its
+    ceasefire / shared-border partners'."""
+    n = len(state.world.territories)
+    seen = {t for t in range(n) if state.owner[t] == seat}
+    for t in list(seen):
+        seen.update(state.world.neighbours(t))
+    for partner in _partners(state, seat):
+        seen.update(t for t in range(n) if state.owner[t] == partner)
+    return seen
+
+
+def fog_clear_to(state: GameState, territories) -> list[int]:
+    """Seats that may know the army count of every one of `territories`; the engine marks its events with it."""
+    terr = set(territories)
+    return [p.seat for p in state.players if not p.alive or terr <= _visible_for(state, p.seat)]
+
+
+_FIGHT_NUMBERS = ("armies", "defenders", "lost", "killed", "chance", "turn_chance", "needed", "armies_due", "best_chance", "loss")
+
+
+def _covered(event: dict[str, Any], clear_to: list, seat: int) -> dict[str, Any] | None:
+    """The event as `seat` may know it, None when even its existence tells a number: every roll of a fight elsewhere
+    says that armies fell. `clear_to` is one list of seats, or one list for each land the event names."""
+    kind, d = event.get("type"), event["data"]
+    whole = not (clear_to and isinstance(clear_to[0], list)) and kind not in ("placed", "game_started", "armies_left",
+                                                                             "black_death", "final_plague")
+    if whole:
+        if kind == "roll":
+            if seat not in clear_to:
+                return None
+            for key in ("position", "roll_no", "first", "count"):
+                d.pop(key, None)
+        elif seat not in clear_to:
+            for key in _FIGHT_NUMBERS:
+                if key in d:
+                    d[key] = None
+        return event
+    seen = [seat in seats for seats in clear_to]
+    if kind == "game_started":
+        d["armies"] = [n if ok else None for n, ok in zip(d["armies"], seen)]
+    elif kind == "placed":
+        d["placements"] = [p if ok else {**p, "armies": None} for p, ok in zip(d["placements"], seen)]
+    else:
+        d["territories"] = [pair for pair, ok in zip(d["territories"], seen) if ok]  # where armies fell is news as well
+        if not all(seen):
+            if "loss" in d:
+                d["loss"] = None
+            if "losses" in d:
+                d["losses"] = {who: n if str(who) == str(seat) else None for who, n in d["losses"].items()}
+    return event
 
 
 def _pact_shown(p: Pact, seat: int | None) -> bool:
@@ -84,11 +162,13 @@ def _player_dict(p: Player, state: GameState, seat: int | None) -> dict[str, Any
     return d
 
 
-def _territory_dicts(state: GameState, seat: int | None) -> list[dict[str, Any]]:
-    """The board is public (no fog of war). Reserved armies only for their owner and spectators."""
+def _territory_dicts(state: GameState, seat: int | None, visible: set[int] | None = None) -> list[dict[str, Any]]:
+    """Ownership is public; with fog of war `visible` (None = no fog) holds the territory ids whose army count this
+    seat may know, everywhere else the count is null. Reserved armies only for their owner and spectators."""
     out = []
     for t in range(len(state.world.territories)):
-        d: dict[str, Any] = {"id": t, "owner": state.owner[t], "armies": state.armies[t]}
+        armies = state.armies[t] if visible is None or t in visible else None
+        d: dict[str, Any] = {"id": t, "owner": state.owner[t], "armies": armies}
         if seat is None or state.owner[t] == seat:
             d["reserved"] = state.reserved(t)
         out.append(d)
@@ -112,6 +192,11 @@ def _turn_dict(state: GameState, seat: int | None) -> dict[str, Any]:
 def _build(game: Any, seat: int | None) -> dict[str, Any]:
     """Everything `seat` may know (None = spectator): the public game plus the private parts allowed to this seat."""
     state = game.state
+    # Only a spectator (minds open) and a player who is out see every number. An outsider is a host who watches a game
+    # with people, and may well be one of them: no number at all.
+    fogged = bool(getattr(state.settings, "fog", False)) and seat is not None and not (
+        0 <= seat < len(state.players) and not state.players[seat].alive)
+    visible = _visible_for(state, seat) if fogged else None
     return {
         "seat": seat,
         "settings": state.settings.to_dict(),
@@ -122,7 +207,7 @@ def _build(game: Any, seat: int | None) -> dict[str, Any]:
         "turn_no": state.turn_no,
         "winner": state.winner,
         "players": [_player_dict(p, state, seat) for p in state.players],
-        "territories": _territory_dicts(state, seat),
+        "territories": _territory_dicts(state, seat, visible),
         "turn": _turn_dict(state, seat),
         "pacts": [_pact_dict(p, seat) for p in state.pacts if _pact_shown(p, seat)],
         "events": events_for(game.events, None) if seat is None else own_events(game.events, seat),

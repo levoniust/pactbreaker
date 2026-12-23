@@ -86,6 +86,11 @@ Empty land (owner None) is taken without dice, with at least 1 army. A player wh
 | `dice_revealed` | `key`, `fingerprint`: last event of every game |
 | `dice_changed` | `fingerprint`: only in a copy made by store.fork: from here on new dice, positions start at 0. Rolls before it cannot be checked in the copy |
 
+With `fog` on the engine also stores with each event that has army numbers a `clear_to`: the seats that may see them (one
+list for each land where an event names several). `views.events_for` / `own_events` remove it. A seat that may not see them
+gets `null` for the numbers, the lists of lost armies only with the lands it sees, and no `roll` at all of a fight it does
+not see (the number of rolls says how many fell); its own `roll`s have no `position`. Own event numbers stay without gaps.
+
 ## Modules
 All rule functions change `state` in place and report through `emit(type, data, visible_to)`.
 
@@ -241,7 +246,13 @@ def view(game: Game, seat: int) -> dict        # everything this seat may know, 
 def facts(game: Game, seat: int) -> dict       # the fact block from PLAN.md section 4
 def spectator(game: Game) -> dict              # everything except dice key
 def events_for(events, seat: int | None) -> list[dict]
+def own_events(events, seat: int) -> list[dict]
 ```
+With the `fog` setting on, a seat sees `armies` only for its own lands, lands touching one of its own (borders and sea
+routes) and lands of a ceasefire / shared-border partner; everywhere else `armies` is `null`. Knocked-out seats and
+spectators (minds open) see every count; a host who watches a game with people sees none. `fog_clear_to(state, territories)` lists the seats allowed to see a set of
+territories' counts; the engine marks each army-number event with `clear_to`, and `events_for` / `own_events` redact
+the numbers for everyone else (see Events).
 
 ### store.py
 ```python

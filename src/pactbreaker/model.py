@@ -127,6 +127,7 @@ class Settings:
     win_mode: str = "last_standing"  # last_standing | domination | round_limit
     domination_share: float = 0.6
     round_limit: int = 0  # 0 = off; required for win_mode round_limit
+    fog: bool = False  # fog of war: seats only see army counts they are allowed to know
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

@@ -11,6 +11,7 @@ from collections import deque
 
 from . import odds, pacts, plague, talk, victory
 from .model import GameState, Phase, Player, RuleError, Settings, Turn, WorldMap
+from .views import fog_clear_to
 
 
 def _is_int(value: object) -> bool:
@@ -50,7 +51,32 @@ _FIELDS = {
 }
 
 
+# event types that carry army numbers; with fog of war each is marked with the seats allowed to see them
+_FOG_NUMBER_TYPES = frozenset({
+    "game_started", "turn_started", "placed", "attack_started", "roll", "conquered", "attack_ended",
+    "moved", "armies_left", "black_death", "final_plague",
+})
+
+
+def _fog_clear_to(type: str, data: dict, state: GameState) -> list:
+    """Who may see the army numbers of an event: one list of seats, or one per listed land where an event names several."""
+    out = [p.seat for p in state.players if not p.alive]
+    if type == "turn_started":  # the active seat's own armies and chances, no land
+        return sorted({state.turn.seat, *out})
+    if type in ("attack_started", "roll", "conquered", "attack_ended", "moved"):
+        return fog_clear_to(state, [data["from"], data["to"]])
+    if type == "game_started":
+        lands = range(len(state.armies))
+    elif type == "placed":
+        lands = [p["territory"] for p in data["placements"]]
+    else:  # armies_left, black_death, final_plague
+        lands = [t for t, _ in data["territories"]]
+    return [fog_clear_to(state, [t]) for t in lands]
+
+
 def _make_emit(state: GameState, events: list[dict]):
+    fog = bool(getattr(state.settings, "fog", False))
+
     def emit(type, data, visible_to=None):  # noqa: A002 - contract name
         event = {
             "no": len(events) + 1,
@@ -61,6 +87,8 @@ def _make_emit(state: GameState, events: list[dict]):
             "visible_to": list(visible_to) if isinstance(visible_to, list) else visible_to,
             "data": copy.deepcopy(data),
         }
+        if fog and type in _FOG_NUMBER_TYPES:
+            event["clear_to"] = _fog_clear_to(type, data, state)
         events.append(event)
         return event
 
