@@ -537,18 +537,20 @@ def force_deal(monkeypatch):
 def seed_markers(env, game_id):
     """Give the stored game a private message, a pact, thoughts and a diary, all marked."""
     record = env.record(game_id)
-    g = record.game
-    g.state.players[0].reserve = 777777
-    g.state.pacts.append(Pact(id=1, a=0, b=1, terms={"secret": True, "text": "MKPACT-term"},
-                              signed_round=1, last_round=1))
-    record.runner.thoughts.append({"no": 1, "seat": 0, "turn_no": 0, "kind": "thinking",
-                                   "text": "MKTHINK-x"})
-    record.runner.thoughts.append({"no": 2, "seat": 0, "turn_no": 0, "kind": "diary",
-                                   "text": "MKDIARY-x"})
-    ev1 = {"no": len(g.events) + 1, "type": "message", "visible_to": [0, 1],
-           "data": {"from": 0, "to": 1, "text": "MKPRIV-wolf"}}
-    ev2 = {"no": len(g.events) + 2, "type": "roll", "visible_to": None, "data": {"rolls": [6]}}
-    g.events.extend([ev1, ev2])
+    with record.runner._cv:  # no bot moves in between
+        g = record.game
+        g.state.players[0].reserve = 777777
+        g.state.pacts.append(Pact(id=1, a=0, b=1, terms={"secret": True, "text": "MKPACT-term"},
+                                  signed_round=1, last_round=1))
+        record.runner.thoughts.append({"no": 1, "seat": 0, "turn_no": 0, "kind": "thinking",
+                                       "text": "MKTHINK-x"})
+        record.runner.thoughts.append({"no": 2, "seat": 0, "turn_no": 0, "kind": "diary",
+                                       "text": "MKDIARY-x"})
+        ev1 = {"no": len(g.events) + 1, "type": "message", "visible_to": [0, 1],
+               "data": {"from": 0, "to": 1, "text": "MKPRIV-wolf"}}
+        ev2 = {"no": len(g.events) + 2, "type": "roll", "visible_to": None, "data": {"rolls": [6]}}
+        g.events.extend([ev1, ev2])
+        env.httpd.store.append(game_id, g, [ev1, ev2])  # like the runner: what is not saved is a gap
     record.hub.publish("event", ev1)
     record.hub.publish("event", ev2)
     record.hub.publish("thinking", {"seat": 0, "text": "MKTHINK-x"})
@@ -962,7 +964,7 @@ def test_host_operations(env):
     assert status == 400
     # fork: an older point with new dice
     seed_markers(env, gid)
-    status, _, obj = env.json("POST", f"/api/games/{gid}/fork", token=host, body={"event_no": 1})
+    status, _, obj = env.json("POST", f"/api/games/{gid}/fork", token=host, body={"event_no": 2})
     assert status == 201 and obj["id"] != gid
     forked = env.record(obj["id"])
     assert forked is not None and len(forked.game.dice.key) == 32  # new dice
@@ -1449,6 +1451,7 @@ def test_scoreboard_recorded_once_and_across_restart(env, tmp_path):
         "type": "game_over", "visible_to": None,
         "data": {"winner": 0, "ranking": [0, 1, 2, 3], "reason": "test"},
     })
+    env.httpd.store.append(gid, record.game, record.game.events[-1:])
     # the runner publishes nothing more; a stopped game that is continued records it
     env.json("POST", f"/api/games/{gid}/stop", token=host)
     status, _, obj = env.json("POST", f"/api/games/{gid}/continue", token=host)
@@ -1596,7 +1599,7 @@ def test_open_and_fork_start_paused(env, monkeypatch):
     calls.clear()
     # fork: pause before start, and the game really waits paused
     forked = env.json("POST", f"/api/games/{gid}/fork", token=game["host_token"],
-                      body={"event_no": 1})[2]["id"]
+                      body={"event_no": len(env.record(gid).game.events)})[2]["id"]
     fork_calls = [c for c in calls if c[0] == forked]
     assert fork_calls[0][1:] == ("pause", True) and fork_calls[1][1:] == ("start",)
     assert env.record(forked).runner.status()["state"] in ("pausing", "paused")
@@ -1646,6 +1649,7 @@ def test_open_replay_has_the_whole_history(env):
                                    "turn_no": st.turn_no, "seat": None, "type": "note",
                                    "visible_to": None, "data": {"i": i}})
     assert len(record.game.events) == 50
+    env.httpd.store.append(gid, record.game, record.game.events[2:])
     # save it, import it (stored, not open), open it: the reader gets the whole history
     status, _, data = env.request("GET", f"/api/games/{gid}/export", token=env.admin)
     imported = env.json("POST", "/api/import", raw=data, token=env.admin)[2]["id"]
@@ -1678,6 +1682,7 @@ def test_record_failure_is_logged_not_silent(env, monkeypatch):
         "type": "game_over", "visible_to": None,
         "data": {"winner": 0, "ranking": [0, 1, 2, 3], "reason": "test"},
     })
+    env.httpd.store.append(gid, record.game, record.game.events[-1:])
 
     def broken(payload):
         raise RuntimeError("scoreboard down")
@@ -1745,7 +1750,7 @@ def test_export_import_report(env):
     from pactbreaker.store import SaveError
 
     def broken(data):
-        raise SaveError("the hash chain is broken")
+        raise SaveError("bad_chain", "the hash chain is broken")
 
     env.httpd.store.import_ = broken
     status, _, obj = env.json("POST", "/api/import", raw=b"x", token=env.admin)

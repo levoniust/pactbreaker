@@ -19,7 +19,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from pactbreaker import engine as engine_module
-from pactbreaker.dice import ScriptedDice
+from pactbreaker.dice import ScriptedDice, SecretDice
 from pactbreaker.model import Phase, Region, RuleError, Settings, Territory, WorldMap
 from pactbreaker.views import view
 
@@ -976,3 +976,98 @@ def test_property_bad_attack_source_is_atomic_refusal(engine, frm):
 
 
 # --------------------------------------------------------------------- store
+
+
+
+def _store(tmp_path):
+
+    from pactbreaker.store import Store
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    return Store(str(tmp_path / "store.db"))
+
+
+def test_store_create_append_load_round_trip(engine, tmp_path):
+    store = _store(tmp_path)
+    game = _game(engine)
+    _to_attack(game)
+    game_id = store.create(game, game.dice, {"test": True})
+    assert game_id in [row.get("id") for row in store.list()]
+    loaded, meta = store.load(game_id)
+    assert loaded.state == game.state and loaded.events == game.events
+    assert meta.get("test") is True
+    returned = game.act(0, {"type": "end_attacks"})
+    store.append(game_id, game, returned)
+    loaded, _ = store.load(game_id)
+    assert loaded.state == game.state and loaded.events == game.events
+
+
+def test_store_unknown_ids_raise(engine, tmp_path):
+    store = _store(tmp_path)
+    game = _game(engine)
+    with pytest.raises(Exception):
+        store.load("no-such-game")
+    with pytest.raises(Exception):
+        store.append("no-such-game", game, [])
+    with pytest.raises(Exception):
+        store.export("no-such-game")
+
+
+def test_store_export_import_round_trip_and_garbage(engine, tmp_path):
+    store = _store(tmp_path)
+    game = _game(engine)
+    _to_attack(game)
+    game_id = store.create(game, game.dice, {})
+    data = store.export(game_id)
+    assert isinstance(data, (bytes, bytearray)) and data
+    other = _store(tmp_path / "other")
+    new_id = other.import_(data)
+    assert new_id != game_id
+    loaded, _ = other.load(new_id)
+    assert loaded.state == game.state
+    with pytest.raises(Exception):
+        other.import_(b"not a save file")
+
+
+def test_store_fork_is_new_unranked_and_bad_event_no_raises(engine, tmp_path):
+    store = _store(tmp_path)
+    game = _game(engine, dice=SecretDice(bytes(32)))  # a copy gets fresh secret dice
+    _to_attack(game)
+    game_id = store.create(game, game.dice, {})
+    forked_id = store.fork(game_id, len(game.events))
+    assert forked_id != game_id
+    _, meta = store.load(forked_id)
+    assert meta.get("counted") is False
+    with pytest.raises(Exception):
+        store.fork(game_id, 10**9)
+    store.load(game_id)  # the original still works
+
+
+def test_store_tampered_file_is_refused(engine, tmp_path):
+    import shutil
+
+    store = _store(tmp_path)
+    game = _game(engine)
+    _to_attack(game)
+    game_id = store.create(game, game.dice, {})
+    source = tmp_path / "store.db"
+    assert source.exists(), "Store should write its file at the given path"
+    shutil.copy(source, tmp_path / "tampered.db")
+    data = bytearray((tmp_path / "tampered.db").read_bytes())
+    data[len(data) // 2] ^= 0xFF
+    (tmp_path / "tampered.db").write_bytes(bytes(data))
+    from pactbreaker.store import Store
+
+    with pytest.raises(Exception):
+        Store(str(tmp_path / "tampered.db")).load(game_id)
+    store.load(game_id)  # untouched original still loads
+
+
+def test_store_delete_removes_game(engine, tmp_path):
+    store = _store(tmp_path)
+    game = _game(engine)
+    game_id = store.create(game, game.dice, {})
+    store.delete(game_id)
+    with pytest.raises(Exception):
+        store.load(game_id)
+    assert game_id not in [row.get("id") for row in store.list()]
