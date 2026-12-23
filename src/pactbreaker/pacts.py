@@ -288,14 +288,20 @@ def _conflicts(state: Any, new_pact: Pact) -> dict[int, list[int]]:
     return result
 
 
+def _pay_gifts(state: Any, pact: Pact, emit: Any) -> None:
+    """A gift is the price of signing: it is paid even when the pact ends without a break before it was collected."""
+    if pact.collected:
+        return
+    for party in (pact.a, pact.b):
+        taken = _take(state, party, pact.sweeteners.get(party, ()))
+        pact.sweeteners[party] = taken
+        _player(state, _other(pact, party)).reserve += sum(n for _t, n in taken)
+        _emit_armies_left(emit, party, [], taken)
+
+
 def _replace(state: Any, old: Pact, new_terms: dict, emit: Any) -> None:
     """One active pact of each kind per pair: the old one ends, neither kept nor broken, when a new one is signed."""
-    if not old.collected:  # an agreed gift is still paid, else an extension could cancel it
-        for party in (old.a, old.b):
-            taken = _take(state, party, old.sweeteners.get(party, ()))
-            old.sweeteners[party] = taken
-            _player(state, _other(old, party)).reserve += sum(n for _t, n in taken)
-            _emit_armies_left(emit, party, [], taken)
+    _pay_gifts(state, old, emit)
     # everybody sees the end of a public pact: do not tell them that a secret one follows
     hidden = new_terms.get("secret", False) and not old.terms.get("secret", False)
     _end_pact_plain(state, old, "agreed" if hidden else "replaced", [], emit)
@@ -432,6 +438,8 @@ def _settle_joint_target(state: Any, pact: Pact, emit: Any, *, allow_breaks: boo
             _emit_armies_left(emit, breaker, stake_taken, sweet_taken)
             pact.stakes[breaker] = stake_taken
             pact.sweeteners[breaker] = sweet_taken
+    else:
+        _pay_gifts(state, pact, emit)
     pact.status = "broken" if breakers else "ended"
     pact.broken_by = breakers[0] if breakers else None
     for breaker in breakers:
@@ -512,6 +520,7 @@ def on_last_two(state, emit) -> None:
     """End every active pact, returning stakes, with no kept credit."""
     for pact in sorted(state.pacts, key=lambda p: p.id):
         if pact.status == "active":
+            _pay_gifts(state, pact, emit)
             _end_pact_plain(state, pact, "last_two", [], emit)
 
 
@@ -522,4 +531,5 @@ def end_early(state, pact_id, emit) -> None:
     pact = state.pacts[pact_id]
     if pact.id != pact_id or pact.status != "active":
         raise RuleError("pact_not_active", f"pact {pact_id} is not active")
+    _pay_gifts(state, pact, emit)
     _end_pact_plain(state, pact, "agreed", [], emit)

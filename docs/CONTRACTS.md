@@ -158,7 +158,7 @@ collected: both stakes go to the victim's `reserve`. (A victim eliminated before
 Collecting: stakes and sweeteners leave the board, each sweetener goes to the partner's `reserve`.
 Ending in time, agreed or last two: each stake returns to its owner's `reserve` (not collected yet: reservation lifted); both get
 `pacts_kept` +1 only when it ran out in time. Per pair only one active pact of each kind: `sign` ends the old one first (`replaced`,
-no credit, stakes back, a sweetener that was not collected yet is paid at once; `agreed` when a public pact gets a secret successor). joint_target at its end: seats in `tried` are credited; seats not in `tried` but in
+no credit, stakes back, a sweetener that was not collected yet is paid at once, as in every other end without a break; `agreed` when a public pact gets a secret successor). joint_target at its end: seats in `tried` are credited; seats not in `tried` but in
 `reachable` broke it (both can break it; stakes of breakers go to the partner if the partner tried, else are destroyed);
 seats in neither: neutral. Target eliminated earlier: same check at once, but nobody breaks it: seats in `tried` are credited.
 A joint_target with at least one breaker ends as `broken` (`broken_by`: the first of them; one `pact_broken` event each).

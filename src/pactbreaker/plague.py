@@ -80,12 +80,10 @@ def best_chance(state, seat, armies_due: int, target: int | None = None) -> floa
             if neighbour < 0 or neighbour >= len(state.owner):
                 continue
             owner = state.owner[neighbour]
+            if owner == seat or (target is not None and owner != target):
+                continue  # with a target, empty land does not count either
             if owner is None:
                 defenders = 0
-            elif owner == seat:
-                continue
-            elif target is not None and owner != target:
-                continue
             else:
                 defenders = _nonneg_int(state.armies[neighbour]) if neighbour < len(state.armies) else 0
             chance = max(0.0, min(1.0, _capture(state, state.free_armies(tid) + due, defenders)))
