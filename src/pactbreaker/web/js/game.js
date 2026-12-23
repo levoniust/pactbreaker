@@ -1,26 +1,13 @@
-import { el, clear, toast, dialog, confirmDialog, store } from "./ui.js";
+import { el, clear, toast, dialog, confirmDialog, loadCss, store } from "./ui.js";
 import { api, live, tokens, ApiError } from "./api.js";
 import { boardFromView, apply as boardApply, describe as boardDescribe, important as boardImportant } from "./board.js";
 import { createMap, MARKS } from "./map.js";
 import { THEMES, applyTheme, current as currentTheme } from "./themes.js";
 
-const GAME_CSS = new URL("../css/game.css", import.meta.url).href;
-const MAP_CSS = new URL("../css/map.css", import.meta.url).href;
+const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
 const PACE_MS = { slow: 900, normal: 450, fast: 120, instant: 0 };
+const QUIET = new Set(["turn_ended", "round_ended", "attack_started", "attack_ended", "armies_left", "pact_conflict", "dice_revealed"]);
 const PACE_LABELS = { slow: "Slow", normal: "Normal", fast: "Fast", instant: "At once" };
-
-let cssAdded = false;
-
-function ensureCss() {
-  if (cssAdded) return;
-  cssAdded = true;
-  for (const href of [GAME_CSS, MAP_CSS]) {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = href;
-    document.head.appendChild(link);
-  }
-}
 
 function isInt(value) {
   return Number.isInteger(value);
@@ -44,7 +31,7 @@ function wait(ms) {
 
 export function show(container, params) {
   if (!container || typeof container.appendChild !== "function") return { destroy() {} };
-  ensureCss();
+  loadCss("game.css");
   const id = params && params[1] ? String(params[1]) : "";
   const root = el("div", { class: "g-root" });
   container.appendChild(root);
@@ -69,7 +56,8 @@ export function show(container, params) {
   let busy = false;
   let draining = false;
   let queue = [];
-  let queueSince = 0;
+  let chatNo = 0;
+  let shownTurn = "";
   let drainTimer = null;
   let mindsWasOpen = false;
   let mindsRestarted = false;
@@ -201,7 +189,7 @@ export function show(container, params) {
       seat,
       name: fromView?.name || player?.name || theme.seatNames?.[seat % (theme.seatNames?.length || 1)] || `Player ${seat + 1}`,
       kind: fromView?.kind || null,
-      alive: player?.alive !== false,
+      alive: (board?.seats?.find((entry) => entry.seat === seat) ?? player)?.alive !== false,
       rank: player?.rank ?? null,
       idle: player?.idle_streak ?? 0,
       nextLoss: player?.next_loss ?? null,
@@ -211,8 +199,19 @@ export function show(container, params) {
     };
   }
 
+  // The board is what the screen shows at this moment; the view may be older (or newer, while turns are still being shown).
   function territories() {
-    return Array.isArray(view?.territories) ? view.territories : [];
+    const known = Array.isArray(view?.territories) ? view.territories : [];
+    if (!board || !Array.isArray(board.owner) || !board.owner.length) return known;
+    return board.owner.map((owner, index) => ({ id: index, owner, armies: board.armies[index], reserved: known[index]?.reserved ?? 0 }));
+  }
+
+  function turnSeatNow() {
+    return isInt(board?.turn) ? board.turn : view?.turn?.seat;
+  }
+
+  function phaseNow() {
+    return board?.phase || view?.phase;
   }
 
   function world() {
@@ -282,17 +281,19 @@ export function show(container, params) {
   }
 
   function renderHeader() {
-    const round = isInt(view?.round) ? `Round ${view.round}` : "";
-    const turnSeat = view?.turn?.seat;
+    const round = isInt(board?.round ?? view?.round) ? `Round ${board?.round ?? view.round} ·` : "";
+    const turnSeat = turnSeatNow();
     let who = "";
-    if (view?.phase === "over") {
+    if (phaseNow() === "over") {
       who = "The game is over.";
+    } else if (turnSeat === mySeat() && isInt(turnSeat)) {
+      who = "Your turn.";
     } else if (isInt(turnSeat)) {
-      who = `${seatInfo(turnSeat).name} is ${phaseLabel(view.phase)}.`;
+      who = `${seatInfo(turnSeat).name} is ${phaseLabel(phaseNow())}`;
     }
     let thinking = "";
-    if (status?.state === "running" && isInt(turnSeat) && turnSeat !== mySeat()) {
-      thinking = ` ${seatInfo(turnSeat).name} is thinking... (${seconds} seconds)`;
+    if (phaseNow() !== "over" && status?.state === "running" && isInt(turnSeat) && turnSeat !== mySeat()) {
+      thinking = seconds >= 3 ? `(thinking for ${seconds} seconds)` : "...";
     }
     const pausedNote = status?.state === "pausing"
       ? ` Pausing: ${isInt(turnSeat) ? seatInfo(turnSeat).name + " finishes this turn first." : "the current turn finishes first."}`
@@ -384,11 +385,13 @@ export function show(container, params) {
       bits.push(`${info.mark} ${info.name}`);
       if (player.seat === mySeat()) bits.push("(you)");
       bits.push(`${lands} ${lands === 1 ? "land" : "lands"}, ${armies} ${armies === 1 ? "army" : "armies"}`);
-      bits.push(`pacts kept ${info.kept}, broken ${info.broken}`);
-      bits.push(`idle ${info.idle}`);
-      if (info.nextLoss !== null && info.nextLoss !== undefined) bits.push(`next loss ${info.nextLoss}`);
+      if (info.kept || info.broken) bits.push(`pacts: ${info.kept} kept, ${info.broken} broken`);
+      if (info.alive && info.idle > 0) {
+        bits.push(`idle for ${info.idle} ${info.idle === 1 ? "turn" : "turns"}`
+          + (isInt(info.nextLoss) ? `: the Black Death takes ${info.nextLoss} next` : ""));
+      }
       if (!info.alive) bits.push(`knocked out${isInt(info.rank) ? `, rank ${info.rank}` : ""}`);
-      else if (status?.state === "running" && view?.turn?.seat === player.seat && player.seat !== mySeat()) bits.push("thinking...");
+      else if (status?.state === "running" && turnSeatNow() === player.seat && player.seat !== mySeat()) bits.push("thinking...");
       const row = el("li", { class: `g-player g-seat-${player.seat}${info.alive ? "" : " g-out"}`, "aria-label": bits.join(", ") },
         ...bits.map((bit, index) => index === 0
           ? el("span", { class: "g-player-id" }, bit)
@@ -404,7 +407,17 @@ export function show(container, params) {
     latestEl.textContent = lastLine;
   }
 
+  function turnSignature() {
+    return JSON.stringify([view?.phase, view?.turn, view?.winner, turnSeatNow(), phaseNow(), allowed(), waitingForMe(), due(),
+      board?.owner, board?.armies, view?.pacts?.length, isHost(), view?.players?.map((player) => player.alive),
+      [...placing], placeSelected, placeHistory.length, attackFrom, attackTo, stopWhen, moveFrom, moveTo, moveArmies]);
+  }
+
   function renderTurn() {
+    // a button must not vanish under the pointer when nothing has changed
+    const signature = turnSignature();
+    if (signature === shownTurn && turnEl.firstChild) return;
+    shownTurn = signature;
     clear(turnEl);
     if (!view) {
       turnEl.append(el("p", {}, "Loading the game..."));
@@ -426,10 +439,27 @@ export function show(container, params) {
       );
       return;
     }
+    if (onlyWaiting()) {
+      const waiting = waitingForMe();
+      const answers = waiting.some((entry) => entry.kind === "answer");
+      const from = [...new Set(waiting.map((entry) => (view.events || []).find((known) => known.data?.id === entry.id
+        && ["message", "offer"].includes(known.type))?.data?.from).filter(isInt))].map((other) => seatInfo(other).name);
+      const who = from.length ? from.join(" and ") : "Someone";
+      turnEl.append(
+        el("h2", { class: "g-turn-title" }, answers ? `${who} made you an offer` : `${who} wrote to you`),
+        el("p", {}, `The game waits for your ${answers ? "answer" : "reply"}.`),
+        el("div", { class: "row" },
+          el("button", { type: "button", class: "btn primary", onclick: focusChat }, answers ? "Look at the offer" : "Read and reply")),
+      );
+      chatWrap.classList.add("g-chat-attention");
+      try { map?.select({ choices: new Set(), hint: null }); } catch { /* map may not be ready */ }
+      return;
+    }
+    chatWrap.classList.remove("g-chat-attention");
     if (!isMyTurn()) {
-      const turnSeat = view.turn?.seat;
+      const turnSeat = turnSeatNow();
       const heading = turnSeat !== undefined && turnSeat !== null
-        ? `${seatInfo(turnSeat).name} is ${phaseLabel(view.phase)}.`
+        ? `${seatInfo(turnSeat).name} is ${phaseLabel(phaseNow())}.`
         : "Waiting...";
       turnEl.append(
         el("h2", { class: "g-turn-title" }, "Not your turn"),
@@ -439,19 +469,6 @@ export function show(container, params) {
       try { map?.select({ choices: new Set(), hint: null }); } catch { /* map may not be ready */ }
       return;
     }
-    if (onlyWaiting()) {
-      const waiting = waitingForMe();
-      turnEl.append(
-        el("h2", { class: "g-turn-title" }, "Waiting for you"),
-        el("p", {}, `Someone is waiting for your ${waiting.some((entry) => entry.kind === "answer") ? "answer" : "reply"}. Answer in the talk window.`),
-        el("div", { class: "row" },
-          el("button", { type: "button", class: "btn primary", onclick: focusChat }, "Write a reply")),
-      );
-      chatWrap.classList.add("g-chat-attention");
-      try { chat?.compose(waiting); } catch { /* chat may not be ready */ }
-      return;
-    }
-    chatWrap.classList.remove("g-chat-attention");
     const list = allowed();
     if (list.includes("place") && (view.phase === "placement" || view.phase === "reinforce")) {
       renderPlacement(turnEl);
@@ -467,7 +484,8 @@ export function show(container, params) {
 
   function focusChat() {
     setPhoneTab("chat");
-    const target = chatEl.querySelector("button, input, textarea, select");
+    const target = chatEl.querySelector(".c-waiting-card textarea, .c-waiting-card button") || chatEl.querySelector("textarea, button");
+    target?.scrollIntoView({ block: "nearest" });
     if (target) target.focus();
   }
 
@@ -486,7 +504,7 @@ export function show(container, params) {
       panel.append(el("p", {}, `${landName(placeSelected)}: ${count} ${count === 1 ? "army" : "armies"} placed.`));
       panel.append(el("div", { class: "row" },
         el("button", { type: "button", class: "btn small", disabled: count === 0,
-          onclick: () => { placeSelected = null; } }, "Choose another land"),
+          onclick: () => { placeSelected = null; renderTurn(); } }, "Choose another land"),
         el("button", { type: "button", class: "btn small", onclick: () => adjustPlacement(placeSelected, -1) }, "−"),
         el("button", { type: "button", class: "btn small", onclick: () => adjustPlacement(placeSelected, 1) }, "+"),
         el("button", { type: "button", class: "btn small", disabled: remaining === 0,
@@ -707,6 +725,7 @@ export function show(container, params) {
   async function sendAction(action) {
     if (busy || !view) return;
     busy = true;
+    turnEl.inert = true; // no second click while the server works on the first
     try {
       const result = await api.act(id, action, currentNumber());
       const returned = Array.isArray(result?.events) ? result.events : [];
@@ -737,6 +756,7 @@ export function show(container, params) {
       }
     } finally {
       busy = false;
+      turnEl.inert = false;
     }
   }
 
@@ -790,10 +810,7 @@ export function show(container, params) {
     status = fresh.status || status;
     board = boardFromView(fresh);
     try { map?.update(board, { animate: false }); } catch { /* map may not be ready */ }
-    try { chat?.setBoard(board); chat?.setOpen(Boolean(fresh.you?.minds_open)); } catch { /* chat may not be ready */ }
-    if (fresh.you?.waiting?.length) {
-      try { chat?.compose(fresh.you.waiting); } catch { /* chat may not be ready */ }
-    }
+    feedChat(fresh);
     renderHeader();
     renderPlayers();
     renderTurn();
@@ -852,6 +869,38 @@ export function show(container, params) {
     } catch { /* guide is optional */ }
   }
 
+  // Everything the chat has not seen yet; it ignores what it knows already.
+  function feedChat(fresh) {
+    if (!chat) return;
+    try {
+      chat.setOpen(Boolean(fresh.you?.minds_open));
+      for (const entry of fresh.events || []) if (entry.no > chatNo) tellChat(entry);
+      chat.setBoard(board);
+      chat.compose(fresh.you?.waiting || []);
+    } catch (error) { console.error(error); }
+  }
+
+  function tellChat(entry) {
+    chatNo = Math.max(chatNo, entry.no || 0);
+    chat?.event(entry);
+    const forMe = ["message", "offer", "reply", "answer"].includes(entry.type)
+      && entry.data?.from !== mySeat() && (entry.data?.text || entry.data?.terms || entry.data?.answer);
+    if (forMe && root.dataset.phoneTab !== "chat") {
+      unread += 1;
+      updateBadge();
+    }
+  }
+
+  // After the shown events caught up: ask the server what is true now, and whose turn it is.
+  function refreshSoon() {
+    clearTimeout(drainTimer);
+    drainTimer = setTimeout(() => {
+      if (destroyed) return;
+      if (queue.length || draining || busy) refreshSoon();
+      else void reloadView({ keepDraft: true, silent: true });
+    }, 120);
+  }
+
   function applyEvent(entry, immediate = false) {
     if (!entry || typeof entry !== "object" || !board) return;
     if (isInt(entry.no) && isInt(board.lastNo) && entry.no <= board.lastNo) return;
@@ -869,17 +918,18 @@ export function show(container, params) {
     }
     try { map?.update(board, { animate: ["conquered", "placed", "black_death", "final_plague"].includes(entry.type) }); } catch { /* map may not be ready */ }
     if (boardImportant(entry)) {
-      const line = safe(() => boardDescribe(entry, board, THEMES[currentTheme()]?.seatNames), "");
+      const line = safe(() => boardDescribe(entry, board), "");
       if (line) setLatest(line);
     }
+    try { tellChat(entry); chat?.setBoard(board); } catch (error) { console.error(error); }
+    renderHeader();
+    renderPlayers();
+    refreshSoon();
     if (entry.type === "game_over") {
       overHandled = false;
       void reloadView({ keepDraft: false }).then(() => {
         if (!destroyed && view?.phase === "over") restartLive();
       });
-    }
-    if (entry.type === "eliminated" && entry.data?.seat === mySeat()) {
-      void reloadView({ keepDraft: false });
     }
     if (entry.type === "placed" && entry.seat === mySeat()) {
       placing.clear();
@@ -893,7 +943,6 @@ export function show(container, params) {
     const pending = queue;
     queue = [];
     for (const entry of pending) applyEvent(entry);
-    renderTurn();
   }
 
   async function processQueue() {
@@ -901,13 +950,16 @@ export function show(container, params) {
     draining = true;
     try {
       while (queue.length && !destroyed) {
-        if (queue.length > 8 || Date.now() - queueSince > 4000 || paceValue === "instant") {
+        if (paceValue === "instant") {
           flushQueue();
           break;
         }
         const entry = queue.shift();
         applyEvent(entry);
-        if (paceValue !== "instant") await wait(PACE_MS[paceValue] || 450);
+        // only what can be seen takes time; a long queue goes faster instead of being skipped
+        const share = QUIET.has(entry.type) ? 0 : entry.type === "roll" ? 0.6 : 1;
+        const visible = queue.filter((other) => !QUIET.has(other.type)).length + 1;
+        await wait(Math.min(PACE_MS[paceValue] * share, MAX_BEHIND_MS / visible));
       }
     } finally {
       draining = false;
@@ -917,12 +969,10 @@ export function show(container, params) {
   function enqueue(entry) {
     if (destroyed || !entry) return;
     if (isInt(entry.no) && isInt(board?.lastNo) && entry.no <= board.lastNo) return;
-    if (paceValue === "instant" || isMyTurn() || entry.type === "game_over" || entry.type === "eliminated") {
+    if (!queue.length && !draining && (paceValue === "instant" || (isMyTurn() && entry.seat === mySeat()))) {
       applyEvent(entry);
-      renderTurn();
       return;
     }
-    if (!queue.length) queueSince = Date.now();
     queue.push(entry);
     void processQueue();
   }
@@ -950,8 +1000,8 @@ export function show(container, params) {
               restartLive();
             }
           });
-        } else if (next.state === "over" && !overHandled) {
-          void reloadView({ keepDraft: false });
+        } else {
+          refreshSoon();
         }
         void previousOpen;
       },
@@ -963,8 +1013,16 @@ export function show(container, params) {
     });
   }
 
+  // minds are open now: other event numbers, and everything said and thought becomes visible
   function restartLive() {
     if (destroyed || !view) return;
+    if (view.you?.minds_open) {
+      try { chat?.destroy(); } catch { /* already destroyed */ }
+      chat = null;
+      chatNo = 0;
+      clear(chatEl);
+      void loadChat();
+    }
     startLive(currentNumber());
   }
 
@@ -1072,17 +1130,26 @@ export function show(container, params) {
       const module = await import("./chat.js");
       if (destroyed || typeof module.createChat !== "function") return;
       chat = module.createChat(chatEl, {
-        game: id,
+        game: { ...view, id },
         api,
         onSend: (action) => sendAction(action),
       });
       if (view) {
-        try { chat.setBoard(board); chat.setOpen(Boolean(view.you?.minds_open)); } catch { /* chat may not be ready */ }
-        if (view.you?.waiting?.length) {
-          try { chat.compose(view.you.waiting); } catch { /* chat may not be ready */ }
+        chatNo = Math.max(chatNo, view.events?.at(-1)?.no || 0); // it has read these from the view itself
+        chat.setBoard(board);
+        chat.setOpen(Boolean(view.you?.minds_open));
+        chat.compose(view.you?.waiting || []);
+        if (view.you?.minds_open) {
+          const { thoughts } = await api.thoughts(id);
+          for (const thought of thoughts || []) {
+            if (thought.kind === "diary") chat?.diary(thought);
+            else if (thought.kind === "thinking") chat?.thinking(thought);
+          }
         }
       }
-    } catch {
+    } catch (error) {
+      console.error(error);
+      if (chat) return;
       clear(chatEl);
       chatEl.append(el("p", { class: "g-chat-fallback" }, "Talk is not available on this screen. You can still play the map."));
     }

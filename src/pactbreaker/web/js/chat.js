@@ -83,6 +83,7 @@ export function createChat(container, options) {
   let composerBlocked = false;
   let pendingTurn = { started: false, turn_no: null, round: null, seat: null, lines: [] };
   let tabSeatCount = -1;
+  let composerSignature = "";
 
   const mySeat = (() => {
     if (game.you && seatInt(game.you.seat) !== null) return seatInt(game.you.seat);
@@ -313,8 +314,24 @@ export function createChat(container, options) {
     if (!scrollEl) return;
     scrollEl.scrollTop = scrollEl.scrollHeight;
     following = true;
+    lastTop = scrollEl.scrollTop;
     unseen = 0;
     updateToBottom();
+  }
+  // Once per frame, however many lines arrive: each scroll makes the browser lay out the whole list.
+  let followFrame = 0;
+  let lastTop = 0;
+  let followTries = 0;
+  function followSoon() {
+    if (followFrame) return;
+    followFrame = requestAnimationFrame(() => {
+      followFrame = 0;
+      if (destroyed || !following) return;
+      scrollToBottom();
+      // lines get their true height only when they come into view, so the end may move once more
+      if (scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight > 2 && followTries < 5) { followTries += 1; followSoon(); }
+      else followTries = 0;
+    });
   }
   function updateToBottom() {
     if (unseen > 0 && !following) {
@@ -330,9 +347,10 @@ export function createChat(container, options) {
     const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight <= 80;
     if (nearBottom) {
       if (!following) { following = true; unseen = 0; updateToBottom(); }
-    } else if (following) {
-      following = false;
+    } else if (following && scrollEl.scrollTop < lastTop) {
+      following = false; // only a person scrolls up
     }
+    lastTop = scrollEl.scrollTop;
   }, { passive: true });
 
   function headerNode(entry) {
@@ -512,7 +530,7 @@ export function createChat(container, options) {
     const node = entryNode(entry);
     entry._node = node;
     listEl.appendChild(node);
-    if (following) scrollToBottom();
+    if (following) followSoon();
     else { unseen += 1; updateToBottom(); }
   }
 
@@ -901,7 +919,7 @@ export function createChat(container, options) {
   }
 
   function myTurnNow() {
-    if (currentBoard && seatInt(currentBoard.turn) === mySeat) return true;
+    if (currentBoard && currentBoard.turn !== undefined) return seatInt(currentBoard.turn) === mySeat;
     if (game.turn && seatInt(game.turn.seat) === mySeat) return true;
     return false;
   }
@@ -949,6 +967,10 @@ export function createChat(container, options) {
         waiting.push({ ...entry, kind: w.kind === "message" ? "reply" : "answer", id: id ?? entry.id });
       }
     }
+    // the same question again: nothing is drawn anew, or half-written words would be lost
+    const signature = JSON.stringify([waiting.map((w) => [w.kind, w.id, Boolean(w.terms || w.text)]), myTurnNow()]);
+    if (signature === composerSignature && composerEl.firstChild) return;
+    composerSignature = signature;
     renderComposer();
   }
 
@@ -967,7 +989,7 @@ export function createChat(container, options) {
       if (!important(e)) return;
     } catch { return; }
     let line = "";
-    try { line = describe(e, currentBoard, seatNames()); } catch { line = ""; }
+    try { line = describe(e, currentBoard ?? { world: game.world, seats: seatSources() }, seatNames()); } catch { line = ""; }
     if (typeof line === "string" && line.trim()) {
       pendingTurn.lines.push(line.trim());
       if (!pendingTurn.started) { pendingTurn.turn_no = e.turn_no ?? pendingTurn.turn_no; pendingTurn.round = e.round ?? pendingTurn.round; pendingTurn.seat = seatInt(e.seat); }

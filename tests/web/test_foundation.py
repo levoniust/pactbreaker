@@ -515,7 +515,7 @@ def test_live_close_stops_at_once(web):
 
 def test_odd_inputs_do_not_crash_the_page(web):
     page = web.goto("#/game/")
-    page.get_by_role("heading", name="Not built yet").wait_for(timeout=5000)
+    page.get_by_role("heading", name="No game given").wait_for(timeout=5000)
     status, _body, _headers = web.request("POST", "/api/odds", {"attackers": "many", "defenders": 2})
     assert status == 400
     assert_clean_console(web)

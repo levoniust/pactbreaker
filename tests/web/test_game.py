@@ -1,7 +1,7 @@
 """Play screen tests: game.js and game.css against the real server with bots.
 
-The board.js and chat.js stand-ins live in a temporary copy of the web folder
-only, never in src. Whole games are played by clicking only what the screen
+Real board, map and chat; only the test without a chat removes it from a copy
+of the web folder. Whole games are played by clicking only what the screen
 offers, at all three sizes.
 """
 
@@ -17,220 +17,11 @@ from pactbreaker.server import GameServer
 from pactbreaker.settings import make as make_settings
 from tests.web.conftest import WEB_DIR, Web
 
-BOARD_JS = """
-const MARKS = ["●", "◆", "▲", "■", "★", "✦"];
-function clone(board) {
-  return {
-    seats: board.seats.map((s) => ({ ...s })),
-    owner: board.owner.slice(),
-    armies: board.armies.slice(),
-    reserved: board.reserved.slice(),
-    round: board.round,
-    turn: board.turn,
-    phase: board.phase,
-    pacts: new Map(board.pacts),
-    world: board.world,
-    winner: board.winner,
-    lastNo: board.lastNo,
-  };
-}
-export function boardFromView(view) {
-  const territories = Array.isArray(view?.territories) ? view.territories : [];
-  return {
-    seats: (view?.players || []).map((p) => ({ seat: p.seat, name: p.name || "", alive: p.alive !== false, mark: MARKS[p.seat % MARKS.length] })),
-    owner: territories.map((t) => t.owner ?? null),
-    armies: territories.map((t) => Number.isInteger(t.armies) ? t.armies : 0),
-    reserved: territories.map((t) => Number.isInteger(t.reserved) ? t.reserved : 0),
-    round: view?.round ?? 0,
-    turn: view?.turn?.seat ?? null,
-    phase: view?.phase ?? "",
-    pacts: new Map((view?.pacts || []).map((p) => [p.id, { ...p }])),
-    world: view?.world || { territories: [] },
-    winner: view?.winner ?? null,
-    lastNo: Number.isInteger(view?.number) ? view.number : ((view?.events || []).at(-1)?.no ?? 0),
-  };
-}
-export function apply(board, event) {
-  if (!board || !event || typeof event !== "object") return board;
-  const next = clone(board);
-  const d = event.data && typeof event.data === "object" ? event.data : {};
-  const setTerritories = (list) => {
-    for (const pair of Array.isArray(list) ? list : []) {
-      if (Array.isArray(pair) && Number.isInteger(pair[0]) && Number.isInteger(pair[1])) {
-        next.armies[pair[0]] = pair[1];
-        if (pair[1] === 0) next.owner[pair[0]] = null;
-      }
-    }
-  };
-  switch (event.type) {
-    case "turn_started":
-      if (Number.isInteger(event.round)) next.round = event.round;
-      if (Number.isInteger(event.seat)) next.turn = event.seat;
-      break;
-    case "placed":
-      for (const p of d.placements || []) {
-        if (Number.isInteger(p.territory) && Number.isInteger(p.armies)) next.armies[p.territory] += p.armies;
-      }
-      break;
-    case "roll":
-      if (Number.isInteger(d.from) && Number.isInteger(d.attack_loss)) next.armies[d.from] = Math.max(0, next.armies[d.from] - d.attack_loss);
-      if (Number.isInteger(d.to) && Number.isInteger(d.defend_loss)) next.armies[d.to] = Math.max(0, next.armies[d.to] - d.defend_loss);
-      break;
-    case "conquered":
-      if (Number.isInteger(d.to)) {
-        next.owner[d.to] = Number.isInteger(event.seat) ? event.seat : next.owner[d.to];
-        if (Number.isInteger(d.armies)) next.armies[d.to] = d.armies;
-      }
-      break;
-    case "moved":
-      if (Number.isInteger(d.from) && Number.isInteger(d.to) && Number.isInteger(d.armies)) {
-        next.armies[d.from] -= d.armies;
-        next.armies[d.to] += d.armies;
-      }
-      break;
-    case "black_death":
-    case "final_plague":
-      setTerritories(d.territories);
-      break;
-    case "armies_left":
-      setTerritories(d.territories);
-      break;
-    case "eliminated": {
-      const seat = d.seat;
-      const entry = next.seats.find((s) => s.seat === seat);
-      if (entry) entry.alive = false;
-      next.owner = next.owner.map((owner, i) => owner === seat ? null : owner);
-      next.armies = next.armies.map((value, i) => next.owner[i] === null && d.seat === seat ? value : value);
-      break;
-    }
-    case "pact_signed":
-      next.pacts.set(d.pact_id, { id: d.pact_id, a: d.a, b: d.b, terms: d.terms, status: "active" });
-      break;
-    case "pact_broken": {
-      const pact = next.pacts.get(d.pact_id);
-      if (pact) { pact.status = "broken"; pact.broken_by = d.by; }
-      break;
-    }
-    case "pact_ended": {
-      const pact = next.pacts.get(d.pact_id);
-      if (pact) pact.status = "ended";
-      break;
-    }
-    case "game_over":
-      next.winner = Number.isInteger(d.winner) ? d.winner : null;
-      next.phase = "over";
-      break;
-    case "round_ended":
-      if (Number.isInteger(d.round)) next.round = d.round;
-      break;
-    default:
-      break;
-  }
-  if (Number.isInteger(event.no)) next.lastNo = Math.max(next.lastNo || 0, event.no);
-  return next;
-}
-export function boardAt(world, events, no) {
-  const size = (world?.territories || []).length;
-  let board = { seats: [], owner: new Array(size).fill(null), armies: new Array(size).fill(0),
-    reserved: new Array(size).fill(0), round: 0, turn: null, phase: "", pacts: new Map(), world, winner: null, lastNo: 0 };
-  for (const event of events || []) {
-    if (!Number.isInteger(event.no) || event.no > no) continue;
-    if (event.type === "game_started") {
-      board.owner = (event.data?.owner || []).slice();
-      board.armies = (event.data?.armies || []).slice();
-      board.seats = Object.entries(event.data?.names || {}).map(([seat, name]) => ({ seat: Number(seat), name, alive: true, mark: MARKS[Number(seat) % MARKS.length] }));
-    }
-    board = apply(board, event);
-  }
-  return board;
-}
-export function describe(event, board, themeNames) {
-  if (!event || typeof event !== "object") return "";
-  const name = (seat) => board?.seats?.find((s) => s.seat === seat)?.name || (Array.isArray(themeNames) && Number.isInteger(seat) ? themeNames[seat % themeNames.length] : "Someone");
-  const land = (territoryId) => (board?.world?.territories || []).find((t) => t.id === territoryId)?.name || `Land ${territoryId + 1}`;
-  const d = event.data || {};
-  switch (event.type) {
-    case "conquered": return `${name(event.seat)} took ${land(d.to)} from ${name(d.previous_owner)}.`;
-    case "placed": return `${name(event.seat)} placed ${d.placements?.length || 0} group${d.placements?.length === 1 ? "" : "s"} of armies.`;
-    case "moved": return `${name(event.seat)} moved ${d.armies} armies from ${land(d.from)} to ${land(d.to)}.`;
-    case "eliminated": return `${name(d.seat)} was knocked out.`;
-    case "black_death": return `The Black Death took ${d.loss} armies from ${name(d.seat)}.`;
-    case "final_plague": return `The Final Plague hit in round ${d.round}.`;
-    case "game_over": return isIntWinner(d) ? `${name(d.winner)} wins.` : "The game is over.";
-    case "pact_signed": return `${name(d.a)} and ${name(d.b)} signed a pact.`;
-    case "pact_broken": return `${name(d.by)} broke a pact with ${name(d.victim)}.`;
-    default: return "";
-  }
-  function isIntWinner(d) { return Number.isInteger(d.winner); }
-}
-export function important(event) {
-  return ["conquered", "pact_signed", "pact_broken", "eliminated", "black_death", "final_plague",
-    "game_over", "message", "reply", "offer", "answer", "talked"].includes(event?.type);
-}
-"""
-
-CHAT_JS = """
-export function createChat(container, opts) {
-  const log = document.createElement("div");
-  const composeBox = document.createElement("div");
-  container.append(log, composeBox);
-  let lastOffer = null;
-  function line(text) {
-    const node = document.createElement("p");
-    node.textContent = String(text);
-    log.appendChild(node);
-  }
-  return {
-    event(e) {
-      if (!e || typeof e !== "object") return;
-      if (e.type === "offer") lastOffer = e.data;
-      if (e.type === "message" || e.type === "reply") line(`${e.type} from seat ${e.data?.from} to ${e.data?.to}.`);
-      if (e.type === "offer") line(`Offer from seat ${e.data?.from} to ${e.data?.to}.`);
-      if (e.type === "answer") line(`Answer from seat ${e.data?.from}.`);
-    },
-    text(p) { if (p && typeof p.text === "string") line(p.text); },
-    thinking() {},
-    diary() {},
-    setBoard() {},
-    setOpen() {},
-    compose(waiting) {
-      while (composeBox.firstChild) composeBox.removeChild(composeBox.firstChild);
-      for (const entry of waiting || []) {
-        if (!entry || typeof entry !== "object") continue;
-        if (entry.kind === "reply") {
-          const button = document.createElement("button");
-          button.type = "button";
-          button.textContent = "Reply: thanks";
-          button.addEventListener("click", () => opts.onSend({ type: "reply", id: entry.id, text: "Thanks." }));
-          composeBox.appendChild(button);
-        } else if (entry.kind === "answer") {
-          const refuse = document.createElement("button");
-          refuse.type = "button";
-          refuse.textContent = "Refuse offer";
-          refuse.addEventListener("click", () => opts.onSend({ type: "answer", id: entry.id, answer: "refuse", text: null }));
-          const accept = document.createElement("button");
-          accept.type = "button";
-          accept.textContent = "Accept offer";
-          accept.addEventListener("click", () => opts.onSend({
-            type: "answer", id: entry.id, answer: "accept", sources: [],
-            terms: lastOffer?.terms || { kind: "ceasefire", rounds: 1, secret: false, stakes: {}, sweeteners: {} },
-          }));
-          composeBox.append(refuse, accept);
-        }
-      }
-    },
-    destroy() { container.remove(); },
-  };
-}
-"""
-
-
 def _make_fixture(tmp_path, browser, with_chat=True):
     web_dir = tmp_path / "web"
     shutil.copytree(WEB_DIR, web_dir)
-    (web_dir / "js" / "board.js").write_text(BOARD_JS)
-    if with_chat:
-        (web_dir / "js" / "chat.js").write_text(CHAT_JS)
+    if not with_chat:
+        (web_dir / "js" / "chat.js").unlink()
     httpd = GameServer(("127.0.0.1", 0), str(tmp_path / "data"), web_dir=str(web_dir))
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
@@ -461,7 +252,7 @@ def test_game_works_without_chat(gweb_nochat):
     page.locator(".g-turn").wait_for(timeout=5000)
     assert "Talk is not available" in page.locator(".g-chat").inner_text()
     assert play_to_end(page, deadline=14.0)
-    assert_clean(gweb_nochat)
+    assert gweb_nochat.page_errors == []
 
 
 def test_odd_addresses_do_not_crash(gweb):

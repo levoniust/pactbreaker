@@ -1,9 +1,8 @@
 """Tests for the web chat (js/chat.js, css/chat.css).
 
 Headless Chromium against the real server, at 1280x800, 820x1180 and
-390x844. The real chat.js and chat.css are served; ui.js, board.js and
-main.js are tiny stand-ins in the test's temporary web folder (the real
-board.js and game.js are other parts' work). The test page feeds chat.js
+390x844. The real chat.js, ui.js and board.js are served; only main.js is a
+small stand-in in the test's temporary web folder. The test page feeds chat.js
 with the real events of a bot game and with made-up streams of text
 pieces, thoughts, diaries and waiting talk.
 """
@@ -19,83 +18,10 @@ import urllib.error
 import urllib.request
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from pactbreaker import server as srv
 
 SIZES = [(1280, 800), (820, 1180), (390, 844)]
-
-UI_STANDIN = """
-const NS = "http://www.w3.org/2000/svg";
-export function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v === null || v === undefined) continue;
-    if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k === "class") node.className = v;
-    else if (k === "dataset" && typeof v === "object") for (const [n, i] of Object.entries(v)) node.dataset[n] = String(i);
-    else if (k === "text") node.textContent = String(v);
-    else if (k === "checked" || k === "disabled" || k === "hidden") node[k] = !!v;
-    else if (k === "value") { /* set after children */ }
-    else node.setAttribute(k, v);
-  }
-  const add = (c) => {
-    if (c === null || c === undefined || c === false) return;
-    if (Array.isArray(c)) { c.forEach(add); return; }
-    node.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
-  };
-  children.forEach(add);
-  if (props && props.value !== null && props.value !== undefined) node.value = props.value;
-  return node;
-}
-export function svg(tag, attrs = {}, ...children) {
-  const node = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined) continue;
-    if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
-    else node.setAttribute(k, v);
-  }
-  for (const c of children) {
-    if (c === null || c === undefined) continue;
-    node.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
-  }
-  return node;
-}
-export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
-export function toast(text, kind = "info") {
-  const box = document.getElementById("toasts");
-  if (box) { const p = document.createElement("p"); p.textContent = text + ":" + kind; box.appendChild(p); }
-}
-export function dialog() { return Promise.resolve(null); }
-export function confirmDialog() { return Promise.resolve(false); }
-export function field({ label, input }) { return input; }
-export const store = { get(k, f) { try { const v = localStorage.getItem(k); return v === null ? f : JSON.parse(v); } catch { return f; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
-  remove(k) { try { localStorage.removeItem(k); } catch {} } };
-export function duration(s) { return s + " seconds"; }
-"""
-
-BOARD_STANDIN = """
-// tiny stand-in for js/board.js (contract: docs/FRONTEND.md), for chat tests only
-export function important(e) {
-  return ["conquered", "pact_signed", "pact_broken", "eliminated", "black_death",
-    "final_plague", "game_over", "offer", "message"].includes(e && e.type);
-}
-export function describe(e, board, names) {
-  const name = (s) => (Array.isArray(names) && names[Number(s)]) || ("Player " + (Number(s) + 1));
-  const d = (e && e.data) || {};
-  switch (e && e.type) {
-    case "conquered": return name(d.attacker) + " took land " + d.to + " from " + name(d.previous_owner) + ".";
-    case "pact_signed": return name(d.a) + " and " + name(d.b) + " signed a pact.";
-    case "pact_broken": return name(d.by) + " broke a pact.";
-    case "eliminated": return name(d.seat) + " was eliminated.";
-    case "black_death": return "The Black Death took armies from " + name(d.seat) + ".";
-    case "final_plague": return "The Final Plague struck.";
-    case "game_over": return name(d.winner) + " won.";
-    default: return "";
-  }
-}
-"""
 
 MAIN_STANDIN = """
 import { createChat } from "./chat.js";
@@ -172,14 +98,6 @@ class Site:
                 pass
 
 
-@pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
-        yield b
-        b.close()
-
-
 @pytest.fixture
 def site(tmp_path, browser):
     src_web = os.path.join(os.path.dirname(srv.__file__), "web")
@@ -189,8 +107,8 @@ def site(tmp_path, browser):
     shutil.copy(os.path.join(src_web, "js", "chat.js"), web / "js" / "chat.js")
     shutil.copy(os.path.join(src_web, "css", "chat.css"), web / "css" / "chat.css")
     shutil.copy(os.path.join(src_web, "css", "base.css"), web / "css" / "base.css")
-    (web / "js" / "ui.js").write_text(UI_STANDIN, encoding="utf-8")
-    (web / "js" / "board.js").write_text(BOARD_STANDIN, encoding="utf-8")
+    for name in ("ui.js", "board.js", "themes.js"):
+        shutil.copy(os.path.join(src_web, "js", name), web / "js" / name)
     (web / "js" / "main.js").write_text(MAIN_STANDIN, encoding="utf-8")
     (web / "index.html").write_text(INDEX_HTML, encoding="utf-8")
     httpd = srv.GameServer(("127.0.0.1", 0), str(tmp_path / "data"), web_dir=str(web))
@@ -304,7 +222,7 @@ def test_turn_summary_and_pacts_tab(site):
             "terms": {"kind": "ceasefire", "rounds": 3, "secret": False}, "why": "attack"}, seat=1),
     ])
     assert page.locator(".c-summary").count() == 1
-    assert "Bea took land 2 from Ada." in page.locator(".c-summary").text_content()
+    assert "Bea took Ossary from Ada." in page.locator(".c-summary").text_content()
     page.locator(".c-tab[data-tab='pacts']").click()
     pact = page.locator(".c-pact").first.text_content()
     assert "Ada and Bea" in pact and "Until round 5" in pact and "Broken by Bea" in pact
@@ -397,15 +315,18 @@ def test_compose_offer_send(site):
     assert not site.errors, site.errors
 
 
+def at_the_end(page):
+    page.wait_for_function("""() => {
+      const s = document.querySelector('.c-scroll');
+      return s.scrollHeight - s.scrollTop - s.clientHeight <= 80;
+    }""", timeout=3000)
+
+
 def test_scroll_follows_until_reader_scrolls_up(site):
     page = site.new_page()
     feed(page, [event(i, "message", {"id": i, "from": 1, "to": "all", "text": f"note {i}"}, seat=1)
                 for i in range(1, 31)])
-    near = page.evaluate("""() => {
-      const s = document.querySelector('.c-scroll');
-      return s.scrollHeight - s.scrollTop - s.clientHeight;
-    }""")
-    assert near <= 80, near
+    at_the_end(page)
     page.evaluate("""() => {
       const s = document.querySelector('.c-scroll');
       s.scrollTop = 0;
@@ -413,14 +334,11 @@ def test_scroll_follows_until_reader_scrolls_up(site):
     }""")
     feed(page, [event(31, "message", {"id": 31, "from": 1, "to": "all", "text": "newest"}, seat=1)])
     button = page.locator(".c-to-bottom")
+    button.wait_for(timeout=3000)
     assert button.is_visible()
     assert "(1 new)" in button.text_content()
     button.click()
-    near = page.evaluate("""() => {
-      const s = document.querySelector('.c-scroll');
-      return s.scrollHeight - s.scrollTop - s.clientHeight;
-    }""")
-    assert near <= 80, near
+    at_the_end(page)
     assert not site.errors, site.errors
 
 
@@ -436,7 +354,7 @@ def test_5000_entries_use_content_visibility(site):
       window.__feed(events);
       return performance.now() - start;
     }""")
-    assert elapsed < 8000, elapsed
+    assert elapsed < 2500, elapsed
     assert page.locator(".c-list .c-entry").count() == 5000
     assert page.evaluate(
         "() => getComputedStyle(document.querySelector('.c-entry')).contentVisibility") == "auto"

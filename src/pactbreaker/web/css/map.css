@@ -125,6 +125,7 @@
 
 .pb-land-name,
 .pb-land-owner {
+  fill: var(--text);
   font-size: 13px;
   font-weight: 600;
   display: none;
