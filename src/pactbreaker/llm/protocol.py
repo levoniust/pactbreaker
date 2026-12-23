@@ -262,6 +262,15 @@ def _reply_action(item: Any, ctx: str) -> dict:
             "text": _text(item["text"], f"{ctx}.text", allow_null=True)}
 
 
+def changed_term(repeated: dict, offered: dict) -> str | None:
+    """The first term that an acceptance repeats differently from the offer, or None. Amounts of 0 may be left out."""
+    def plain(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {int(seat): armies for seat, armies in value.items() if armies}
+        return sorted(value) if isinstance(value, (list, tuple)) else value
+    return next((name for name, value in repeated.items() if plain(value) != plain(offered.get(name) or type(value)())), None)
+
+
 def _answer_action(item: Any, ctx: str) -> dict:
     _check_keys(item, {"id", "answer", "sources", "terms", "text", "type"}, {"id", "answer"}, ctx)
     if "type" in item and item["type"] != "answer":
@@ -271,15 +280,13 @@ def _answer_action(item: Any, ctx: str) -> dict:
         raise BadAnswer(f"{ctx}.answer must be one of 'accept', 'refuse', 'counter', got {answer!r}")
     action: dict = {"type": "answer", "id": _int(item["id"], f"{ctx}.id", 0, MAX_ID), "answer": answer}
     if answer == "accept":
-        if "terms" in item:
-            raise BadAnswer("an accept answer must not include 'terms'")
         if "sources" not in item:
             raise BadAnswer("an accept answer is missing 'sources'")
         action["sources"] = _sources(item["sources"])
+        if item.get("terms") is not None:  # models like to repeat them; LlmSeat compares them with the offer
+            action["terms"] = {k: v for k, v in _terms(item["terms"]).items() if k in item["terms"]}
     elif answer == "refuse":
-        for forbidden in ("sources", "terms"):
-            if forbidden in item:
-                raise BadAnswer(f"a refuse answer must not include {forbidden!r}")
+        pass  # what else it says about the deal does not matter
     else:  # counter
         for needed in ("sources", "terms"):
             if needed not in item:

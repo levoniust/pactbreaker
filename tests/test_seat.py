@@ -253,3 +253,37 @@ def test_game_over_and_unknown_kind_return_none_without_calling_model():
     assert seat.decide(make_game("attack"), 0, {"seat": 0, "kind": "bogus"}) is None
     assert model.calls == []
     assert seat.last_reply is None and seat.last_thinking == "" and seat.last_diary == ""
+
+
+# -- an acceptance that repeats the offer (gpt-oss does this; the first time it cost it a ceasefire) ----------------
+
+OFFERED = {"kind": "ceasefire", "rounds": 2, "secret": True, "stakes": {0: 0, 1: 1}, "sweeteners": {0: 0, 1: 0}}
+
+
+def _accept(terms):
+    import json
+    return json.dumps({"diary": "Peace.", "id": 5, "answer": "accept", "sources": [], "terms": terms})
+
+
+def _asked(*texts):
+    game = make_game()
+    game.state.turn.open = [{"id": 5, "kind": "offer", "from": 1, "to": 0, "public": False, "text": None,
+                             "terms": OFFERED, "sources": []}]
+    model = FakeModel([Reply(t, "", 1.0, 1, 1, "stop") for t in texts])
+    return LlmSeat(model, game.state.settings).decide(game, 0, {"seat": 0, "kind": "answer", "id": 5}), model
+
+
+@pytest.mark.parametrize("terms", [
+    {"kind": "ceasefire", "rounds": 2, "secret": True, "stakes": {"0": 0, "1": 1}, "sweeteners": {"0": 0, "1": 0}},
+    {"kind": "ceasefire", "rounds": 2, "secret": True}, {"kind": "ceasefire", "rounds": 2, "stakes": {"1": 1}}, None])
+def test_accept_may_repeat_the_offer(terms):
+    actions, model = _asked(_accept(terms))
+    assert actions == [{"type": "answer", "id": 5, "answer": "accept", "sources": []}] and len(model.calls) == 1
+
+
+@pytest.mark.parametrize(("change", "name"), [({"rounds": 3}, "rounds"), ({"secret": False}, "secret"),
+                                              ({"stakes": {"0": 0, "1": 2}}, "stakes"), ({"sweeteners": {"1": 1}}, "sweeteners")])
+def test_accept_with_other_terms_is_asked_again_and_never_signed(change, name):
+    actions, model = _asked(_accept({"kind": "ceasefire", "rounds": 2, **change}), _accept({"kind": "ceasefire", "rounds": 2, **change}))
+    assert actions is None and len(model.calls) == 2
+    assert f"another '{name}'" in model.calls[1]["messages"][1]["content"]

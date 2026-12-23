@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from .protocol import BadAnswer, _candidates, _diary, _strip_think, instructions, parse, request
+from .protocol import BadAnswer, _candidates, _diary, _strip_think, changed_term, instructions, parse, request
 from .connect import Offline, Refused, Reply, TooSlow
 from pactbreaker.views import facts as _facts, view as _view
 
@@ -114,6 +114,14 @@ class LlmSeat:
                 if not actions or actions[0].get("id") != expected_id:
                     got = actions[0].get("id") if actions else None
                     attempt_error = f"id must be {expected_id}, got {got!r}"
+                    continue
+            if kind == "answer" and actions and actions[0].get("answer") == "accept" and "terms" in actions[0]:
+                offered = next((e.get("terms") for e in game.state.turn.open
+                                if e.get("id") == expected_id and e.get("to") == seat), None) or {}
+                changed = changed_term(actions[0].pop("terms"), offered)
+                if changed is not None:
+                    attempt_error = (f"'accept' takes the offer exactly as it is, but your terms have another {changed!r}. "
+                                     "Accept without 'terms', or answer 'counter' with your own terms")
                     continue
             if not actions:
                 attempt_error = "no actions returned"

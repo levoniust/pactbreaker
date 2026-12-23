@@ -322,7 +322,8 @@ def test_parse_answer_kinds_and_term_normalisation():
                        '"terms": {"kind": "shared_border", "rounds": 2, "max_armies": 3, "borders": [1, 2], '
                        '"stakes": {"1": 2}, "sweeteners": {"1": 0}}}', "answer")
     assert counter[0]["terms"]["stakes"] == {1: 2} and counter[0]["terms"]["secret"] is False
-    bad('{"diary": "d", "id": 1, "answer": "refuse", "sources": []}', "answer")
+    assert parse('{"diary": "d", "id": 1, "answer": "refuse", "sources": []}', "answer")[0] == [
+        {"type": "answer", "id": 1, "answer": "refuse"}]
     bad('{"diary": "d", "id": 1, "answer": "accept", "terms": {"kind": "ceasefire", "rounds": 1}}', "answer")
     bad('{"diary": "d", "id": 1, "answer": "counter", "sources": []}', "answer")
     bad('{"diary": "d", "id": 1, "answer": "maybe"}', "answer")
