@@ -4,19 +4,7 @@ import { api, admin, tokens, ApiError } from "./api.js";
 import { apply, boardAt, describe, important, MARKS } from "./board.js";
 import { createMap } from "./map.js";
 import { current as currentTheme } from "./themes.js";
-import { clear, el, svg, toast } from "./ui.js";
-
-const CSS_HREF = new URL("../css/after.css", import.meta.url).href;
-let cssAdded = false;
-
-function ensureCss() {
-  if (cssAdded) return;
-  cssAdded = true;
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = CSS_HREF;
-  document.head.appendChild(link);
-}
+import { clear, el, loadCss, svg, toast } from "./ui.js";
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
 function isObj(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -41,23 +29,10 @@ function kindWord(terms) {
   return "pact";
 }
 
-function reasonWord(reason) {
-  const map = { time: "time ran out", agreed: "the players agreed to end it", replaced: "it was replaced",
-    last_two: "only two players were left", eliminated: "a player was knocked out" };
-  return map[reason] || (typeof reason === "string" && reason ? reason : "it ended");
-}
-
 function stakeAmount(terms, seat) {
   if (!isObj(terms) || !isObj(terms.stakes) || !isInt(seat)) return 0;
   const value = terms.stakes[seat] ?? terms.stakes[String(seat)];
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function pactDetail(terms, seats) {
-  if (!isObj(terms)) return "";
-  if (terms.kind === "joint_target" && isInt(terms.target)) return ` against ${seatName(seats, terms.target)}`;
-  if (terms.kind === "shared_border" && isInt(terms.max_armies)) return `, at most ${terms.max_armies} armies on the border`;
-  return "";
 }
 
 function messagePanel(title, text, withRetry, retryLabel, onRetry) {
@@ -72,7 +47,7 @@ function messagePanel(title, text, withRetry, retryLabel, onRetry) {
 }
 
 export function show(container, params) {
-  ensureCss();
+  loadCss("after.css");
   const parts = Array.isArray(params) ? params : [];
   if (!container) return { destroy() {} };
   if (parts[0] === "scores") return showScores(container);
@@ -117,17 +92,18 @@ async function loadView(id) {
 function buildCheckpoints(world, events) {
   const checkpoints = [{ count: 0, board: boardAt(world, [], 0) }];
   const byRound = new Map();
+  const lastIndexByRound = new Map();
   let board = checkpoints[0].board;
   for (let i = 0; i < events.length; i += 1) {
     board = apply(board, events[i]);
     if (board.seats.length && Array.isArray(board.owner)) {
       const counts = board.seats.map((s) => board.owner.filter((o) => o === s.seat).length);
       const round = isInt(events[i]?.round) ? events[i].round : board.round;
-      if (isInt(round)) byRound.set(round, counts);
+      if (isInt(round)) { byRound.set(round, counts); lastIndexByRound.set(round, i); }
     }
     if ((i + 1) % 100 === 0) checkpoints.push({ count: i + 1, board });
   }
-  return { checkpoints, finalBoard: board, byRound };
+  return { checkpoints, finalBoard: board, byRound, lastIndexByRound };
 }
 
 function boardAtIndex(checkpoints, events, index) {
@@ -148,35 +124,75 @@ function showReplay(container, id) {
   let speedMs = 800;
   let index = 0;
   let events = [];
-  let view = null;
   let thoughts = [];
   let thoughtsRefused = false;
   let checkpoints = [];
   let finalBoard = null;
   let byRound = new Map();
+  let lastIndexByRound = new Map();
   let currentBoard = null;
-  let markerButtons = [];
+  let clusterButtons = [];
+  let overEvent = null;
+  let endIndex = -1;
+  let loaded = false;
+  let lastTimelineWidth = 0;
+  let resizeObserver = null;
 
   clear(container);
   const loading = el("main", { class: "panel stack a-panel" }, el("h1", { tabindex: -1 }, "Replay"), el("p", {}, "Loading the replay…"));
   container.appendChild(loading);
 
+  function fracOf(i) {
+    return events.length > 1 ? i / (events.length - 1) : 0;
+  }
+
+  function sentenceFor(j) {
+    if (!isObj(events[j]) || !currentBoard) return "";
+    try { return describe(events[j], currentBoard) || ""; } catch { return ""; }
+  }
+
+  function currentSentence() {
+    for (let j = index; j >= Math.max(0, index - 12); j -= 1) {
+      const s = sentenceFor(j);
+      if (s) return s;
+    }
+    return "The game begins.";
+  }
+
   function stopPlaying() {
     playing = false;
     if (timer !== null) { clearInterval(timer); timer = null; }
-    if (playButton) { playButton.textContent = "Play"; playButton.setAttribute("aria-pressed", "false"); }
+    playButton.textContent = "Play";
+    playButton.setAttribute("aria-pressed", "false");
+  }
+
+  function startPlaying() {
+    if (playing || !loaded) return;
+    playing = true;
+    playButton.textContent = "Pause";
+    playButton.setAttribute("aria-pressed", "true");
+    if (index >= events.length - 1) goTo(0, false);
+    timer = setInterval(() => { if (index >= events.length - 1) stopPlaying(); else goTo(index + 1, false); }, speedMs);
+    goTo(index, false);
+  }
+
+  function togglePlay() {
+    if (playing) stopPlaying(); else startPlaying();
   }
 
   function goTo(nextIndex, manual = true) {
-    if (!events.length) return;
+    if (!events.length || !loaded) return;
     const target = Math.max(0, Math.min(events.length - 1, nextIndex));
     if (manual) stopPlaying();
     index = target;
+    const wasPlaying = playing;
     currentBoard = boardAtIndex(checkpoints, events, index);
     if (map && !destroyed) map.update(currentBoard, { animate: false });
-    positionText.textContent = `Event ${index + 1} of ${events.length} · Round ${currentBoard.round} · ${isInt(currentBoard.turn) ? `${seatName(currentBoard.seats, currentBoard.turn)}'s turn` : "No turn yet"}`;
-    range.value = String(index);
-    for (const entry of markerButtons) entry.button.classList.toggle("a-now", entry.index === index);
+    if (wasPlaying && events[index]?.type === "roll" && speedMs >= 800 && map && !destroyed) {
+      try { map.showAttack([events[index]]); } catch { /* attack art is decoration */ }
+    }
+    positionText.textContent = `Event ${index + 1} of ${events.length} · Round ${currentBoard.round}`;
+    sentenceEl.textContent = currentSentence();
     prevButton.disabled = index === 0;
     nextButton.disabled = index >= events.length - 1;
     const nextImportant = events.findIndex((ev, i) => i > index && important(ev));
@@ -185,35 +201,43 @@ function showReplay(container, id) {
     betrayalButton.disabled = nextBetrayal === -1;
     importantButton.dataset.target = String(nextImportant);
     betrayalButton.dataset.target = String(nextBetrayal);
+    for (const entry of clusterButtons) entry.button.classList.toggle("a-now", entry.indices.includes(index));
+    if (bigPlayButton) bigPlayButton.hidden = playing || index !== 0;
+    if (endOverlay) endOverlay.hidden = !(overEvent && endIndex >= 0 && index >= endIndex);
     renderNarration();
     renderThoughts();
-    updateChartNow();
+    updateNowLine();
   }
 
   function renderNarration() {
     clear(narrationList);
     if (!currentBoard) return;
-    const from = Math.max(0, index - 4);
-    const to = Math.min(events.length - 1, index + 4);
-    let shown = 0;
-    for (let j = from; j <= to; j += 1) {
-      const ev = events[j];
-      if (!isObj(ev)) continue;
-      const data = isObj(ev.data) ? ev.data : {};
-      const isSpeech = (ev.type === "message" || ev.type === "reply") && typeof data.text === "string" && data.text;
-      const line = el("li", { class: j === index ? "a-now" : "" });
-      if (j === index) line.appendChild(el("span", { class: "a-now-chip" }, "Now"));
-      if (isSpeech) {
-        line.appendChild(el("span", { class: "a-say" }, `${markFor(data.from)} ${seatName(currentBoard.seats, data.from)} says: `));
-        line.appendChild(el("q", {}, data.text));
-        shown += 1;
-      } else {
-        const sentence = describe(ev, currentBoard);
-        if (sentence) { line.appendChild(document.createTextNode(sentence)); shown += 1; }
-      }
-      if (line.childNodes.length) narrationList.appendChild(line);
+    const before = [];
+    for (let j = index; j >= 0 && before.length < 5; j -= 1) {
+      const s = sentenceFor(j);
+      if (s) before.push({ j, s });
     }
-    if (!shown) narrationList.appendChild(el("li", { class: "a-dim" }, "Nothing to read at this moment."));
+    before.reverse();
+    const after = [];
+    for (let j = index + 1; j < events.length && after.length < 4; j += 1) {
+      const s = sentenceFor(j);
+      if (s) after.push({ j, s });
+    }
+    const all = [...before, ...after];
+    if (!all.length) {
+      narrationList.appendChild(el("li", { class: "a-dim" }, "Nothing to read at this moment."));
+      return;
+    }
+    const highlight = before.length ? before[before.length - 1].j : all[0].j;
+    let currentEl = null;
+    for (const entry of all) {
+      const li = el("li", { class: entry.j === highlight ? "a-now" : "" }, entry.s);
+      if (entry.j === highlight) currentEl = li;
+      narrationList.appendChild(li);
+    }
+    if (currentEl && narrationPanel) {
+      narrationPanel.scrollTop = Math.max(0, currentEl.offsetTop - narrationPanel.clientHeight / 2 + currentEl.clientHeight / 2);
+    }
   }
 
   function renderThoughts() {
@@ -252,6 +276,8 @@ function showReplay(container, id) {
     return { rounds, series };
   }
 
+  const CHART_W = 600; const CHART_H = 90; const CHART_PL = 28; const CHART_PR = 8; const CHART_PT = 8; const CHART_PB = 16;
+
   function buildChart() {
     clear(chartBox);
     const { rounds, series } = chartPoints();
@@ -259,62 +285,149 @@ function showReplay(container, id) {
       chartBox.appendChild(el("p", {}, "Not enough game yet for a chart."));
       return;
     }
-    const width = 620; const height = 230; const padL = 36; const padR = 12; const padT = 14; const padB = 30;
     const maxY = Math.max(1, ...[...series.values()].flatMap((pts) => pts.map((p) => p[1])));
-    const xFor = (round) => rounds.length === 1 ? padL + (width - padL - padR) / 2
-      : padL + ((round - rounds[0]) / (rounds[rounds.length - 1] - rounds[0])) * (width - padL - padR);
-    const yFor = (value) => padT + (1 - value / maxY) * (height - padT - padB);
-    const root = svg("svg", { class: "a-chart", viewBox: `0 0 ${width} ${height}`, tabindex: "0", role: "img",
-      "aria-label": "Lands held by each player, round by round. Activate to jump to a round." });
+    const xForRound = (round) => {
+      const li = lastIndexByRound.get(round) ?? 0;
+      return CHART_PL + fracOf(li) * (CHART_W - CHART_PL - CHART_PR);
+    };
+    const yFor = (value) => CHART_PT + (1 - value / maxY) * (CHART_H - CHART_PT - CHART_PB);
+    const root = svg("svg", { class: "a-chart", viewBox: `0 0 ${CHART_W} ${CHART_H}`, tabindex: "0", role: "img",
+      "aria-label": "Lands held by each player, round by round. Activate to jump along the game." });
     for (const value of [0, maxY]) {
-      root.appendChild(svg("line", { x1: padL, y1: yFor(value), x2: width - padR, y2: yFor(value), class: "a-chart-grid" }));
-      const label = svg("text", { x: padL - 6, y: yFor(value) + 4, class: "a-chart-axis", "text-anchor": "end" }, String(value));
-      root.appendChild(label);
+      root.appendChild(svg("line", { x1: CHART_PL, y1: yFor(value), x2: CHART_W - CHART_PR, y2: yFor(value), class: "a-chart-grid" }));
+      root.appendChild(svg("text", { x: CHART_PL - 6, y: yFor(value) + 4, class: "a-chart-axis", "text-anchor": "end" }, String(value)));
     }
-    for (const round of rounds) {
-      const label = svg("text", { x: xFor(round), y: height - 8, class: "a-chart-axis", "text-anchor": "middle" }, `R${round}`);
-      root.appendChild(label);
-    }
-    chartNowLine = svg("line", { x1: padL, y1: padT, x2: padL, y2: height - padB, class: "a-chart-now" });
-    root.appendChild(chartNowLine);
+    const step = rounds.length > 16 ? Math.ceil(rounds.length / 12) : 1;
+    rounds.forEach((round, i) => {
+      if (i % step !== 0 && i !== rounds.length - 1) return;
+      root.appendChild(svg("text", { x: xForRound(round), y: CHART_H - 4, class: "a-chart-axis", "text-anchor": "middle" }, `R${round}`));
+    });
     for (const [seat, points] of series) {
       if (points.length < 2) continue;
-      root.appendChild(svg("polyline", { points: points.map(([r, v]) => `${xFor(r)},${yFor(v)}`).join(" "), class: "a-chart-line", "data-seat": String(seat) }));
+      root.appendChild(svg("polyline", { points: points.map(([r, v]) => `${xForRound(r)},${yFor(v)}`).join(" "), class: "a-chart-line", "data-seat": String(seat) }));
     }
-    root.addEventListener("click", (event) => {
+    const clickTo = (clientX) => {
       const rect = root.getBoundingClientRect();
       if (!rect.width) return;
-      const round = Math.round(rounds[0] + ((event.clientX - rect.left) / rect.width * width - padL) / (width - padL - padR) * (rounds[rounds.length - 1] - rounds[0]));
-      const targetRound = rounds.reduce((best, r) => Math.abs(r - round) < Math.abs(best - round) ? r : best, rounds[0]);
-      let target = events.findIndex((ev) => ev?.round === targetRound);
-      if (target === -1) target = 0;
-      // go to the last event of that round, so the chart point matches the map
-      for (let i = events.length - 1; i >= 0; i -= 1) { if (events[i]?.round === targetRound) { target = i; break; } }
-      goTo(target);
+      const fracView = (clientX - rect.left) / rect.width;
+      const fracData = (fracView * CHART_W - CHART_PL) / (CHART_W - CHART_PL - CHART_PR);
+      goTo(Math.round(Math.max(0, Math.min(1, fracData)) * (events.length - 1)));
+    };
+    root.addEventListener("click", (e) => clickTo(e.clientX));
+    root.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); clickTo(root.getBoundingClientRect().left + root.getBoundingClientRect().width / 2); }
     });
     chartBox.appendChild(root);
-    const legend = el("ul", { class: "a-legend" });
-    for (const seat of finalBoard?.seats || []) {
-      legend.appendChild(el("li", {}, el("span", { class: "a-swatch", "data-seat": String(seat.seat) }, markFor(seat.seat)),
-        ` ${seatName(finalBoard.seats, seat.seat)}`));
-    }
+    const legend = el("p", { class: "a-legend-line" },
+      ...(finalBoard?.seats || []).map((seat) => el("span", { class: `seat-${seat.seat}` }, `${markFor(seat.seat)} ${seatName(finalBoard.seats, seat.seat)} `)));
     chartBox.appendChild(legend);
   }
 
-  let chartNowLine = null;
-  function updateChartNow() {
-    if (!chartNowLine || !currentBoard) return;
-    const { rounds } = chartPoints();
-    if (!rounds.length || !rounds.includes(currentBoard.round)) { chartNowLine.style.display = "none"; return; }
-    const width = 620; const padL = 36; const padR = 12;
-    const x = rounds.length === 1 ? padL + (width - padL - padR) / 2
-      : padL + ((currentBoard.round - rounds[0]) / (rounds[rounds.length - 1] - rounds[0])) * (width - padL - padR);
-    chartNowLine.setAttribute("x1", String(x)); chartNowLine.setAttribute("x2", String(x));
-    chartNowLine.style.display = "";
+  function updateNowLine() {
+    if (!nowLine || !timelineEl) return;
+    const track = timelineEl.querySelector(".a-tl-track");
+    if (!track) return;
+    const tlRect = timelineEl.getBoundingClientRect();
+    const trRect = track.getBoundingClientRect();
+    if (!tlRect.width || !trRect.width) return;
+    const leftPct = (CHART_PL / CHART_W) + fracOf(index) * ((CHART_W - CHART_PL - CHART_PR) / CHART_W);
+    nowLine.style.left = `${trRect.left - tlRect.left + leftPct * trRect.width}px`;
+  }
+
+  function itemWord(ev, i) {
+    const data = isObj(ev.data) ? ev.data : {};
+    const seats = finalBoard?.seats || [];
+    const round = isInt(ev.round) ? `, round ${ev.round}` : "";
+    if (ev.type === "pact_signed") return `Pact signed: ${seatName(seats, data.a)} and ${seatName(seats, data.b)}${round}`;
+    if (ev.type === "pact_broken") return `Pact broken by ${seatName(seats, data.by)} (with ${seatName(seats, data.victim)})${round}`;
+    if (ev.type === "eliminated") return `${seatName(seats, data.seat)} was knocked out${isInt(data.by) ? ` by ${seatName(seats, data.by)}` : ""}${round}`;
+    if (ev.type === "black_death") return `Black Death struck ${seatName(seats, isInt(data.seat) ? data.seat : ev.seat)}${round}`;
+    if (ev.type === "final_plague") return `Final Plague${round}`;
+    return `${ev.type} at event ${i + 1}`;
+  }
+
+  function showTip(button, text) {
+    if (!tipEl) return;
+    const tlRect = timelineEl.getBoundingClientRect();
+    const r = button.getBoundingClientRect();
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    tipEl.style.left = `${Math.max(8, Math.min(tlRect.width - 8, r.left - tlRect.left + r.width / 2))}px`;
+    tipEl.style.top = `${Math.max(0, r.top - tlRect.top - tipEl.offsetHeight - 6)}px`;
+  }
+
+  function buildTimelineRow(track, items) {
+    clear(track);
+    clusterButtons = clusterButtons.filter((entry) => entry.track !== track);
+    if (!items.length) {
+      track.appendChild(el("span", { class: "a-tl-empty" }, "None"));
+      return;
+    }
+    const width = track.clientWidth || timelineEl.clientWidth || 600;
+    const pxOf = (i) => (CHART_PL / CHART_W + fracOf(i) * ((CHART_W - CHART_PL - CHART_PR) / CHART_W)) * width;
+    const clusters = [];
+    for (const item of items) {
+      const x = pxOf(item.index);
+      const last = clusters[clusters.length - 1];
+      if (last && x - last.lastX < 14) { last.items.push(item); last.lastX = x; }
+      else clusters.push({ lastX: x, items: [item] });
+    }
+    for (const cluster of clusters) {
+      const first = cluster.items[0];
+      const types = new Set(cluster.items.map((it) => it.type));
+      const broken = cluster.items.some((it) => it.type === "pact_broken");
+      const plague = cluster.items.some((it) => it.type === "black_death" || it.type === "final_plague");
+      let label; let cls;
+      if (cluster.items.length === 1) {
+        label = first.symbol; cls = first.cls;
+      } else if (track.dataset.row === "pacts") {
+        label = `${broken ? "✕" : "✓"}${cluster.items.length}`; cls = broken ? "a-mark-broken" : "a-mark-signed";
+      } else {
+        label = `${plague ? "☠" : "■"}${cluster.items.length}`; cls = plague ? "a-mark-plague" : "a-mark-out";
+      }
+      const words = cluster.items.map((it) => itemWord(events[it.index], it.index));
+      const text = cluster.items.length === 1 ? words[0] : `${cluster.items.length} events: ${words.join("; ")}`;
+      const button = el("button", { type: "button", class: `a-mark ${cls}${cluster.items.length > 1 ? " a-cluster" : ""}`,
+        "aria-label": text, title: text,
+        onclick: () => {
+          const pos = cluster.items.findIndex((it) => it.index === index);
+          goTo(pos === -1 ? cluster.items[0].index : cluster.items[(pos + 1) % cluster.items.length].index);
+        } }, label);
+      button.style.left = `${pxOf(first.index) / Math.max(1, width) * 100}%`;
+      button.dataset.count = String(cluster.items.length);
+      button.dataset.indices = cluster.items.map((it) => it.index).join(",");
+      button.addEventListener("mouseenter", () => showTip(button, text));
+      button.addEventListener("mouseleave", () => { if (tipEl) tipEl.hidden = true; });
+      button.addEventListener("focus", () => showTip(button, text));
+      button.addEventListener("blur", () => { if (tipEl) tipEl.hidden = true; });
+      track.appendChild(button);
+      clusterButtons.push({ button, indices: cluster.items.map((it) => it.index), track });
+    }
+    lastTimelineWidth = width;
+  }
+
+  function buildTimeline() {
+    const pactItems = [];
+    const outItems = [];
+    events.forEach((ev, i) => {
+      if (!isObj(ev)) return;
+      if (ev.type === "pact_signed") pactItems.push({ index: i, type: ev.type, symbol: "✓", cls: "a-mark-signed" });
+      else if (ev.type === "pact_broken") pactItems.push({ index: i, type: ev.type, symbol: "✕", cls: "a-mark-broken" });
+      else if (ev.type === "eliminated") outItems.push({ index: i, type: ev.type, symbol: "■", cls: "a-mark-out" });
+      else if (ev.type === "black_death" || ev.type === "final_plague") outItems.push({ index: i, type: ev.type, symbol: "☠", cls: "a-mark-plague" });
+    });
+    buildTimelineRow(pactsTrack, pactItems);
+    buildTimelineRow(outTrack, outItems);
+    updateNowLine();
+  }
+
+  function reasonShort(reason) {
+    const map = { time: "time ran out", agreed: "ended by agreement", replaced: "replaced", last_two: "only two players left", eliminated: "a player was knocked out" };
+    return map[reason] || (typeof reason === "string" && reason ? reason : "it ended");
   }
 
   function buildPacts() {
-    clear(pactsList);
+    clear(pactsScores); clear(pactsGroups);
     const pacts = new Map();
     const order = [];
     events.forEach((ev, i) => {
@@ -336,131 +449,189 @@ function showReplay(container, id) {
       }
     });
     if (!order.length) {
-      pactsList.appendChild(el("li", { class: "a-dim" }, "No pacts were signed in this game."));
+      pactsGroups.appendChild(el("p", { class: "a-dim" }, "No pacts were signed in this game."));
       return;
     }
     const seats = finalBoard?.seats || [];
+    const keptCount = new Map(); const brokenCount = new Map();
+    for (const entry of pacts.values()) {
+      if (entry.status === "ended" && Array.isArray(entry.kept)) for (const s of entry.kept) keptCount.set(s, (keptCount.get(s) || 0) + 1);
+      if (entry.status === "broken" && isInt(entry.broken_by)) brokenCount.set(entry.broken_by, (brokenCount.get(entry.broken_by) || 0) + 1);
+    }
+    const scores = el("ul", { class: "a-pact-scores" });
+    for (const seat of seats) {
+      scores.appendChild(el("li", { class: `seat-${seat.seat}` }, `${markFor(seat.seat)} ${seatName(seats, seat.seat)}: kept ${keptCount.get(seat.seat) || 0}, broken ${brokenCount.get(seat.seat) || 0}`));
+    }
+    clear(pactsScores); pactsScores.appendChild(scores);
+    const groups = new Map();
     for (const id of order) {
       const pact = pacts.get(id);
-      const lastRound = isInt(pact.signed_round) && isInt(pact.terms.rounds) ? pact.signed_round + pact.terms.rounds : null;
-      const details = [`Until the end of round ${lastRound}.`];
-      if (pact.terms.secret) details.push("Secret.");
-      if (lastRound === null) details.push("No end round given.");
-      const detail = pactDetail(pact.terms, seats);
-      if (detail) details.push(detail.trim());
-      const stakeText = [pact.a, pact.b].map((seat) => stakeAmount(pact.terms, seat)).filter((n) => n > 0);
-      let statusLine;
-      if (pact.status === "broken") {
-        const lost = stakeAmount(pact.terms, pact.broken_by);
-        statusLine = `Broken by ${seatName(seats, pact.broken_by)}. ${lost > 0 ? `Deposit lost: ${lost} armies.` : "No deposit was lost."}`;
-      } else if (pact.status === "ended") {
-        statusLine = pact.kept && pact.kept.length ? `Kept by ${pact.kept.map((s) => seatName(seats, s)).join(" and ")}.`
-          : `Ended: ${reasonWord(pact.reason)}.`;
-      } else {
-        statusLine = "Still in force when the replay ends.";
-        if (stakeText.length) statusLine += ` Deposit held: ${stakeText.join(", ")} armies.`;
+      const key = [pact.a, pact.b].filter(isInt).sort((x, y) => x - y).join(":");
+      if (!key) continue;
+      if (!groups.has(key)) groups.set(key, { a: Math.min(pact.a, pact.b), b: Math.max(pact.a, pact.b), entries: [] });
+      groups.get(key).entries.push(pact);
+    }
+    let groupNo = 0;
+    for (const group of groups.values()) {
+      groupNo += 1;
+      const brokenEntries = group.entries.filter((p) => p.status === "broken");
+      const byBreaker = new Map();
+      for (const p of brokenEntries) if (isInt(p.broken_by)) byBreaker.set(p.broken_by, (byBreaker.get(p.broken_by) || 0) + 1);
+      let headerText = `${seatName(seats, group.a)} and ${seatName(seats, group.b)}: ${group.entries.length} pact${group.entries.length === 1 ? "" : "s"}, ${brokenEntries.length} broken`;
+      if (byBreaker.size === 1) headerText += ` by ${seatName(seats, [...byBreaker.keys()][0])}`;
+      else if (byBreaker.size > 1) headerText += ` (${[...byBreaker.entries()].map(([s, n]) => `${seatName(seats, s)} ${n}`).join(", ")})`;
+      const listId = `a-pact-group-${groupNo}`;
+      const list = el("ul", { class: "a-pact-group-list", id: listId });
+      list.hidden = true;
+      for (const pact of group.entries) {
+        const lastRound = isInt(pact.signed_round) && isInt(pact.terms.rounds) ? pact.signed_round + pact.terms.rounds : null;
+        let line = `Round ${isInt(pact.signed_round) ? pact.signed_round : "?"}: ${kindWord(pact.terms)}${lastRound !== null ? ` until ${lastRound}` : " pact"}`;
+        if (pact.status === "broken") {
+          line += `, broken by ${seatName(seats, pact.broken_by)}`;
+          const lost = stakeAmount(pact.terms, pact.broken_by);
+          if (lost > 0) line += `, deposit ${lost} lost`;
+        } else if (pact.status === "ended") {
+          line += pact.kept && pact.kept.length ? `, kept by ${pact.kept.map((s) => seatName(seats, s)).join(" and ")}` : `, ${reasonShort(pact.reason)}`;
+        } else {
+          line += ", still in force";
+        }
+        list.appendChild(el("li", {}, el("button", { type: "button", class: "a-pact-line", onclick: () => goTo(pact.index) }, line)));
       }
-      const button = el("button", { type: "button", class: "a-pact", onclick: () => goTo(pact.index) },
-        el("span", { class: "a-pact-who" }, `${markFor(pact.a)} ${seatName(seats, pact.a)} and ${markFor(pact.b)} ${seatName(seats, pact.b)}`),
-        el("span", { class: "a-pact-kind" }, `a ${kindWord(pact.terms)} pact`),
-        el("span", { class: "a-pact-meta" }, details.join(" ")),
-        el("span", { class: `a-pact-status a-${pact.status}` }, statusLine),
-      );
-      pactsList.appendChild(el("li", {}, button));
+      const groupButton = el("button", { type: "button", class: "a-pact-group", "aria-expanded": "false", "aria-controls": listId,
+        onclick: () => { const open = list.hidden; list.hidden = !open; groupButton.setAttribute("aria-expanded", String(open)); } }, headerText);
+      pactsGroups.appendChild(el("div", { class: "a-pact-group-wrap" }, groupButton, list));
     }
   }
 
-  function buildResult() {
-    const overEvent = [...events].reverse().find((ev) => ev?.type === "game_over");
-    clear(resultPanel);
-    resultPanel.appendChild(el("h2", {}, "Result"));
-    if (!overEvent) {
-      resultPanel.appendChild(el("p", {}, "This game is still playing. The replay shows it up to now."));
-      if (finalBoard?.seats?.length) {
-        const standing = finalBoard.seats.map((s) => ({ seat: s.seat, lands: finalBoard.owner.filter((o) => o === s.seat).length }))
-          .sort((a, b) => b.lands - a.lands);
-        resultPanel.appendChild(el("p", { class: "a-dim" }, "Lands right now: " + standing.map((s) => `${markFor(s.seat)} ${seatName(finalBoard.seats, s.seat)} ${s.lands}`).join(", ")));
-      }
-      return;
-    }
-    const data = isObj(overEvent.data) ? overEvent.data : {};
+  function buildHeader() {
     const seats = finalBoard?.seats || [];
-    if (isInt(data.winner)) resultPanel.appendChild(el("p", { class: "a-winner" }, `${markFor(data.winner)} ${seatName(seats, data.winner)} wins the game.`));
-    else resultPanel.appendChild(el("p", {}, "The game ends with no winner."));
-    if (Array.isArray(data.ranking) && data.ranking.length) {
-      const list = el("ol", { class: "a-ranking" });
-      data.ranking.forEach((seat, i) => list.appendChild(el("li", {}, `${markFor(seat)} ${seatName(seats, seat)}`)));
-      resultPanel.appendChild(list);
+    const rounds = overEvent && isInt(overEvent.round) ? overEvent.round : (finalBoard?.round ?? 1);
+    if (overEvent) {
+      const data = isObj(overEvent.data) ? overEvent.data : {};
+      resultLine.textContent = isInt(data.winner) ? `${markFor(data.winner)} ${seatName(seats, data.winner)} won · ${rounds} ${rounds === 1 ? "round" : "rounds"}`
+        : `No winner · ${rounds} ${rounds === 1 ? "round" : "rounds"}`;
+      const ranking = Array.isArray(data.ranking) ? data.ranking : [];
+      clear(rankingList);
+      if (ranking.length) ranking.forEach((seat, i) => rankingList.appendChild(el("li", { class: `seat-${seat}` }, `${i + 1}. ${markFor(seat)} ${seatName(seats, seat)}`)));
+    } else {
+      resultLine.textContent = `Still playing · Round ${rounds}`;
+      clear(rankingList);
+      const standing = seats.map((s) => ({ seat: s.seat, lands: finalBoard.owner.filter((o) => o === s.seat).length }))
+        .sort((a, b) => b.lands - a.lands || a.seat - b.seat);
+      standing.forEach((s, i) => rankingList.appendChild(el("li", { class: `seat-${s.seat}` }, `${i + 1}. ${markFor(s.seat)} ${seatName(seats, s.seat)}`)));
+    }
+    if (endWinnerText && overEvent && isInt(overEvent.data?.winner)) {
+      endWinnerText.textContent = `${markFor(overEvent.data.winner)} ${seatName(seats, overEvent.data.winner)} wins`;
+    }
+  }
+
+  function activateTab(tab) {
+    for (const entry of tabs) {
+      const active = entry === tab;
+      entry.button.setAttribute("aria-selected", String(active));
+      entry.panel.hidden = !active;
     }
   }
 
   // DOM first, data second: every control exists while loading.
   const root = el("div", { class: "a" });
-  const header = el("header", { class: "a-header row" },
-    el("h1", { tabindex: -1 }, "Replay"),
-    el("a", { class: "btn", href: "#/" }, "Start menu"),
-    el("a", { class: "btn", href: "#/scores" }, "Scores"),
-  );
-  const resultPanel = el("section", { class: "panel a-result", "aria-label": "Result" });
+  const resultLine = el("h1", { class: "a-result-line", tabindex: -1 }, "Replay");
+  const rankingList = el("ol", { class: "a-ranking", "aria-label": "Final ranking" });
+  const header = el("header", { class: "a-header" }, resultLine, rankingList,
+    el("nav", { class: "a-nav" },
+      el("a", { class: "btn small", href: "#/" }, "Start menu"),
+      el("a", { class: "btn small", href: "#/scores" }, "Scores")));
   const mapBox = el("div", { class: "a-map", "aria-label": "Map" });
-  const positionText = el("p", { class: "a-position", "aria-live": "polite" }, "Loading…");
-  const markerTrack = el("div", { class: "a-timeline-track", "aria-hidden": "false" });
-  const range = el("input", { type: "range", class: "a-range", min: "0", max: "0", step: "1", value: "0",
-    "aria-label": "Replay position: drag or use the arrow keys" });
-  range.addEventListener("input", () => goTo(Number(range.value)));
-  const prevButton = el("button", { type: "button", class: "btn", onclick: () => goTo(index - 1) }, "Previous event");
-  const nextButton = el("button", { type: "button", class: "btn", onclick: () => goTo(index + 1) }, "Next event");
-  const playButton = el("button", { type: "button", class: "btn primary", "aria-pressed": "false", onclick: () => {
-    if (playing) { stopPlaying(); return; }
-    playing = true; playButton.textContent = "Pause"; playButton.setAttribute("aria-pressed", "true");
-    if (index >= events.length - 1) index = 0;
-    timer = setInterval(() => { if (index >= events.length - 1) stopPlaying(); else goTo(index + 1, false); }, speedMs);
-    goTo(index, false);
-  } }, "Play");
-  const importantButton = el("button", { type: "button", class: "btn", onclick: () => { const t = Number(importantButton.dataset.target); if (t >= 0) goTo(t); } }, "Next important moment");
-  const betrayalButton = el("button", { type: "button", class: "btn", onclick: () => { const t = Number(betrayalButton.dataset.target); if (t >= 0) goTo(t); } }, "Next betrayal");
-  const speedSelect = el("select", { class: "a-speed", "aria-label": "Play speed" },
-    el("option", { value: "800" }, "Slow: one event a second"),
-    el("option", { value: "400" }, "Normal: two a second"),
-    el("option", { value: "150" }, "Fast: six a second"),
-  );
-  speedSelect.addEventListener("change", () => {
-    speedMs = Number(speedSelect.value) || 800;
-    if (playing) { clearInterval(timer); timer = setInterval(() => { if (index >= events.length - 1) stopPlaying(); else goTo(index + 1, false); }, speedMs); }
-  });
-  const legend = el("p", { class: "a-legend-text" }, "Signs on the timeline: ◆ land taken · ● pact signed · ✕ pact broken · ☠ plague · ■ knocked out");
-  const controls = el("section", { class: "panel a-controls", "aria-label": "Replay controls" },
-    positionText, markerTrack, range,
-    el("div", { class: "row" }, prevButton, playButton, nextButton, importantButton, betrayalButton, speedSelect),
-    legend,
-  );
+  const bigPlayButton = el("button", { type: "button", class: "a-big-play primary", onclick: () => startPlaying() }, "▶ Play");
+  mapBox.appendChild(bigPlayButton);
+  const endWinnerText = el("p", { class: "a-end-winner" }, "Winner");
+  const endOverlay = el("div", { class: "a-end", hidden: true }, endWinnerText,
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "btn primary small", onclick: () => { stopPlaying(); goTo(0, false); startPlaying(); } }, "Play again"),
+      el("a", { class: "btn small", href: "#/" }, "Start menu")));
+  mapBox.appendChild(endOverlay);
+  const sentenceEl = el("p", { class: "a-sentence", "aria-live": "polite" }, "Loading…");
+  const positionText = el("p", { class: "a-position" }, "Loading…");
+  const sentenceRow = el("div", { class: "a-sentence-row" }, sentenceEl, positionText);
+  const chartBox = el("div", { class: "a-chart-box" });
+  const pactsTrack = el("div", { class: "a-tl-track", "data-row": "pacts" });
+  const outTrack = el("div", { class: "a-tl-track", "data-row": "out" });
+  const nowLine = el("div", { class: "a-nowline", "aria-hidden": "true" });
+  const tipEl = el("div", { class: "a-tip", hidden: true, "aria-hidden": "true" });
+  const timelineEl = el("div", { class: "a-timeline", "aria-label": "Timeline" },
+    el("div", { class: "a-tl-row" }, el("span", { class: "a-tl-label" }, "Lands"), chartBox),
+    el("div", { class: "a-tl-row" }, el("span", { class: "a-tl-label" }, "Pacts"), pactsTrack),
+    el("div", { class: "a-tl-row" }, el("span", { class: "a-tl-label" }, "Knocked out and plague"), outTrack),
+    nowLine, tipEl);
+  const prevButton = el("button", { type: "button", class: "btn small", "aria-label": "Previous event", onclick: () => goTo(index - 1) }, "◀ Step back");
+  const nextButton = el("button", { type: "button", class: "btn small", "aria-label": "Next event", onclick: () => goTo(index + 1) }, "Step on ▶");
+  const playButton = el("button", { type: "button", class: "btn small primary", "aria-pressed": "false", onclick: () => togglePlay() }, "Play");
+  const importantButton = el("button", { type: "button", class: "btn small", "aria-label": "Next important moment", onclick: () => { const t = Number(importantButton.dataset.target); if (t >= 0) goTo(t); } }, "Next important");
+  const betrayalButton = el("button", { type: "button", class: "btn small", onclick: () => { const t = Number(betrayalButton.dataset.target); if (t >= 0) goTo(t); } }, "Next betrayal");
+  const speedGroup = el("div", { class: "a-speed", role: "group", "aria-label": "Play speed" });
+  const speedButtons = [];
+  for (const [label, ms] of [["Slow", 800], ["Normal", 400], ["Fast", 150]]) {
+    const b = el("button", { type: "button", class: "btn small", "aria-pressed": String(ms === speedMs),
+      onclick: () => {
+        speedMs = ms;
+        for (const other of speedButtons) other.setAttribute("aria-pressed", String(other === b));
+        if (playing) { clearInterval(timer); timer = setInterval(() => { if (index >= events.length - 1) stopPlaying(); else goTo(index + 1, false); }, speedMs); }
+      } }, label);
+    speedButtons.push(b); speedGroup.appendChild(b);
+  }
+  const controls = el("div", { class: "a-controls", "aria-label": "Replay controls" },
+    prevButton, playButton, nextButton, speedGroup, importantButton, betrayalButton);
   const narrationList = el("ul", { class: "a-narration" });
-  const narrationPanel = el("section", { class: "panel a-side", "aria-label": "What happened" },
-    el("h2", {}, "What happened"), el("p", { class: "a-dim" }, "The events around this moment."), narrationList);
+  const narrationPanel = el("section", { class: "a-tabpanel", role: "tabpanel", "aria-label": "What happened" }, narrationList);
   const thoughtsBody = el("div", {});
-  const thoughtsPanel = el("section", { class: "panel a-side", "aria-label": "Thoughts" }, el("h2", {}, "Thoughts"), thoughtsBody);
-  const chartBox = el("div", {});
-  const chartPanel = el("section", { class: "panel a-side", "aria-label": "Lands over time" }, el("h2", {}, "Lands over time"), chartBox);
-  const pactsList = el("ul", { class: "a-pacts" });
-  const pactsPanel = el("section", { class: "panel a-side", "aria-label": "Who can be trusted" },
-    el("h2", {}, "Who can be trusted?"), el("p", { class: "a-dim" }, "Every pact. Choose one to go to the moment it was signed."), pactsList);
-  const mainCol = el("div", { class: "a-main" }, mapBox, controls);
-  const sideCol = el("div", { class: "a-side-col" }, narrationPanel, thoughtsPanel, chartPanel, pactsPanel);
-  root.appendChild(el("div", { class: "a-layout" }, mainCol, sideCol));
-  root.prepend(header, resultPanel);
+  const thoughtsPanel = el("section", { class: "a-tabpanel", role: "tabpanel", "aria-label": "Thoughts" }, thoughtsBody);
+  const pactsScores = el("div", {});
+  const pactsGroups = el("div", {});
+  const pactsPanel = el("section", { class: "a-tabpanel", role: "tabpanel", "aria-label": "Pacts" }, pactsScores, pactsGroups);
+  const tabs = [
+    { label: "What happened", panel: narrationPanel },
+    { label: "Thoughts", panel: thoughtsPanel },
+    { label: "Pacts", panel: pactsPanel },
+  ];
+  const tablist = el("div", { class: "a-tabs", role: "tablist", "aria-label": "Replay details" });
+  for (const tab of tabs) {
+    tab.button = el("button", { type: "button", class: "a-tab", role: "tab", "aria-selected": "false",
+      onclick: () => activateTab(tab) }, tab.label);
+    tab.panel.setAttribute("aria-labelledby", "");
+    tablist.appendChild(tab.button);
+  }
+  activateTab(tabs[0]);
+  const sideCol = el("aside", { class: "panel a-side", "aria-label": "Replay details" }, tablist, narrationPanel, thoughtsPanel, pactsPanel);
+  const mainCol = el("div", { class: "a-main" }, mapBox, sentenceRow, timelineEl, controls);
+  root.append(header, el("div", { class: "a-layout" }, mainCol, sideCol));
   clear(container);
   container.appendChild(root);
 
-  root.addEventListener("keydown", (event) => {
-    if (event.target.closest("input, select, textarea")) return;
+  function onKey(event) {
+    const target = event.target;
+    if (!target || typeof target.closest !== "function") return;
+    if (!container.contains(target) && target !== document.body) return;
+    if (target.closest("input, select, textarea")) return;
+    if (target.closest(".a-tab")) {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        const i = tabs.findIndex((t) => t.button === target);
+        const next = tabs[(i + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+        activateTab(next); next.button.focus();
+      }
+      return;
+    }
+    if (target.closest(".pb-map")) return;
     if (event.key === "ArrowLeft") { event.preventDefault(); goTo(index - 1); }
     else if (event.key === "ArrowRight") { event.preventDefault(); goTo(index + 1); }
-  });
+    else if (event.key === " " && !target.closest("button, a, [role='button']")) { event.preventDefault(); togglePlay(); }
+  }
+  document.addEventListener("keydown", onKey);
 
   (async () => {
-    let loaded;
+    let loadedView;
     try {
-      loaded = await loadView(id);
+      loadedView = await loadView(id);
     } catch (error) {
       if (destroyed) return;
       stopPlaying();
@@ -471,7 +642,7 @@ function showReplay(container, id) {
       return;
     }
     if (destroyed) return;
-    view = isObj(loaded) ? loaded : {};
+    const view = isObj(loadedView) ? loadedView : {};
     events = Array.isArray(view.events) ? view.events.filter(isObj) : [];
     if (!view.world || !events.length) {
       toast("This game has no replay yet.", "error");
@@ -488,39 +659,42 @@ function showReplay(container, id) {
     }
     if (destroyed) return;
     const built = buildCheckpoints(view.world, events);
-    checkpoints = built.checkpoints; finalBoard = built.finalBoard; byRound = built.byRound;
+    checkpoints = built.checkpoints; finalBoard = built.finalBoard; byRound = built.byRound; lastIndexByRound = built.lastIndexByRound;
+    overEvent = [...events].reverse().find((ev) => ev?.type === "game_over") || null;
+    endIndex = overEvent ? events.indexOf(overEvent) : -1;
     try {
       map = createMap(mapBox, view.world, currentTheme());
     } catch {
       mapBox.appendChild(el("p", {}, "The map could not be drawn."));
     }
-    range.max = String(events.length - 1);
-    const kinds = { conquered: "◆", pact_signed: "●", pact_broken: "✕", black_death: "☠", final_plague: "☠", eliminated: "■" };
-    const labels = { conquered: "Land taken", pact_signed: "Pact signed", pact_broken: "Pact broken", black_death: "Plague", final_plague: "Plague", eliminated: "Knocked out" };
-    clear(markerTrack);
-    markerButtons = [];
-    events.forEach((ev, i) => {
-      if (!kinds[ev.type]) return;
-      const button = el("button", { type: "button", class: `a-marker a-${ev.type}${i % 2 ? " a-top" : ""}`, "aria-label": `${labels[ev.type]} at event ${i + 1}`, onclick: () => goTo(i) }, kinds[ev.type]);
-      button.style.left = events.length > 1 ? `${(i / (events.length - 1)) * 100}%` : "50%";
-      markerTrack.appendChild(button);
-      markerButtons.push({ button, index: i });
-    });
-    buildResult();
+    buildHeader();
     buildChart();
+    buildTimeline();
     buildPacts();
+    loaded = true;
     goTo(0, false);
-    // start at the first event, and show the latest state of a game that is still playing? No: start at 0.
+    if ("ResizeObserver" in window && timelineEl) {
+      resizeObserver = new ResizeObserver(() => {
+        if (!loaded || destroyed) return;
+        const w = pactsTrack.clientWidth || 0;
+        if (w && Math.abs(w - lastTimelineWidth) > 3) buildTimeline();
+        updateNowLine();
+      });
+      resizeObserver.observe(timelineEl);
+    }
   })();
 
   return {
     destroy() {
       destroyed = true;
       stopPlaying();
+      document.removeEventListener("keydown", onKey);
+      try { resizeObserver?.disconnect(); } catch { /* already gone */ }
       try { map?.destroy(); } catch { /* already gone */ }
     },
   };
 }
+
 
 // ---------------------------------------------------------------- scores
 
