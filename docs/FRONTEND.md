@@ -36,9 +36,11 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 | `js/chat.js` | reading window: talk, thoughts, pacts, and writing messages and offers |
 | `js/after.js` | end of the game, replay, betrayal timeline, scoreboard |
 | `js/guide.js` | first-game guide and the rules page |
+| `js/editor.js` | draw your own map |
+| `js/tournaments.js` | set up and follow tournaments between models |
 
 ## Addresses (hash)
-`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/replay/ID`, `#/scores`, `#/rules`.
+`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/replay/ID`, `#/scores`, `#/rules`, `#/editor` and `#/editor/MAPID`, `#/tournaments` and `#/tournaments/ID`.
 `#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar.
 
 ## Server additions
