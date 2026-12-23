@@ -477,3 +477,30 @@ def test_odd_inputs_to_the_new_calls(env):
                     body={"seat": 1, "extra": "x"})[0] == 200  # extra keys are ignored, as everywhere
     assert env.json("POST", f"/api/rooms/{game['room']}/join", token=host,
                     body={"seat": 1, "name": "G", "extra": 1})[0] == 200
+
+
+def test_seats_for_friends_are_open_from_the_start_and_carry_their_name(env):
+    game = env.create_game(open_seats=[1, 3])
+    assert sorted(game["seat_tokens"]) == ["0", "2"]
+    room = game["room"]
+    assert [f["seat"] for f in env.json("GET", f"/api/rooms/{room}")[2]["free"]] == [1, 3]
+    assert env.json("POST", f"/api/rooms/{room}/join", body={"seat": 1, "name": "   "})[0] == 400
+    status, _, joined = env.json("POST", f"/api/rooms/{room}/join", body={"seat": 1, "name": "  Guest   One "})
+    assert status == 200
+    view = env.json("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])[2]
+    assert view["seats"][1]["name"] == "Guest One"
+    assert env.json("GET", f"/api/games/{game['id']}", token=joined["token"])[2]["you"]["seat"] == 1
+    for bad in ([4], [-1], [True], ["1"], 1, None):
+        assert env.json("POST", "/api/games", body={"settings": {}, "seats": SEATS4, "open_seats": bad}, token=env.admin)[0] == 400
+
+
+def test_a_personality_stays_secret_and_a_copy_gets_its_own_code(env):
+    seats = SEATS4[:3] + [{"kind": "bot", "name": "Bot", "bot": "traitor", "personality": "schemer"}]
+    game = env.create_game(seats=seats)
+    view = env.json("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])[2]
+    assert "schemer" not in json.dumps(view) and "traitor" not in json.dumps(view)
+    status, _, copy = env.json("POST", f"/api/games/{game['id']}/fork", body={"event_no": len(view["events"])}, token=game["host_token"])
+    assert status == 201, copy
+    assert copy["room"] and copy["room"] != game["room"]
+    assert env.json("GET", f"/api/rooms/{copy['room']}")[2]["game"] == copy["id"]
+    assert env.json("GET", f"/api/rooms/{game['room']}")[2]["game"] == game["id"]

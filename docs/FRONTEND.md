@@ -45,13 +45,15 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 | Call | Meaning |
 |---|---|
 | `GET /`, `/css/..`, `/js/..` | the files of `web/`, nothing else (no `..`, no links, right content type, `Cache-Control: no-cache`, the CSP above) |
-| `GET /api/games/ID` | as before, plus `"you": {"seat": n or null, "role": "seat"/"host", "allowed": [...], "waiting": [entries of awaiting() for this seat], "minds_open": bool, "facts": views.facts or null}`, `"seats": [{"seat","name","kind","model","personality","effort"}]` (model names only when minds are open or no person plays; LLM players never get this), `"status"`, `"room"` (host only) |
+| `GET /api/games/ID` | as before, plus `"you": {"seat": n or null, "role": "seat"/"host", "allowed": [...], "waiting": [entries of awaiting() for this seat], "minds_open": bool, "facts": views.facts or null}`, `"seats": [{"seat","name","kind","model","personality","effort"}]` (model, personality and effort only when minds are open or no person plays; LLM players never get this), `"status"`, `"room"` (host only) |
 | `GET /api/games/ID/thoughts` | `{"thoughts": [...]}`, only while minds are open, else 403; `?after=N` index |
 | `POST /api/odds` | `{attackers, defenders, max_loss?}` -> `{"chance", "lose_attackers", "lose_defenders"}`; pure mathematics, no token |
 | `POST /api/world` | `{settings, world_code?}` -> `{"world": {...}, "code": "..."}` for the preview (admin) |
-| `POST /api/games` | the answer also has `"room"`: 8 letters without look-alikes |
-| `GET /api/rooms/CODE` | `{"game", "title", "free": [{"seat","name"}]}`; `POST /api/rooms/CODE/join` `{"seat", "name"}` -> `{"game","seat","token"}`. A seat is given away once. At most 20 wrong codes a minute for the whole server, then 429 |
+| `POST /api/games` | the answer also has `"room"`: 8 letters without look-alikes. The body may have `"open_seats": [2, 3]`: seats of people who join later with the code (no token for them in the answer; the others get theirs as before) |
+| `GET /api/rooms/CODE` | `{"game", "title", "free": [{"seat","name"}]}`; `POST /api/rooms/CODE/join` `{"seat", "name"}` -> `{"game","seat","token"}`. A seat is given away once; the typed name is shown in `"seats"` from then on. At most 20 wrong codes a minute for the whole server, then 429 |
 | `POST /api/games/ID/free` | host: `{seat}`; the seat's old token stops working and the seat is free in the room again (somebody lost their browser) |
+| `GET /api/speech` | `{"on": bool}`; `POST /api/speech` (admin) `{url, model, voices?: [names], key?}` or `{"off": true}`; `POST /api/games/ID/speech` `{no}` -> the sound (audio/wav or mpeg) of that message, reply, offer or answer, only for somebody who may see it; `no` as in the caller's own numbering |
+| own maps | `POST /api/world` and `POST /api/games` also take `"map"` instead of `world_code`: `{"name", "lands": [{"name","region","x","y","polygon"}], "regions": [{"name"}], "sea": [[a,b]]}`; `GET /api/maps`, `POST /api/maps`, `DELETE /api/maps/ID` (admin) keep them |
 
 ## js/ui.js
 ```js

@@ -853,7 +853,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return spec
 
     def _post_games(self, tail: list[str], query: str) -> None:
-        """POST /api/games (admin): create {settings, seats, world_code?, open_minds?, cloud_requests?}."""
+        """POST /api/games (admin): create {settings, seats, world_code?, open_minds?, cloud_requests?, open_seats?}."""
         self._need(not tail, "no such call")
         body = self._read_json()
         if body is None:
@@ -868,6 +868,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._need(len(raw_seats) == settings.players, "the number of seats must equal settings.players")
         known_models = {m["id"] for m in self.server.book.list()}
         seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(raw_seats)]
+        open_seats = body.get("open_seats", [])  # people who come later with the room code
+        self._need(isinstance(open_seats, list)
+                   and all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(seats)
+                           and seats[i]["kind"] == "person" for i in open_seats),
+                   "open_seats must be a list of seats for people")
+        open_seats = set(open_seats)
         cloud_requests = body.get("cloud_requests")
         if cloud_requests is not None:
             self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
@@ -881,21 +887,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         dice = SecretDice.fresh()
         names = [str(seat["name"]) for seat in seats]
         game = Game.new(settings, world, dice, names)
-        # a room code of its own: 8 letters without look-alikes, never one already in use
-        with self.server.rooms_lock:
-            room = _new_room_code()
-            while room in self.server.rooms:
-                room = _new_room_code()
+        room = self._unused_room_code()
         meta = {"settings": settings.to_dict(), "seats": seats, "names": names, "world_code": world.code,
                 "open_minds": open_minds, "counted": not open_minds, "created": time.time(),
                 "cloud_requests": cloud_requests, "recorded": False,
-                "room": room, "title": str(world.name)}
+                "room": room, "title": str(world.name), "free_seats": sorted(open_seats)}
         game_id = self.server.store.create(game, dice, meta)
         record = self._register(game_id, game, seats, open_minds, counted=meta["counted"],
-                                cloud_requests=cloud_requests, runner_seats=runner_seats, budget=budget)
-        record.room, record.title = room, meta["title"]
-        with self.server.rooms_lock:
-            self.server.rooms[room] = {"game": game_id, "title": record.title}
+                                cloud_requests=cloud_requests, runner_seats=runner_seats, budget=budget,
+                                freed=open_seats)
+        self._room_info(record, meta)
         self._json(201, self._tokens(record))
 
     def _open_saved(self, game_id: str) -> None:
@@ -967,6 +968,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not isinstance(raw, list):
             return set()
         return {i for i in raw if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < seat_count}
+
+    def _unused_room_code(self) -> str:
+        """8 letters without look-alikes, never a code already in use."""
+        with self.server.rooms_lock:
+            room = _new_room_code()
+            while room in self.server.rooms:
+                room = _new_room_code()
+        return room
 
     def _room_info(self, record: GameRecord, meta: dict) -> None:
         """Attach the save's room code and title to a record and put the room in the registry."""
@@ -1084,11 +1093,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         self._fail(400, "bad_query", "after must be a whole number")
                         return
             thoughts = list(record.runner.thoughts)  # a copy: the runner goes on while it is sent
-            if after is not None:
-                thoughts = [t for t in thoughts if isinstance(t, dict)
-                            and isinstance(t.get("no"), int) and not isinstance(t.get("no"), bool)
-                            and t["no"] > after]
-            self._json(200, {"thoughts": thoughts})
+            self._json(200, {"thoughts": thoughts[after or 0:]})  # by place: several may belong to one event
         elif len(tail) == 2 and what in ("report", "export"):
             caller = self._caller_of(record)
             if what == "report":
@@ -1164,9 +1169,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for index, spec in enumerate(record.seats):
             info: dict[str, Any] = {"seat": index, "name": str(spec.get("name", "")),
                                     "kind": spec.get("kind"), "model": None,
-                                    "personality": spec.get("personality"), "effort": spec.get("effort")}
-            if show_models and spec.get("kind") == "llm":
-                info["model"] = self._model_name(spec.get("model_id"))
+                                    "personality": None, "effort": None}
+            if show_models:  # a personality is a secret too: it tells how a player will act
+                info.update(personality=spec.get("personality"), effort=spec.get("effort"))
+                if spec.get("kind") == "llm":
+                    info["model"] = self._model_name(spec.get("model_id"))
             seats_info.append(info)
         out = {**view, "you": you, "seats": seats_info,
                "status": self._filter_status(record.status(), caller.role == "host")}
@@ -1321,11 +1328,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     paused=True, cloud_requests=cloud_requests,
                                     runner_seats=runner_seats, budget=budget,
                                     freed=self._freed_seats(meta, len(seats)))
-        # a copy has no room of its own: the code belongs to the game it was copied from
+        # the old code belongs to the game this was copied from
+        meta = {**meta, "room": self._unused_room_code()}
         try:
-            self.server.store.set_meta(new_id, room=None)
+            self.server.store.set_meta(new_id, room=meta["room"])
         except SaveError:
-            self.server.log_lines.append("fork room strip failed")
+            self.server.log_lines.append("fork room failed")
+        self._room_info(new_record, meta)
         self._json(201, self._tokens(new_record))
 
     def _host_replace(self, record: GameRecord) -> None:
@@ -1467,7 +1476,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if body is None:
             return
         seat = self._int(body, "seat", minimum=0, maximum=len(record.seats) - 1)
-        self._str(body, "name", maximum=100)  # the joiner's name for the seat; the seat keeps its own
+        name = " ".join(self._str(body, "name", maximum=40).split())
+        self._need(name != "", "please give a name")
         with record.lock:  # check and give in one step: two joins at once leave the seat with one person
             if record.seats[seat].get("kind") != "person":
                 problem = (400, "bad_seat", "only a person seat can be joined")
@@ -1479,12 +1489,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 token = _new_token()
                 record.seat_tokens[seat] = token
                 record.freed.discard(seat)
+                # shown in "seats"; the name inside the game stays the one from the start, LLMs were told that one
+                record.seats = [{**s, "name": name} if i == seat else s for i, s in enumerate(record.seats)]
+                seats = record.seats
                 freed_left = sorted(record.freed)
         if problem is not None:
             self._fail(*problem)
             return
         try:
-            self.server.store.set_meta(game_id, free_seats=freed_left)
+            self.server.store.set_meta(game_id, free_seats=freed_left, seats=seats)
         except SaveError:
             self.server.log_lines.append("join free meta failed")  # the seat is joined in memory anyway
         self._json(200, {"game": game_id, "seat": seat, "token": token})
