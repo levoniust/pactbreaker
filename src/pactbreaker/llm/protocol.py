@@ -121,6 +121,10 @@ def _sources(value: Any) -> list[dict]:
     seen: set[int] = set()
     out = []
     for i, item in enumerate(value):
+        if isinstance(item, list) and len(item) == 2:  # [23, 1]: in the order of the example
+            item = {"territory": item[0], "armies": item[1]}
+        elif isinstance(item, dict) and set(item) == {"id", "armies"}:  # the board calls it "id"
+            item = {"territory": item["id"], "armies": item["armies"]}
         _check_keys(item, {"territory", "armies"}, {"territory", "armies"}, f"sources[{i}]")
         territory = _int(item["territory"], f"sources[{i}].territory", 0, MAX_ID)
         if territory in seen:
@@ -452,8 +456,8 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
         _check_keys(data, {"diary", "placements"}, {"diary", "placements"}, "answer")
         return [{"type": "place", "placements": _placements(data["placements"])}], diary
     if kind == "turn":
-        if "placements" in data and isinstance(data.get("attacks"), list):  # asked for next, on the new board
-            data = {k: v for k, v in data.items() if k not in ("attacks", "end_attacks")}
+        if "placements" in data:  # attacks and the move are asked for next, on the new board
+            data = {k: v for k, v in data.items() if k not in ("attacks", "attack", "end_attacks", "move")}
         _check_keys(data, {"diary", "placements", "message", "offer"}, {"diary"}, "answer")
         talk = _optional_talk(data)
         place = [{"type": "place", "placements": _placements(data["placements"])}] if "placements" in data else []
@@ -461,6 +465,8 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
             raise BadAnswer("turn answer must contain 'placements' or a 'message' or 'offer'")
         return talk + place, diary
     if kind == "attack":
+        if isinstance(data.get("attack"), dict) and "attacks" not in data:  # exactly one, not in a list
+            data = {**{k: v for k, v in data.items() if k != "attack"}, "attacks": [data["attack"]]}
         _check_keys(data, {"diary", "attacks", "message", "offer", "end_attacks", "end_turn"}, {"diary"}, "answer")
         if "end_attacks" in data and type(data["end_attacks"]) is not bool:
             raise BadAnswer("end_attacks must be a boolean")

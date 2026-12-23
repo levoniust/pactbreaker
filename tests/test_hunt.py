@@ -606,3 +606,32 @@ def test_secret_next_to_the_terms_belongs_into_the_terms():
         parse(json.dumps({**answer, "terms": {**answer["terms"], "secret": False}}), "answer")
     with pytest.raises(BadAnswer):  # accepting something else than was offered
         parse(json.dumps({"diary": "d", "id": 3, "answer": "accept", "sources": [], "secret": False}), "answer")
+
+
+@pytest.mark.parametrize("sources", [[[23, 1]], [{"id": 23, "armies": 1}], [{"territory": 23, "armies": 1}]])
+def test_payments_written_in_a_short_form_are_understood(sources):
+    """Two players lost their say in a six-player game because of these."""
+    answer = {"diary": "d", "id": 3, "answer": "accept", "sources": sources}
+    assert parse(json.dumps(answer), "answer")[0][0]["sources"] == [{"territory": 23, "armies": 1}]
+
+
+@pytest.mark.parametrize("sources", [[[23]], [[23, 1, 0]], [["23", 1]], [[23, 0]], [[23, 1], {"id": 23, "armies": 1}],
+                                     [{"id": 23, "territory": 4, "armies": 1}]])
+def test_unclear_payments_are_still_refused(sources):
+    with pytest.raises(BadAnswer):
+        parse(json.dumps({"diary": "d", "id": 3, "answer": "accept", "sources": sources}), "answer")
+
+
+@pytest.mark.parametrize("extra", [{"move": {"from": 25, "to": 28, "armies": 1}}, {"attack": {"from": 1, "to": 2}}, {"move": None}])
+def test_later_steps_in_a_placing_answer_do_not_spoil_it(extra):
+    answer = {"diary": "d", "placements": [{"territory": 0, "armies": 1}], **extra}
+    assert [a["type"] for a in parse(json.dumps(answer), "turn")[0]] == ["place"]
+    with pytest.raises(BadAnswer):  # without placements it is no answer to this question
+        parse(json.dumps({"diary": "d", **extra}), "turn")
+
+
+def test_a_single_attack_without_a_list():
+    attack = {"from": 1, "to": 2, "stop_when_armies_left": 1}
+    assert parse(json.dumps({"diary": "d", "attack": attack}), "attack") == parse(json.dumps({"diary": "d", "attacks": [attack]}), "attack")
+    with pytest.raises(BadAnswer):
+        parse(json.dumps({"diary": "d", "attack": attack, "attacks": []}), "attack")
