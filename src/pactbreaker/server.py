@@ -56,7 +56,8 @@ from .runner import Runner
 from .settings import PRESETS, check as check_settings, describe, make
 from .speech import SpeechError, Speaker
 from .store import SaveError, Store
-from .worldgen import generate as generate_world
+from .tournament import Tournaments
+from .worldgen import encode as encode_world, generate as generate_world
 
 __all__ = ["GameServer", "main"]
 
@@ -604,6 +605,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._get_scoreboard(tail, query)
             elif target == "speech" and not tail:
                 self._json(200, {"on": self.server.speaker.on()})
+            elif target == "series" and not tail:
+                if self._admin():
+                    self._get_series(tail, query)
+            elif target == "series" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
+                if self._admin():
+                    self._get_series_one(tail, query)
             else:
                 self._fail(404, "not_found", "no such call")
         elif method == "POST":
@@ -636,12 +643,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "speech" and not tail:
                 if self._admin():
                     self._post_speech(tail, query)
+            elif target == "series" and not tail:
+                if self._admin():
+                    self._post_series(tail, query)
+            elif (target == "series" and len(tail) == 2 and _ID_RE.fullmatch(tail[0])
+                  and tail[1] in ("stop", "continue")):
+                if self._admin():
+                    getattr(self, "_series_" + tail[1])(tail[0])
             else:
                 self._fail(404, "not_found", "no such call")
         elif method == "DELETE":
             if target == "models" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
                 if self._admin():
                     self._delete_model(tail, query)
+            elif target == "series" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
+                if self._admin():
+                    self._series_delete(tail[0])
             else:
                 self._fail(404, "not_found", "no such call")
         else:
@@ -1780,6 +1797,143 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._need(not tail, "no such call")
         self._json(200, {"rows": self.server.scoreboard.table()})
 
+    # -- /api/series (admin): tournaments ------------------------------------------------------
+
+    def _get_series(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        self._json(200, {"series": self.server.tournaments.list()})
+
+    def _post_series(self, tail: list[str], query: str) -> None:
+        """POST /api/series (admin): {name, settings, entrants, worlds, compare_talk?, parallel?}."""
+        self._need(not tail, "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        name = self._str(body, "name", maximum=100)
+        raw_settings = body.get("settings")
+        self._need(isinstance(raw_settings, dict), "settings must be an object")
+        try:
+            settings = Settings.from_dict(raw_settings)
+        except RuleError as exc:
+            self._fail(400, "bad_request", str(exc.message))
+            return
+        problems = check_settings(settings)
+        self._need(not problems, "the settings have problems: " + "; ".join(str(p) for p in problems))
+        raw_entrants = body.get("entrants")
+        self._need(isinstance(raw_entrants, list) and raw_entrants, "entrants must be a non-empty list")
+        entrants = [self._entrant_spec(raw, index) for index, raw in enumerate(raw_entrants)]
+        self._need(len(entrants) >= settings.players,
+                   f"there must be at least {settings.players} entrants, one for each seat")
+        worlds = self._int(body, "worlds", minimum=1, maximum=50)
+        compare_talk = self._opt_bool(body, "compare_talk")
+        parallel = body.get("parallel", 1)
+        self._need(isinstance(parallel, int) and not isinstance(parallel, bool) and 1 <= parallel <= 8,
+                   "parallel must be a whole number between 1 and 8")
+        try:
+            series_id = self.server.tournaments.create(name, settings.to_dict(), entrants, worlds,
+                                                       compare_talk=compare_talk, parallel=parallel)
+        except ValueError as exc:
+            self._fail(400, "bad_request", str(exc))  # a message written in words: safe to say
+            return
+        self._json(201, {"id": series_id})
+
+    def _entrant_spec(self, raw: Any, index: int) -> dict:
+        """One entrant, checked in words: a name plus a model or a bot, never both, never a cloud model."""
+        self._need(isinstance(raw, dict), f"entrant {index} must be an object")
+        name = self._str(raw, "name", maximum=100)
+        model_id = raw.get("model_id")
+        bot = raw.get("bot")
+        self._need(model_id is None or bot is None, f"entrant {index}: an entrant is a model or a bot, not both")
+        out: dict[str, Any] = {"name": name}
+        if model_id is not None:
+            self._need(isinstance(model_id, str) and model_id,
+                       f"entrant {index}: model_id must be a non-empty string")
+            known = {m["id"]: m for m in self.server.book.list()}
+            self._need(model_id in known, f"entrant {index}: model_id must name a model in the book")
+            self._need(not known[model_id].get("cloud"),
+                       f"entrant {index}: cloud models cannot play in a tournament")
+            out["model_id"] = model_id
+            effort = raw.get("effort")
+            self._need(effort is None or (isinstance(effort, str) and effort),
+                       f"entrant {index}: effort must be a non-empty string or absent")
+            if effort:
+                out["effort"] = effort
+        else:
+            self._need(bot is not None, f"entrant {index}: an entrant needs a model_id or a bot")
+            self._need(isinstance(bot, str) and bot in BOTS,
+                       f"entrant {index}: bot must be one of {', '.join(sorted(BOTS))}")
+            out["bot"] = bot
+        personality = raw.get("personality")
+        self._need(personality is None or (isinstance(personality, str) and personality),
+                   f"entrant {index}: personality must be a non-empty string or absent")
+        if personality:
+            out["personality"] = personality
+        return out
+
+    def _get_series_one(self, tail: list[str], query: str) -> None:
+        self._need(len(tail) == 1 and _ID_RE.fullmatch(tail[0]), "no such call")
+        series_id = tail[0]
+        try:
+            entry = self.server.tournaments.get(series_id)
+            state = self.server.tournaments.state(series_id)
+        except KeyError:
+            self._fail(404, "no_series", "no such series")
+            return
+        self._json(200, {"id": series_id, "name": entry.meta.get("name", ""), "state": state,
+                         "progress": self.server.tournaments.progress(series_id),
+                         "summary": self.server.tournaments.summary(series_id),
+                         "live": self._series_live(series_id, state == "running")})
+
+    def _series_live(self, series_id: str, running: bool) -> list[dict]:
+        """The games a running series is playing now: game id and host token, for watching."""
+        if not running:
+            return []
+        out: list[dict] = []
+        for game_id in self.server.tournaments.live(series_id):
+            record = self.server.tournament_records.get(game_id)
+            if record is not None:
+                out.append({"game": game_id, "host_token": record.host_token})
+        return out
+
+    def _reap_series(self, series_id: str) -> None:
+        """A series that is no longer running has no watchable games left."""
+        for game_id in [g for g in list(self.server.tournament_records) if g.startswith(series_id + "-")]:
+            record = self.server.tournament_records.get(game_id)
+            if record is not None:
+                self.server.unregister(record)
+
+    def _series_stop(self, series_id: str) -> None:
+        try:
+            self.server.tournaments.stop(series_id)
+        except KeyError:
+            self._fail(404, "no_series", "no such series")
+            return
+        except ValueError as exc:
+            self._fail(409, "bad_state", str(exc))
+            return
+        self._reap_series(series_id)
+        self._json(200, {"id": series_id, "state": self.server.tournaments.state(series_id)})
+
+    def _series_continue(self, series_id: str) -> None:
+        try:
+            self.server.tournaments.continue_(series_id)
+        except KeyError:
+            self._fail(404, "no_series", "no such series")
+            return
+        except ValueError as exc:
+            self._fail(409, "bad_state", str(exc))
+            return
+        self._json(200, {"id": series_id, "state": self.server.tournaments.state(series_id)})
+
+    def _series_delete(self, series_id: str) -> None:
+        try:
+            self.server.tournaments.delete(series_id)
+        except KeyError:
+            self._fail(404, "no_series", "no such series")
+            return
+        self._reap_series(series_id)
+        self._json(200, {"ok": True})
+
 
 class GameServer(http.server.ThreadingHTTPServer):
     """One server for all games: the store, the model book, the scoreboard and the live registry."""
@@ -1799,6 +1953,8 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.book = ModelBook(os.path.join(self.data_dir, "models.json"))
         self.speaker = Speaker(self.data_dir)
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
+        self.tournaments = Tournaments(os.path.join(self.data_dir, "series"), self._tournament_runner)
+        self.tournament_records: dict[str, GameRecord] = {}  # the running games of the series, by id
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
         self.lock = threading.RLock()
         self._games: list[GameRecord] = []
@@ -1839,6 +1995,87 @@ class GameServer(http.server.ThreadingHTTPServer):
                     return record
         return None
 
+    def unregister(self, record: GameRecord) -> None:
+        """Take a finished tournament game out of the live list; it is no longer watchable."""
+        with self.lock:
+            if record in self._games:
+                self._games.remove(record)
+        self.tournament_records.pop(record.id, None)
+
+    # -- tournament games: watchable records, made by the series' make_runner -------------------
+
+    def _tournament_seat(self, entrant: Any, index: int) -> dict:
+        """One entrant as a seat spec, checked like a seat at creation; cloud models are refused."""
+        if not isinstance(entrant, dict):
+            raise ValueError(f"entrant {index} must be an object")
+        name = entrant.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"entrant {index}: name must be a non-empty string")
+        bot = entrant.get("bot")
+        model_id = entrant.get("model_id")
+        if bot is not None:
+            if not isinstance(bot, str) or bot not in BOTS:
+                raise ValueError(f"entrant {index}: bot must be one of {', '.join(sorted(BOTS))}")
+            spec: dict[str, Any] = {"kind": "bot", "name": name.strip(), "bot": bot}
+        elif isinstance(model_id, str) and model_id:
+            entry = next((m for m in self.book.list() if m.get("id") == model_id), None)
+            if entry is None:
+                raise ValueError(f"entrant {index}: model_id must name a model in the book")
+            if entry.get("cloud"):
+                raise ValueError(f"entrant {index}: cloud models cannot play in a tournament")
+            spec = {"kind": "llm", "name": name.strip(), "model_id": model_id}
+            effort = entrant.get("effort")
+            if isinstance(effort, str) and effort:
+                spec["effort"] = effort
+        else:
+            raise ValueError(f"entrant {index}: an entrant needs a model_id or a bot")
+        personality = entrant.get("personality")
+        if isinstance(personality, str) and personality:
+            spec["personality"] = personality
+        return spec
+
+    def _tournament_runner(self, spec: Any, settings: Any) -> Runner:
+        """make_runner for the series: a watchable game record with minds open, or ValueError in words."""
+        if not isinstance(spec, dict):
+            raise ValueError("game spec must be an object")
+        seed = spec.get("world_seed")
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ValueError("world_seed must be an integer")
+        seats_raw = spec.get("seats")
+        if not isinstance(seats_raw, list) or not seats_raw:
+            raise ValueError("seats must be a non-empty list")
+        seats = [self._tournament_seat(e, i) for i, e in enumerate(seats_raw)]
+        if len(seats) != settings.players:
+            raise ValueError(f"{settings.players} seats are needed, the schedule has {len(seats)}")
+        game_id = spec.get("id")
+        if not isinstance(game_id, str) or not _ID_RE.fullmatch(game_id) or game_id in self.tournament_records:
+            raise ValueError("the game id is not usable")
+        world = generate_world(settings, encode_world(settings, seed))
+        game = Game.new(settings, world, SecretDice.fresh(), [str(s["name"]) for s in seats])
+        runner_seats: list[dict] = []
+        for seat in seats:
+            seat = dict(seat)
+            if seat.get("kind") == "llm":  # resolved like a game's seats; the model never enters the record
+                seat["model"] = self.book.open(seat["model_id"], effort=seat.get("effort") or None)
+            runner_seats.append(seat)
+        record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
+                            seat_tokens={}, seats=seats, open_minds=True)
+        record.hub.last_event_no = len(game.events)  # the events the game has are published
+        runner = Runner(game, runner_seats, None, None, publish=self._tournament_publish(record), sleep=time.sleep)
+        record.runner = runner
+        with self.lock:
+            self.games_list().append(record)
+        self.tournament_records[game_id] = record
+        return runner
+
+    def _tournament_publish(self, record: GameRecord):
+        """The runner's publish: into the hub; a game that is over or errored leaves the live list."""
+        def publish(kind: str, data: Any) -> None:
+            record.hub.publish(kind, data)
+            if kind == "status" and isinstance(data, dict) and data.get("state") in ("over", "error"):
+                self.unregister(record)
+        return publish
+
     def handle_error(self, request: bytes, client_address: tuple) -> None:
         """A reader that vanished mid-stream is normal here: no traceback on the console."""
 
@@ -1849,6 +2086,10 @@ class GameServer(http.server.ThreadingHTTPServer):
                 record.runner.stop()
             except Exception:
                 pass
+        try:
+            self.tournaments.shutdown()
+        except Exception:
+            pass
 
 
 def main(argv: list[str] | None = None) -> int:
