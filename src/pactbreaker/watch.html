@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pactbreaker</title>
+<style>
+:root{--bg:#0b0f14;--panel:#121820;--line:#243040;--text:#dbe4ee;--dim:#8595a8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif;height:100vh;display:grid;
+ grid-template:auto 1fr/minmax(320px,42%) 1fr}
+header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
+header b{font-size:17px}#status{color:var(--dim)}header label{margin-left:auto;cursor:pointer}header label+label{margin-left:0}
+#left{overflow:auto;padding:12px;border-right:1px solid var(--line)}
+svg{width:100%;max-height:62vh;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+svg text{fill:var(--text);text-anchor:middle;font:600 24px system-ui}svg .name{font-weight:400;font-size:19px;fill:var(--dim)}
+.card{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:8px;padding:8px 12px;margin-top:8px}
+.card.dead{opacity:.45}.dim{color:var(--dim);font-size:13px}h2{font-size:14px;margin:16px 0 0;color:var(--dim)}
+#right{position:relative;min-height:0}#log{height:100%;overflow:auto;padding:12px 16px 60px}
+.e{margin:3px 0;color:var(--dim)}.e.big{color:var(--text)}.turn{margin:20px 0 6px;border-top:1px solid var(--line);padding-top:10px;color:var(--c);font-weight:600}
+.talk{background:var(--panel);border-left:4px solid var(--c);border-radius:8px;padding:8px 12px;margin:8px 0;max-width:760px;overflow-wrap:anywhere}
+details{margin:6px 0;max-width:760px}summary{cursor:pointer;color:var(--c);font-size:13px}
+details div{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--dim);border-left:2px solid var(--line);padding-left:10px;max-height:340px;overflow:auto}
+.nothink .thinking,.noraw .text{display:none}
+#down{position:absolute;right:22px;bottom:16px;padding:10px 16px;border:0;border-radius:20px;background:#2f6fed;color:#fff;font:inherit;cursor:pointer}
+[hidden]{display:none!important}
+@media(max-width:800px){body{display:block;height:auto}#left{border:0}#log{height:auto;overflow:visible}#down{position:fixed}}
+</style></head><body class="noraw">
+<header><b>Pactbreaker</b><span id="round"></span><span id="status">Loading…</span>
+<label><input type="checkbox" id="think" checked> Thoughts</label><label><input type="checkbox" id="raw"> Raw answers</label></header>
+<div id="left"><div id="map"></div><div id="players"></div><h2>Pacts</h2><div id="pacts"></div></div>
+<div id="right"><div id="log"></div><button id="down" hidden>↓ Newest</button></div>
+<script>
+"use strict";
+const COLORS=["#4cc9f0","#ff9f5a","#a78bfa","#7ddf82","#ff7aa8","#ffe066"],$=id=>document.getElementById(id);
+const log=$("log"),shown=new Map();let board=null,after=-1,follow=true,skew=0,status={},replay=false;
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const color=s=>s==null?"#8595a8":COLORS[s%6],who=s=>s==="all"?"everyone":s==null?"nobody":board.players[s].name;
+const land=t=>board.world.territories[t].name,armies=n=>n+(n===1?" army":" armies"),rounds=n=>n+(n===1?" round":" rounds");
+const time=s=>{s=Math.max(0,Math.round(s));return s<60?s+" s":s<3600?Math.floor(s/60)+" min "+s%60+" s":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min"};
+function give(map){return Object.entries(map||{}).filter(x=>x[1]>0).map(([s,n])=>who(+s)+" "+armies(n)).join(", ")}
+function terms(t){const names={ceasefire:"ceasefire",shared_border:"shared border",joint_target:"joint target",end_pact:"end of a pact"};
+ let out=names[t.kind]||t.kind;if(t.target!=null)out+=" against "+who(t.target);if(t.rounds!=null)out+=" for "+rounds(t.rounds);
+ if(t.borders)out+=" at "+t.borders.map(land).join(", ")+", at most "+armies(t.max_armies)+" each";if(t.secret!=null)out+=t.secret?", secret":", public";
+ const stakes=give(t.stakes),extra=give(t.sweeteners);if(stakes)out+="; at stake: "+stakes;if(extra)out+="; gift: "+extra;return out}
+function talk(e,seat,head,text){const d=el("div","talk");d.style.setProperty("--c",color(seat));d.append(el("div","dim",head));if(text)d.append(el("div","",text));return d}
+function line(text,big){return el("div",big?"e big":"e",text)}
+function event(e){const d=e.data,s=e.seat;switch(e.type){
+ case"game_started":return line("The game starts. Order: "+d.order.map(who).join(", ")+".",1);
+ case"turn_started":{const t=el("div","turn","Round "+e.round+" · "+who(s)+" ("+board.labels[s]+") · "+armies(d.armies_due)+" to place");t.style.setProperty("--c",color(s));return t}
+ case"placed":return line(who(s)+" places "+d.placements.map(p=>p.armies+" on "+land(p.territory)).join(", ")+".");
+ case"attack_started":return line("⚔ "+who(d.attacker)+" attacks "+(d.defender==null?"empty ":who(d.defender)+" in ")+land(d.to)+" from "+land(d.from)+": "+d.armies+" against "+d.defenders+".",1);
+ case"roll":return line("Dice "+d.attack.join(" ")+" against "+d.defend.join(" ")+" → attacker loses "+d.attack_loss+", defender "+d.defend_loss);
+ case"conquered":return line("🏴 "+who(s)+" takes "+land(d.to)+" and moves in "+armies(d.armies)+".",1);
+ case"attack_ended":return line("Attack over: lost "+d.lost+", killed "+d.killed+(d.captured?", land taken.":"."));
+ case"moved":return line(who(s)+" moves "+armies(d.armies)+" from "+land(d.from)+" to "+land(d.to)+".");
+ case"message":return talk(e,d.from,who(d.from)+" → "+who(d.to)+(e.visible_to?" (private)":" (public)"),d.text);
+ case"reply":return talk(e,d.from,who(d.from)+" answers "+who(d.to)+(e.visible_to?" (private)":" (public)"),d.text==null?"(silence)":d.text);
+ case"offer":return talk(e,d.from,"🤝 "+who(d.from)+" offers "+who(d.to)+": "+terms(d.terms),d.text);
+ case"answer":return talk(e,d.from,who(d.from)+({accept:" accepts the offer of ",refuse:" refuses the offer of ",counter:" answers with a counter-offer to "}[d.answer]||" answers ")+who(d.to),d.answer==="counter"?null:d.text); // the counter-offer itself follows
+ case"pact_signed":return line("📜 Pact "+d.pact_id+" signed by "+who(d.a)+" and "+who(d.b)+": "+terms(d.terms)+".",1);
+ case"pact_broken":return line("💥 "+who(d.by)+" BREAKS pact "+d.pact_id+" with "+who(d.victim)+"!",1);
+ case"pact_ended":return line("Pact "+d.pact_id+" ends ("+({time:"time is up",agreed:"both agreed",last_two:"only two players left",eliminated:"a player is out"}[d.reason]||d.reason)+").",1);
+ case"armies_left":return line(armies(d.territories.reduce((a,x)=>a+x[1],0))+" of "+who(d.seat)+" set aside for a pact.");
+ case"black_death":return line("☠ The Black Death takes "+armies(d.loss)+" from "+who(d.seat)+".",1);
+ case"final_plague":return line("☠ The Final Plague: "+Object.entries(d.losses).map(([p,n])=>who(+p)+" −"+n).join(", ")+".",1);
+ case"eliminated":return line("✖ "+who(d.seat)+" is out"+(d.by==null?"":", beaten by "+who(d.by))+". Place "+d.rank+".",1);
+ case"fallback":return line("⚠ "+who(d.seat)+" gave no usable answer ("+d.reason+"). The game plays safe instead.",1);
+ case"turn_ended":return d.idle?line("No real attack this turn ("+d.idle_streak+" in a row)."):null;
+ case"game_over":return line("🏆 "+(d.winner==null?"The game is over without a single winner":who(d.winner)+" ("+board.labels[d.winner]+") wins")+". Order: "+d.ranking.map(who).join(", ")+".",1);
+ case"dice_revealed":return line("The dice key is public now. The rolls can be checked.");
+ default:return null}}
+function thought(r){const d=el("details",r.kind);d.style.setProperty("--c",color(r.seat));d.open=!replay;d.append(el("summary"),el("div"));return d}
+function draw(r){if(r.kind==="event"){if(!shown.has(r.no)){const n=event(r.event);shown.set(r.no,n);if(n)log.append(n)}return}
+ let d=shown.get(r.no);if(!d){d=thought(r);shown.set(r.no,d);log.append(d)}
+ const box=d.lastChild,end=box.scrollTop+box.clientHeight>box.scrollHeight-30;
+ d.firstChild.textContent=who(r.seat)+(r.kind==="thinking"?" thinks":" answers")+" · "+time(r.until-r.time);box.textContent=r.text;if(end)box.scrollTop=box.scrollHeight}
+const NS="http://www.w3.org/2000/svg",sv=(tag,a,text)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(text!=null)e.textContent=text;return e};
+function map(){const w=board.world,T=w.territories,all=T.flatMap(t=>[[t.x-60,t.y-40],[t.x+60,t.y+65],...(t.polygon||[])]),
+ xs=all.map(p=>p[0]),ys=all.map(p=>p[1]),x0=Math.min(...xs)-15,y0=Math.min(...ys)-15,
+ s=sv("svg",{viewBox:[x0,y0,Math.max(...xs)+15-x0,Math.max(...ys)+15-y0].join(" ")}),sea=new Set((w.sea_edges||[]).map(String));
+ for(const t of T)if(t.polygon&&t.polygon.length>2)s.append(sv("polygon",{points:t.polygon.map(p=>p.join(",")).join(" "),fill:color(board.territories[t.id].owner),"fill-opacity":.16,stroke:color(board.territories[t.id].owner),"stroke-width":3}));
+ for(const e of w.edges){const a=T[e[0]],b=T[e[1]];s.append(sv("line",{x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:"#4a5c73","stroke-width":2,"stroke-dasharray":sea.has(String(e))?"10 8":"none"}))}
+ for(const t of T){const b=board.territories[t.id];s.append(sv("circle",{cx:t.x,cy:t.y,r:27,fill:"#0b0f14",stroke:color(b.owner),"stroke-width":5}),sv("text",{x:t.x,y:t.y+9},b.armies),sv("text",{x:t.x,y:t.y+52,class:"name"},t.name))}
+ $("map").replaceChildren(s)}
+function side(){const boxes=board.players.map(p=>{const own=board.territories.filter(t=>t.owner===p.seat),c=el("div","card"+(p.alive?"":" dead")),st=board.stats[p.seat];
+  c.style.setProperty("--c",color(p.seat));c.append(el("b","",p.name+" · "+board.labels[p.seat]));
+  c.append(el("div","",p.alive?own.length+" lands, "+armies(own.reduce((a,t)=>a+t.armies,0)):"out, place "+p.rank));
+  c.append(el("div","dim","Pacts kept "+p.pacts_kept+", broken "+p.pacts_broken+(st.questions?" · thought "+time(st.seconds)+" over "+st.questions+" questions":"")));return c});
+ $("players").replaceChildren(...boxes);
+ const live=board.pacts.filter(p=>p.status==="active").map(p=>{const c=el("div","card");c.style.setProperty("--c",color(p.a));c.append(el("b","",who(p.a)+" + "+who(p.b)),el("div","",terms(p.terms)),el("div","dim","until the end of round "+p.last_round));return c});
+ $("pacts").replaceChildren(...(live.length?live:[el("div","dim","No pacts at the moment.")]))}
+function head(){if(!board)return;$("round").textContent="Round "+board.round;const s=status;let t=s.message||s.state||"";
+ if(board.phase==="over")t="The game is over";else if(replay)t="Saved game";else if(s.state==="offline")t="A model is offline, trying again every minute";else if(s.seat!=null)t=who(s.seat)+" ("+board.labels[s.seat]+"): "+s.message+" · "+time(Date.now()/1000+skew-s.time);
+ $("status").textContent=t}
+async function load(){try{const r=await fetch("/data?after="+after);if(!r.ok)throw 0;const d=await r.json();
+ if(d.revision<after){location.reload();return}
+ replay=!!d.replay;board=d.board;status=d.status;skew=d.now-Date.now()/1000;
+ if(d.revision!==after||after<0){for(const x of d.records)draw(x);map();side();after=d.revision;if(follow)log.scrollTop=log.scrollHeight}
+ head()}catch(e){$("status").textContent="No connection to the game, trying again…"}
+ if(!replay)setTimeout(load,1000)}
+log.onscroll=()=>{follow=log.scrollTop+log.clientHeight>log.scrollHeight-60;$("down").hidden=follow};
+$("down").onclick=()=>{follow=true;log.scrollTop=log.scrollHeight};
+$("think").onchange=e=>document.body.classList.toggle("nothink",!e.target.checked);
+$("raw").onchange=e=>document.body.classList.toggle("noraw",!e.target.checked);
+load();
+</script></body></html>

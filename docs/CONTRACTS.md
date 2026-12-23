@@ -304,6 +304,11 @@ class LlmSeat:  # keeps the diary; one retry, then None so the caller uses Game.
 ```
 `error`: the engine refused the previous answer with this reason; decide() then makes exactly one attempt and tells the model.
 
+### watch.py, watch.html
+Read-only page for games without people, until the real front end exists: `python -m pactbreaker.watch game.json --folder DIR`,
+later `--replay DIR/game.json`. Shows every secret except the dice key. `GET /data?after=REVISION` = new or grown records,
+status, `spectator` view with labels. Labels (which model plays) are never told to the models. Model text only via `textContent`.
+
 ### simulate.py
 ```python
 def play(game: Game, bots: dict[int, Bot], max_actions: int = 200_000) -> dict   # result summary, raises on any rule violation
