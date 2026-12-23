@@ -84,6 +84,7 @@ Empty land (owner None) is taken without dice, with at least 1 army. A player wh
 | `round_ended` | `round` |
 | `game_over` | `winner`, `ranking`: seats, best first, `reason` |
 | `dice_revealed` | `key`, `fingerprint`: last event of every game |
+| `dice_changed` | `fingerprint`: only in a copy made by store.fork: from here on new dice, positions start at 0. Rolls before it cannot be checked in the copy |
 
 ## Modules
 All rule functions change `state` in place and report through `emit(type, data, visible_to)`.
@@ -250,10 +251,14 @@ class Store:                                   # SQLite, one file, safe against 
     def load(self, game_id) -> tuple[Game, dict]                     # verifies the hash chain, else SaveError
     def fork(self, game_id, event_no: int) -> str                    # copy from an older snapshot, new dice, meta["counted"] = False
     def add_thoughts(self, game_id, thoughts: list[dict]) -> None    # diary and thinking, so that report and diaries survive a restart
-    def thoughts(self, game_id) -> list[dict]
+    def thoughts(self, game_id) -> list[dict]                       # several per event number are normal
     def list(self) -> list[dict];  def delete(self, game_id) -> None
     def export(self, game_id) -> bytes;  def import_(self, data: bytes) -> str
 ```
+
+A save file is foreign data: it never names classes or modules, only `Game` and `SecretDice` (tests: `ScriptedDice`) are built.
+The store is used by several threads at once. Snapshots hold the state without `events` (the chain has them), so a save grows
+in line with the length of the game. A running game's export contains the dice key: only for the admin or host.
 
 ### elo.py
 ```python

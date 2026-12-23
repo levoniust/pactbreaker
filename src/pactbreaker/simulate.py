@@ -38,6 +38,7 @@ KNOWN_EVENT_TYPES = {
     "round_ended",
     "game_over",
     "dice_revealed",
+    "dice_changed",
 }
 
 
