@@ -973,7 +973,9 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
         desc = ['Use "attacks": a list of {"from": <id>, "to": <id>, "stop_when_armies_left": <count>, '
                 '"advance": <optional count>}. Add "end_attacks": true together with attacks to end the '
                 'attack phase in the same answer. Use an empty "attacks" list to end the attack phase '
-                f'with no attacks. Optionally add {talk} alone or before the attacks: it is sent first, '
+                'with no attacks. After a conquest all armies but the ones you keep move into the new land (or as many as '
+                '"advance" says): a further attack then starts from there, the old land has none left to send. '
+                f'Optionally add {talk} alone or before the attacks: it is sent first, '
                 'and you are then asked again for the attacks. '
                 'Add "end_turn": true instead to end your whole turn and skip your move, with or without attacks.']
         return ("Make your attacks, or end the attack phase.", desc + _pact_format(settings, table)
