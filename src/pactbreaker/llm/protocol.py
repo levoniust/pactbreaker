@@ -1199,6 +1199,27 @@ def _top_lines(view: dict, facts: dict, kind: str) -> list[str]:
     return lines
 
 
+def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
+    """The seat's own lands and its armies due, in the task itself: small models miss them inside the facts."""
+    me = view.get("seat")
+    if kind not in ("placement", "turn", "attack", "move") or not _is_int(me):
+        return []
+    own = [t for t in _world_and_territories(view)[2] if t.get("owner") == me and _is_int(t.get("id"))]
+    if not own:
+        return []
+    ids = ", ".join(str(t["id"]) for t in own)
+    if kind == "attack":
+        return [f"You own these territories, attack only from them and never into them: {ids}."]
+    if kind == "move":
+        return [f"You own these territories: {ids}."]
+    due = _dict(facts).get("armies_due")
+    lines = [f"You own these territories and can place armies only there: {ids}."]
+    if _is_int(due):
+        lines.append(f"You have exactly {due} armies to place, bonuses and reserve are already included: "
+                     f"the counts must add up to {due}.")
+    return lines
+
+
 def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | None = None) -> str:
     """Build a compact brief for one decision kind from `views.view` / `views.facts`.
 
@@ -1216,6 +1237,7 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
     lines = [
         f"You are seat {me}, named {json.dumps(names.get(me), ensure_ascii=False)}. Everything marked seat {me} is yours.",
         f"Decision: {kind}. {title}",
+        *_own_numbers(view, facts, kind),
         *description,
         "Reply with exactly one JSON object, in this shape:",
         example,

@@ -273,3 +273,20 @@ def test_a_refused_move_says_why():
     with pytest.raises(RuleError, match=f"territory {src} has 1 armies, 1 must always stay, so 0 can leave it"):
         game.act(seat, {"type": "move", "from": src, "to": dst, "armies": 1})
     assert "also after a move" in instructions(settings.make("standard"), None)
+
+
+def test_the_task_names_the_own_lands_and_the_armies_due():
+    """A small model worked out its new armies by itself and was refused in almost every round."""
+    from pactbreaker import simulate, views
+    from pactbreaker.llm.protocol import request
+
+    game = simulate._build_game(3, 2, 2, "mixed", {})
+    seat = game.state.turn.seat
+    view, facts = views.view(game, seat), views.facts(game, seat)
+    own = ", ".join(str(t) for t in game.state.owned(seat))
+    head = request(view, facts, "turn", []).split("Your diary")[0]
+    assert f"only there: {own}." in head
+    assert f"exactly {game.state.turn.armies_due} armies to place" in head
+    assert f"never into them: {own}." in request(view, facts, "attack", [])
+    assert f"You own these territories: {own}." in request(view, facts, "move", [])
+    assert "You own these territories" not in request(view, facts, "reply", [])
