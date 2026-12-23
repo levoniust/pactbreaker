@@ -504,3 +504,19 @@ def test_a_personality_stays_secret_and_a_copy_gets_its_own_code(env):
     assert copy["room"] and copy["room"] != game["room"]
     assert env.json("GET", f"/api/rooms/{copy['room']}")[2]["game"] == copy["id"]
     assert env.json("GET", f"/api/rooms/{game['room']}")[2]["game"] == game["id"]
+
+
+def test_no_seat_is_named_after_its_model_or_bot(env):
+    """The players must not learn from a name which model or bot they face."""
+    status, _, model = env.json("POST", "/api/models", token=env.admin, body={
+        "name": "Bigbrain", "url": "http://127.0.0.1:9", "model": "bigbrain-70b", "cloud": False})
+    assert status == 201, model
+    seats = [{"kind": "person", "name": "Ada"}, {"kind": "llm", "name": "bigbrain (local)", "model_id": model["id"]},
+             {"kind": "bot", "bot": "traitor", "name": "Traitor 2"}, {"kind": "bot", "bot": "greedy", "name": "Otto"}]
+    status, _, game = env.json("POST", "/api/games", token=env.admin, body={"settings": {}, "seats": seats})
+    assert status == 201, game
+    status, _, view = env.json("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])
+    assert [p["name"] for p in view["players"]] == ["Ada", "Ben", "Cleo", "Otto"]
+    assert "bigbrain" not in json.dumps(view).lower() and "traitor" not in json.dumps(view).lower()
+    status, _, listed = env.json("GET", "/api/games", token=env.admin)
+    assert status == 200

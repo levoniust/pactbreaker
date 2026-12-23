@@ -1,0 +1,303 @@
+/* css/start.css — the start screens: menu, new game, model book, saved games, join.
+   Loaded once by js/start.js. Only s-* classes live here; base.css keeps the shared parts. */
+
+/* --- the menu ---------------------------------------------------------------- */
+
+.s-hero {
+  text-align: center;
+  padding: clamp(24px, 6vw, 64px) 0 8px;
+}
+
+.s-title {
+  font-size: clamp(2.6rem, 9vw, 5rem);
+  letter-spacing: 0.04em;
+  margin-bottom: 8px;
+  text-shadow: var(--glow);
+}
+
+.s-tagline {
+  color: var(--dim);
+  font-size: clamp(1rem, 2.4vw, 1.25rem);
+  max-width: 52ch;
+  margin: 0 auto;
+}
+
+.s-choices {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  max-width: 900px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.s-choice {
+  font-size: clamp(1.1rem, 2.6vw, 1.4rem);
+  padding: 20px 24px;
+  min-height: 64px;
+}
+
+.s-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+}
+
+.s-link {
+  background: none;
+  border: 0;
+  padding: 8px 4px;
+  min-height: 40px;
+  color: var(--dim);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font: inherit;
+  clip-path: none;
+}
+
+.s-link:hover {
+  color: var(--accent);
+  box-shadow: none;
+}
+
+.s-note {
+  color: var(--dim);
+  text-align: center;
+  max-width: 60ch;
+  margin: 0 auto;
+}
+
+.s-continue-row {
+  justify-content: space-between;
+}
+
+/* --- a new game --------------------------------------------------------------- */
+
+.s-top .stack > label {
+  font-weight: 600;
+}
+
+.s-size-row {
+  gap: 8px;
+}
+
+.s-size {
+  flex: 1 1 auto;
+  padding: 8px 10px;
+  min-height: 40px;
+  font-weight: 500;
+}
+
+.s-size--on {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.s-seats {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+
+.s-seat-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+  background: var(--panel-2);
+}
+
+.s-seat-card h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.s-world-draw {
+  min-height: 220px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow: hidden;
+}
+
+.s-world-draw svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.s-world-code-row input {
+  flex: 1 1 200px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.s-more > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 1.1rem;
+  padding: 4px 0;
+}
+
+.s-more[open] > summary {
+  margin-bottom: 12px;
+}
+
+.s-preset {
+  padding: 8px 14px;
+  min-height: 40px;
+}
+
+.s-preset--on {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.s-setting {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px;
+  background: var(--panel-2);
+}
+
+.s-setting--changed {
+  border-color: var(--warn);
+}
+
+.s-setting-actions {
+  margin-top: 6px;
+}
+
+.s-changed-badge {
+  color: var(--warn);
+  font-size: 0.85rem;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.s-help {
+  color: var(--dim);
+  font-size: 0.92rem;
+  margin: 4px 0 0;
+}
+
+.s-problem {
+  color: var(--danger);
+  font-size: 0.92rem;
+  margin: 4px 0 0;
+}
+
+.s-problems {
+  color: var(--warn);
+}
+
+.s-estimate {
+  color: var(--dim);
+  border-left: 3px solid var(--line);
+  padding-left: 12px;
+}
+
+.s-start {
+  font-size: 1.2rem;
+  padding: 14px 28px;
+  min-height: 56px;
+}
+
+.s-room-code {
+  font-size: clamp(1.8rem, 6vw, 2.6rem);
+  letter-spacing: 0.22em;
+  text-align: center;
+  margin: 8px 0;
+  color: var(--accent);
+  text-shadow: var(--glow);
+  user-select: all;
+}
+
+.s-room-address {
+  color: var(--dim);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+/* --- the model book, saved games, join ---------------------------------------- */
+
+.s-model-list,
+.s-save-list {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.s-model-name {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.s-model-tested {
+  min-height: 1.4em;
+}
+
+.s-join-code-row input {
+  flex: 1 1 200px;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+}
+
+.s-look {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.s-look--on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.s-look-art {
+  display: inline-flex;
+}
+
+.s-look-art svg {
+  width: 64px;
+  height: 32px;
+}
+
+.s-look-art line,
+.s-look-art circle {
+  stroke: currentColor;
+  stroke-width: 1.5;
+  fill: none;
+}
+
+/* --- small screens and quiet motion ------------------------------------------- */
+
+@media (max-width: 820px) {
+  .s-seats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .s-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .s-world-code-row .btn,
+  .s-world-code-row button {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .s-choice,
+  .s-size,
+  .s-preset,
+  .s-link {
+    transition: none;
+  }
+}

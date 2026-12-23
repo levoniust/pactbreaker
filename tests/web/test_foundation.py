@@ -51,7 +51,7 @@ def test_index_and_static_files(web):
     for path in ("/js/main.js", "/js/ui.js", "/js/api.js"):
         status, body, _headers = web.request("GET", path)
         assert status == 200, path
-    status, _body, _headers = web.request("GET", "/js/start.js")
+    status, _body, _headers = web.request("GET", "/js/not-there.js")
     assert status == 404
     status, _body, _headers = web.request("GET", "/api/unknown")
     assert status == 404
@@ -65,12 +65,12 @@ def test_static_traversal_is_refused(web):
 
 def test_web_files_have_no_innerhtml_or_downloads():
     for path in WEB_DIR.rglob("*.js"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         assert "innerHTML" not in text, path
         assert "document.write" not in text, path
     for path in WEB_DIR.rglob("*"):
         if path.is_file():
-            text = path.read_text(errors="ignore")
+            text = path.read_text(encoding="utf-8", errors="ignore")
             assert "cdn." not in text.lower() and "unpkg" not in text.lower()
 
 

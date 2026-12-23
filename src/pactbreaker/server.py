@@ -1025,6 +1025,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             world = generate_world(settings, world_code)
         open_minds = self._opt_bool(body, "open_minds")
         dice = SecretDice.fresh()
+        self._hide_who_plays(seats)
+        for spec, seat in zip(runner_seats, seats):
+            spec["name"] = seat["name"]
         names = [str(seat["name"]) for seat in seats]
         game = Game.new(settings, world, dice, names)
         room = self._unused_room_code()
@@ -1040,6 +1043,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                 freed=open_seats)
         self._room_info(record, meta)
         self._json(201, self._tokens(record))
+
+    def _hide_who_plays(self, seats: list[dict]) -> None:
+        """A seat named after its model or its bot would tell every player whom they face: it gets a plain name.
+
+        Which model sits where is shown to people when the minds are open, never at the table."""
+        taken = {str(seat["name"]).casefold() for seat in seats}
+        for seat in seats:
+            if seat["kind"] == "person":
+                continue
+            told = {str(seat.get("bot") or "").casefold(), str(seat.get("model_id") or "").casefold()}
+            for entry in self.server.book.list() if seat["kind"] == "llm" else []:
+                if entry["id"] == seat.get("model_id"):
+                    told |= {str(entry.get("name") or "").casefold(), str(entry.get("model") or "").casefold()}
+            name = str(seat["name"]).casefold()
+            if any(word and word in name for word in told):
+                seat["name"] = next(plain for plain in (*_PLAIN_NAMES, *(f"Player {n}" for n in range(1, 20)))
+                                    if plain.casefold() not in taken)
+                taken.add(seat["name"].casefold())
 
     def _open_saved(self, game_id: str) -> None:
         """POST /api/games/ID/open (admin): load a saved game, paused, with new tokens.

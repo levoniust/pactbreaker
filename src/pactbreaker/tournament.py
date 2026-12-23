@@ -239,12 +239,13 @@ class Tournaments:
             return "stopped"  # nothing runs in this process: a restart leaves every series stopped
         if any(w["error"] for w in workers):
             return "error"
-        progress = self._progress(workers)
+        progress = self._progress(workers, len(self._games(entry)))
         if progress["done"] + len(progress["failed"]) >= progress["total"]:
             return "done"
         return "error"  # a worker left while games were still to play
 
-    def _progress(self, workers: list[dict]) -> dict:
+    def _progress(self, workers: list[dict], planned: int) -> dict:
+        """`planned` counts from the first moment, before every worker has its share of the games."""
         done = total = 0
         running: list[str] = []
         failed: list[dict] = []
@@ -262,7 +263,7 @@ class Tournaments:
                     failed.append(entry)
             if part["running"]:
                 running.append(part["running"])
-        return {"done": done, "total": total, "running": running, "failed": failed}
+        return {"done": done, "total": max(total, planned), "running": running, "failed": failed}
 
     def progress(self, series_id: str) -> dict:
         """{"done", "total", "running": [game ids], "failed": [{"id", "why"}]} over all workers."""
@@ -271,7 +272,7 @@ class Tournaments:
         if not workers:  # after a restart nobody works on it yet, but its results are there
             probe = Series(self.folder / series_id, self._games(entry), entry.meta["settings"], self.make_runner)
             workers = [{"series": probe, "thread": None, "error": None}]
-        return self._progress(workers)
+        return self._progress(workers, len(self._games(entry)))
 
     def summary(self, series_id: str) -> dict:
         """The whole picture: one Series over the full plan reads the shared results file."""

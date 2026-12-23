@@ -1,0 +1,321 @@
+/* The map editor. Class names start with ed-. Colours only from the theme
+   variables set on <html>. */
+
+.ed-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  padding: var(--space) 0;
+}
+
+.ed-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ed-title {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.ed-headrow {
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ed-namelabel {
+  font-weight: 600;
+}
+
+.ed-mapname {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 320px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
+
+.ed-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ed-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space);
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .ed-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ed-mapwrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+}
+
+.ed-tools {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ed-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.ed-tool--on {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.ed-tool-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.ed-tool-word {
+  white-space: nowrap;
+}
+
+.ed-regions {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.ed-chip--on {
+  border-color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.ed-chip--off {
+  color: var(--dim);
+}
+
+.ed-chip-dot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.ed-canvas {
+  width: 100%;
+}
+
+.ed-svg {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 72vh;
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.ed-svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ed-sea {
+  fill: var(--panel);
+}
+
+.ed-land {
+  fill-opacity: 0.5;
+  stroke: var(--line);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.ed-searoute {
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-dasharray: 8 6;
+  fill: none;
+}
+
+.ed-label {
+  fill: var(--text);
+  font-size: 26px;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 5px;
+  pointer-events: none;
+}
+
+.ed-mark {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 5;
+  pointer-events: none;
+}
+
+.ed-cursor {
+  stroke: var(--dim);
+  stroke-width: 2;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.ed-cursor--on {
+  stroke: var(--accent);
+  opacity: 1;
+}
+
+.ed-status {
+  margin: 0;
+  min-height: 1.6em;
+  color: var(--dim);
+}
+
+.ed-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+}
+
+.ed-panel,
+.ed-saved,
+.ed-start {
+  padding: 12px;
+}
+
+.ed-panel h2,
+.ed-saved h2,
+.ed-start h2 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+
+.ed-ok {
+  margin: 0;
+  color: var(--good);
+}
+
+.ed-check {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.ed-check--bad {
+  border-left-color: var(--danger);
+}
+
+.ed-check--note {
+  border-left-color: var(--dim);
+  color: var(--dim);
+  cursor: default;
+}
+
+.ed-check:hover {
+  border-color: var(--accent);
+}
+
+.ed-dim {
+  color: var(--dim);
+  font-size: 0.9rem;
+}
+
+.ed-savedlist {
+  gap: 8px;
+}
+
+.ed-savedrow {
+  gap: 10px;
+  align-items: center;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+
+.ed-thumb {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.ed-thumb path {
+  fill-opacity: 0.6;
+  stroke: var(--line);
+  stroke-width: 4;
+}
+
+.ed-savedname {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ed-savedactions {
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ed-try {
+  width: min(80vw, 640px);
+  height: min(60vh, 640px);
+}
+
+.ed-rename {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ed-mark {
+    animation: none;
+  }
+}
