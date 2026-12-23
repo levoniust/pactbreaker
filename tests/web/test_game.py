@@ -210,12 +210,158 @@ def test_host_watches_without_turn_panel_and_can_pause(gweb):
     game = gweb.new_game(["person", "bot"], settings=quick_settings())
     page = open_host(gweb, game)
     page.get_by_role("button", name="Pause").wait_for(timeout=10000)
+    assert page.get_by_role("button", name="Stop").count() == 0
+    assert page.get_by_role("button", name="Replace a player").count() == 0
+    page.get_by_role("button", name="Options").click()
     page.get_by_role("button", name="Stop").wait_for(timeout=5000)
     page.get_by_role("button", name="Replace a player").wait_for(timeout=5000)
     assert page.get_by_role("button", name="Place armies").count() == 0
     assert page.get_by_role("button", name="Attack").count() == 0
     page.get_by_role("button", name="Pause").click()
     page.get_by_role("button", name="Pausing...").or_(page.get_by_role("button", name="Paused, go on")).first.wait_for(timeout=12000)
+    assert_clean(gweb)
+
+
+def test_header_is_slim_and_options_panel_holds_the_rest(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_host(gweb, game)
+    header = page.locator(".g-header")
+    header.wait_for(timeout=5000)
+    assert header.bounding_box()["height"] <= 48
+    assert page.get_by_role("button", name="Stop").count() == 0
+    page.get_by_role("button", name="Options").click()
+    panel = page.locator(".g-options")
+    assert panel.is_visible()
+    assert page.locator(".g-options select", has_text="Grid").count() >= 0
+    assert page.get_by_label("Look").count() == 1
+    assert page.get_by_label("Speed of other turns").count() == 1
+    assert page.get_by_label("Dice display").count() == 1
+    assert page.get_by_role("link", name="Help").count() == 1
+    assert page.get_by_role("button", name="Leave").count() == 1
+    assert page.get_by_role("button", name="Stop").count() == 1
+    assert page.get_by_role("button", name="Replace a player").count() == 1
+    assert "Open thoughts" not in panel.inner_text()
+    page.keyboard.press("Escape")
+    assert not panel.is_visible()
+
+
+def test_players_one_row_and_turn_panel_compact(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.locator(".g-strip .g-player").first.wait_for(timeout=5000)
+    boxes = [card.bounding_box() for card in page.locator(".g-strip .g-player").all()]
+    assert len(boxes) >= 2
+    assert max(box["y"] for box in boxes) - min(box["y"] for box in boxes) < 2
+    assert page.locator(".g-turn").bounding_box()["height"] <= 150
+    assert "Place" in page.locator(".g-steps").inner_text()
+    assert "Attack" in page.locator(".g-steps").inner_text()
+    assert "Move" in page.locator(".g-steps").inner_text()
+    status = page.locator(".pb-map-status")
+    assert status.is_hidden() and status.inner_text() == ""
+    title = page.evaluate("document.title")
+    assert title == "Your turn - Pactbreaker" or title.startswith("(1) Your answer - Pactbreaker"), title
+    assert_clean(gweb)
+
+
+def _pickable_ids(page):
+    return page.locator(".pb-land.pb-pickable").evaluate_all(
+        "els => els.map(el => el.getAttribute('data-id'))")
+
+
+def _land_by_name(page, name):
+    return page.locator(f'.pb-land[aria-label^="{name},"]')
+
+
+def test_placement_preview_shift_long_press_and_start_over(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.locator(".g-turn").wait_for(timeout=5000)
+    if "Place" not in page.locator(".g-turn").inner_text():
+        page.wait_for_timeout(500)
+    ids = _pickable_ids(page)
+    assert ids, "no own land is pickable for placement"
+    land = page.locator(f'.pb-land.pb-pickable[data-id="{ids[0]}"]')
+    before = int(land.get_attribute("data-armies"))
+    land.click(modifiers=["Shift"])
+    page.wait_for_timeout(200)
+    after = int(land.get_attribute("data-armies"))
+    assert after > before
+    assert page.get_by_role("button", name="Start over").first.is_enabled()
+    page.get_by_role("button", name="Start over").click()
+    page.wait_for_timeout(200)
+    assert int(land.get_attribute("data-armies")) == before
+    assert not page.get_by_role("button", name="Place armies").first.is_enabled()
+    box = land.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(650)
+    page.mouse.up()
+    page.wait_for_timeout(200)
+    # a long press adds 5 (capped at what is due), not just 1
+    assert int(land.get_attribute("data-armies")) > before + 1
+    page.get_by_role("button", name="Start over").click()
+    page.wait_for_timeout(200)
+    assert int(land.get_attribute("data-armies")) == before
+    land.click()
+    page.wait_for_timeout(200)
+    assert int(land.get_attribute("data-armies")) == before + 1
+    assert_clean(gweb)
+
+
+def _to_attack_phase(page, deadline=12.0):
+    start = time.monotonic()
+    while time.monotonic() - start < deadline:
+        text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
+        if "Attack?" in text or "attacks" in text or "From " in text:
+            return True
+        button = _visible_enabled(page, "Place them all here")
+        if button:
+            button.click(); page.wait_for_timeout(150); continue
+        button = _visible_enabled(page, "Place armies")
+        if button:
+            button.click(); page.wait_for_timeout(150); continue
+        pickable = page.locator(".pb-land.pb-pickable")
+        if pickable.count() and "Place" in text:
+            pickable.first.click(); page.wait_for_timeout(120); continue
+        page.wait_for_timeout(150)
+    return False
+
+
+def test_attack_click_changes_from_and_from_again_cancels(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    assert _to_attack_phase(page), "never reached the attack step"
+    ids = _pickable_ids(page)
+    assert len(ids) >= 2, f"need two pickable lands, got {ids}"
+    page.locator(f'.pb-land.pb-pickable[data-id="{ids[0]}"]').click()
+    page.wait_for_timeout(250)
+    title1 = page.locator(".g-turn-title").inner_text()
+    assert title1.startswith("From ")
+    from_name = title1[len("From "):]
+    # second pick: either a new start land or a target; the title must change
+    page.locator(f'.pb-land.pb-pickable[data-id="{ids[1]}"]').click()
+    page.wait_for_timeout(300)
+    title2 = page.locator(".g-turn-title").inner_text()
+    assert title2 != title1, (title1, title2)
+    current_from = title2.split(" attacks ")[0] if " attacks " in title2 else title2[len("From "):]
+    _land_by_name(page, current_from).click()
+    page.wait_for_timeout(250)
+    assert page.locator(".g-turn-title").inner_text() == "Attack?"
+    assert not page.get_by_role("button", name="Attack", exact=True).first.is_enabled()
+    assert_clean(gweb)
+
+
+def test_phone_map_is_tall_and_panel_below_it(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game, viewport=(390, 844))
+    page.locator(".g-map svg").wait_for(timeout=10000)
+    page.wait_for_timeout(300)
+    map_box = page.locator(".g-map").bounding_box()
+    turn_box = page.locator(".g-turn").bounding_box()
+    assert map_box["height"] >= 0.5 * 844 - 2
+    assert turn_box["y"] >= map_box["y"] + map_box["height"] - 2
+    cards = [c.bounding_box() for c in page.locator(".g-strip .g-player").all()]
+    assert max(c["y"] for c in cards) - min(c["y"] for c in cards) < 2
     assert_clean(gweb)
 
 

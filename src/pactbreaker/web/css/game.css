@@ -1,94 +1,177 @@
 .g-root {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   height: calc(100dvh - 20px);
   min-height: 480px;
 }
 
-/* the game uses the whole window; the map is what matters */
 #app:has(.g-root) {
   max-width: none;
   padding: 10px;
 }
 
+/* One slim line: title, whose turn, Pause (host), Options. At most 48 px. */
 .g-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 10px 16px;
+  gap: 10px;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 6px 12px;
-}
-
-.g-titlewrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-right: auto;
+  padding: 4px 10px;
+  height: 44px;
+  max-height: 48px;
+  overflow: hidden;
 }
 
 .g-title {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.05rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .g-status {
   margin: 0;
   color: var(--dim);
+  font-size: 0.92rem;
+  line-height: 1.25;
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.g-controls {
+.g-status-who {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.g-controls,
+.g-pausewrap,
+.g-options-host {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .g-controls select {
   width: auto;
-  min-height: 44px;
+  min-height: 36px;
+  padding: 5px 8px;
+  font-size: 0.9rem;
+}
+
+.g-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
   padding: 8px 10px;
 }
 
-.g-pausewrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.g-options[hidden] {
+  display: none;
 }
 
 .g-players {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 8px 10px;
+  padding: 6px 8px;
 }
 
 .g-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
+  flex-wrap: nowrap;
+  gap: 8px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
 .g-player {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  padding: 4px 8px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: baseline;
+  flex-direction: column;
+  gap: 1px;
 }
 
-.g-player-id {
+.g-player.g-on-turn {
+  border-color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.g-player.g-out {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+
+.g-player.g-out .g-player-id,
+.g-player.g-out .g-player-name {
+  text-decoration: line-through;
+}
+
+.g-player-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.g-player-mark {
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.g-player-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.g-player-short {
+  display: none;
   font-weight: 700;
 }
 
-.g-player-fact {
+.g-player-you,
+.g-player-turn,
+.g-player-rank {
+  font-size: 0.78rem;
   color: var(--dim);
-  font-size: 0.92rem;
+  flex-shrink: 0;
+}
+
+.g-player-turn {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.g-player-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  font-size: 0.82rem;
+  line-height: 1.3;
+  color: var(--text);
 }
 
 .g-seat-0 { color: var(--seat0); }
@@ -98,7 +181,8 @@
 .g-seat-4 { color: var(--seat4); }
 .g-seat-5 { color: var(--seat5); }
 
-.g-player .g-player-fact,
+.g-player-facts,
+.g-player-facts span,
 .g-ranking .g-seat-0,
 .g-ranking .g-seat-1,
 .g-ranking .g-seat-2,
@@ -108,12 +192,13 @@
   color: var(--text);
 }
 
-.g-player-fact {
-  color: var(--dim);
+.g-player-id {
+  font-weight: 700;
 }
 
-.g-out .g-player-id {
-  text-decoration: line-through;
+.g-player-fact {
+  color: var(--dim);
+  font-size: 0.92rem;
 }
 
 .g-tabs {
@@ -159,7 +244,7 @@
 .g-left {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
   overflow: hidden;
 }
@@ -186,33 +271,162 @@
 }
 
 .g-latest {
-  margin: 0;
-  color: var(--dim);
-  min-height: 1.4em;
+  display: none;
 }
 
+/* Turn panel: title and one sentence left, buttons in one row at the right,
+   main button far right. At most 150 px high on wide screens, no scrolling. */
 .g-turn {
-  padding: 14px 16px;
+  padding: 6px 12px;
   flex-shrink: 0;
-  max-height: 42%;
-  overflow: auto;
+  max-height: 150px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.g-turn--over {
+  max-height: none;
+  overflow: visible;
+}
+
+.g-turn-urgent {
+  border-color: var(--warn);
+  box-shadow: var(--glow-warn);
+}
+
+.g-turn-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.g-turn-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.g-steps {
+  display: flex;
+  gap: 6px;
+  list-style: none;
+  margin: 0 0 2px;
+  padding: 0;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.g-step {
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.g-step + .g-step::before {
+  content: "›";
+  margin-right: 6px;
+  color: var(--dim);
+}
+
+.g-step--done {
+  color: var(--accent);
+}
+
+.g-step--now {
+  color: var(--text);
+  font-weight: 700;
 }
 
 .g-turn-title {
-  margin: 0 0 8px;
-  font-size: 1.1rem;
+  margin: 0 0 2px;
+  font-size: 1rem;
+  line-height: 1.2;
 }
 
-.g-turn p {
-  margin-bottom: 8px;
+.g-turn-sentence {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.25;
+}
+
+.g-turn-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+  flex-shrink: 0;
+  padding-top: 8px;
+}
+
+.g-turn-actions .btn.small {
+  min-height: 36px;
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+
+.g-turn-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.g-stop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.g-stop .btn.small {
+  min-height: 32px;
+  min-width: 36px;
+  padding: 4px 8px;
+}
+
+.g-stop-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.g-stop-help {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--dim);
+}
+
+.g-odds {
+  margin: 0;
+  font-weight: 600;
 }
 
 .g-hint {
   color: var(--dim);
 }
 
-.g-odds {
-  font-weight: 600;
+.g-you-next {
+  margin: 0;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.g-feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.84rem;
+  line-height: 1.3;
+}
+
+.g-feed-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .g-chatwrap {
@@ -269,6 +483,7 @@
 
   .g-turn {
     max-height: none;
+    overflow: visible;
   }
 
   .g-mapwrap,
@@ -288,8 +503,13 @@
 }
 
 @media (max-width: 640px) {
-  .g-root {
-    padding-bottom: 240px;
+  .g-title {
+    display: none;
+  }
+
+  .g-header {
+    gap: 8px;
+    padding: 4px 8px;
   }
 
   .g-tabs {
@@ -298,8 +518,10 @@
 
   .g-mapwrap,
   .g-map {
-    height: 42vh;
-    min-height: 300px;
+    flex: none;
+    width: 100%;
+    height: 52dvh;
+    min-height: 380px;
   }
 
   .g-root[data-phone-tab="players"] .g-chatwrap {
@@ -310,20 +532,57 @@
     display: none;
   }
 
-  .g-chatwrap {
+  .g-root[data-phone-tab="chat"] .g-chatwrap {
+    display: flex;
     max-height: none;
-    height: 280px;
+    height: 50dvh;
   }
 
   .g-turn {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 40;
-    border-radius: 0;
-    max-height: 46vh;
-    overflow: auto;
+    position: static;
+    max-height: none;
+    overflow: visible;
+    border-radius: var(--radius);
+  }
+
+  .g-turn-top {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .g-turn-actions {
+    margin-left: 0;
+    flex-wrap: wrap;
+    padding-top: 0;
+  }
+
+  .g-player {
+    padding: 4px 5px;
+  }
+
+  .g-player-main {
+    font-size: 0.72rem;
+    line-height: 1.25;
+  }
+
+  .g-player-facts {
+    font-size: 0.72rem;
+    line-height: 1.25;
+  }
+
+  .g-player-armies,
+  .g-player-pacts,
+  .g-player-idle,
+  .g-player-you {
+    display: none;
+  }
+
+  .g-player-name {
+    display: none;
+  }
+
+  .g-player-short {
+    display: inline;
   }
 }
 

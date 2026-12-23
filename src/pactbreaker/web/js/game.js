@@ -69,6 +69,13 @@ export function show(container, params) {
   let placing = new Map();
   let placeHistory = [];
   let placeSelected = null;
+  let pointerDownInfo = null;
+  let longPressTimer = null;
+  let longPressPending = false;
+  let endTurnAskedFor = null;
+  let prevTurnNo = null;
+  let recentLines = [];
+  let optionsOpen = false;
   let attackFrom = null;
   let attackTo = null;
   let stopWhen = 1;
@@ -88,24 +95,38 @@ export function show(container, params) {
   const tabsEl = el("nav", { class: "g-tabs", "aria-label": "Panels" });
   const mapWrap = el("div", { class: "g-mapwrap" });
   const mapEl = el("div", { class: "g-map" });
-  const latestEl = el("p", { class: "g-latest", "aria-live": "polite" });
   const turnEl = el("section", { class: "g-turn panel", "aria-label": "Your turn" });
-  const leftEl = el("div", { class: "g-left" }, mapWrap, latestEl, turnEl);
+  const leftEl = el("div", { class: "g-left" }, mapWrap, turnEl);
   mapWrap.appendChild(mapEl);
   const chatWrap = el("section", { class: "g-chatwrap", "aria-label": "Talk" });
   const chatEl = el("div", { class: "g-chat" });
   chatWrap.appendChild(chatEl);
   const mainEl = el("div", { class: "g-main" }, leftEl, chatWrap);
-  root.append(headerEl, playersEl, tabsEl, mainEl);
 
   const statusLine = el("p", { class: "g-status", "aria-live": "polite" }, "Loading the game...");
   const controlsEl = el("div", { class: "g-controls" });
   const pauseWrap = el("div", { class: "g-pausewrap" });
+  const optionsEl = el("div", { class: "g-options", id: "g-options", hidden: true });
+  const optionsHostEl = el("div", { class: "g-options-host" });
+  const optionsButton = el("button", { type: "button", class: "btn small", "aria-expanded": "false", "aria-controls": "g-options",
+    onclick: () => setOptionsOpen(!optionsOpen) }, "Options");
+  function setOptionsOpen(open) {
+    optionsOpen = Boolean(open);
+    optionsEl.hidden = !optionsOpen;
+    optionsButton.setAttribute("aria-expanded", String(optionsOpen));
+  }
   headerEl.append(
-    el("div", { class: "g-titlewrap" }, el("h1", { class: "g-title" }, "Pactbreaker"), statusLine),
+    el("h1", { class: "g-title" }, "Pactbreaker"),
+    statusLine,
     pauseWrap,
-    controlsEl,
+    optionsButton,
   );
+  optionsEl.append(
+    controlsEl,
+    optionsHostEl,
+    el("button", { type: "button", class: "btn small", onclick: () => setOptionsOpen(false) }, "Close"),
+  );
+  root.append(headerEl, optionsEl, playersEl, tabsEl, mainEl);
 
   const themeSelect = el("select", { "aria-label": "Look" },
     ...Object.values(THEMES).map((theme) => el("option", { value: theme.id }, theme.title)));
@@ -281,31 +302,38 @@ export function show(container, params) {
   }
 
   function renderHeader() {
+    clear(statusLine);
+    if (!view) {
+      statusLine.textContent = "Loading the game...";
+      renderPause();
+      renderOptionsHost();
+      return;
+    }
     const round = isInt(board?.round ?? view?.round) ? `Round ${board?.round ?? view.round} ·` : "";
     const turnSeat = turnSeatNow();
-    let who = "";
+    if (round) statusLine.appendChild(document.createTextNode(round + " "));
     if (phaseNow() === "over") {
-      who = "The game is over.";
-    } else if (turnSeat === mySeat() && isInt(turnSeat)) {
-      who = "Your turn.";
+      statusLine.appendChild(document.createTextNode("The game is over."));
     } else if (isInt(turnSeat)) {
-      who = `${seatInfo(turnSeat).name} is ${phaseLabel(phaseNow())}`;
+      const info = seatInfo(turnSeat);
+      statusLine.appendChild(el("span", { class: `g-status-who g-seat-${turnSeat}` },
+        `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}${turnSeat === mySeat() ? " — your turn" : ""}`));
     }
-    let thinking = "";
     if (phaseNow() !== "over" && status?.state === "running" && isInt(turnSeat) && turnSeat !== mySeat()) {
-      thinking = seconds >= 3 ? `(thinking for ${seconds} seconds)` : "...";
+      statusLine.appendChild(document.createTextNode(seconds >= 3 ? ` (thinking for ${seconds} seconds)` : " ..."));
     }
-    const pausedNote = status?.state === "pausing"
-      ? ` Pausing: ${isInt(turnSeat) ? seatInfo(turnSeat).name + " finishes this turn first." : "the current turn finishes first."}`
-      : status?.state === "paused"
-        ? " Paused."
-        : status?.state === "stopped"
-          ? " Stopped. The host can go on."
-          : status?.state === "error"
-            ? " The game stopped with a problem. The host can go on."
-            : "";
-    statusLine.textContent = [round, who, thinking, pausedNote].filter(Boolean).join(" ") || "Loading the game...";
+    if (status?.state === "pausing") {
+      statusLine.appendChild(document.createTextNode(` Pausing: ${isInt(turnSeat) ? seatInfo(turnSeat).name + " finishes this turn first." : "the current turn finishes first."}`));
+    } else if (status?.state === "paused") {
+      statusLine.appendChild(document.createTextNode(" Paused."));
+    } else if (status?.state === "stopped") {
+      statusLine.appendChild(document.createTextNode(" Stopped. The host can go on."));
+    } else if (status?.state === "error") {
+      statusLine.appendChild(document.createTextNode(" The game stopped with a problem. The host can go on."));
+    }
     renderPause();
+    renderOptionsHost();
+    updateTitle();
   }
 
   function renderPause() {
@@ -324,16 +352,24 @@ export function show(container, params) {
       pauseWrap.append(
         el("button", { type: "button", class: "btn small",
           onclick: async () => { await hostCall(() => api.pause(id)); } }, "Pause"),
-        el("button", { type: "button", class: "btn small danger",
-          onclick: async () => {
-            if (await confirmDialog("Stop the game?", "The game stops and nobody works on it. You can go on later from the same screen.", "Stop", "Keep playing")) {
-              await hostCall(() => api.stop(id));
-            }
-          } }, "Stop"),
-        el("button", { type: "button", class: "btn small",
-          onclick: () => replaceSeat() }, "Replace a player"),
       );
     }
+  }
+
+  function renderOptionsHost() {
+    clear(optionsHostEl);
+    if (!isHost()) return;
+    if (["pausing", "paused", "stopped", "error"].includes(status?.state)) return;
+    optionsHostEl.append(
+      el("button", { type: "button", class: "btn small danger",
+        onclick: async () => {
+          if (await confirmDialog("Stop the game?", "The game stops and nobody works on it. You can go on later from the same screen.", "Stop", "Keep playing")) {
+            await hostCall(() => api.stop(id));
+          }
+        } }, "Stop"),
+      el("button", { type: "button", class: "btn small",
+        onclick: () => replaceSeat() }, "Replace a player"),
+    );
   }
 
   async function hostCall(fn) {
@@ -377,25 +413,38 @@ export function show(container, params) {
   function renderPlayers() {
     clear(playersEl);
     const list = el("ul", { class: "g-strip" });
+    const onTurn = turnSeatNow();
     for (const player of view?.players || []) {
       const info = seatInfo(player.seat);
       const lands = ownedLands(player.seat).length;
       const armies = ownedLands(player.seat).reduce((sum, territoryId) => sum + armiesOf(territoryId), 0);
-      const bits = [];
-      bits.push(`${info.mark} ${info.name}`);
-      if (player.seat === mySeat()) bits.push("(you)");
-      bits.push(`${lands} ${lands === 1 ? "land" : "lands"}, ${armies} ${armies === 1 ? "army" : "armies"}`);
-      if (info.kept || info.broken) bits.push(`pacts: ${info.kept} kept, ${info.broken} broken`);
+      const onTurnNow = info.alive && onTurn === player.seat;
+      const parts = info.name.split(/\s+/).filter(Boolean);
+      const shortName = parts.length > 1 && /^\d+$/.test(parts[1])
+        ? `${parts[0].charAt(0)} ${parts[1]}` : info.name;
+      const head = [
+        el("span", { class: "g-player-mark", "aria-hidden": "true" }, info.mark),
+        el("span", { class: "g-player-name" }, info.name),
+        el("span", { class: "g-player-short" }, shortName),
+      ];
+      if (player.seat === mySeat()) head.push(el("span", { class: "g-player-you" }, "(you)"));
+      if (onTurnNow) head.push(el("span", { class: "g-player-turn" }, "on turn"));
+      if (!info.alive) head.push(el("span", { class: "g-player-rank" }, `rank ${isInt(info.rank) ? info.rank : "?"}`));
+      const facts = [
+        el("span", { class: "g-player-lands" }, `${lands} ${lands === 1 ? "land" : "lands"}`),
+        el("span", { class: "g-player-armies" }, `${armies} ${armies === 1 ? "army" : "armies"}`),
+        el("span", { class: "g-player-pacts" }, `pacts: ${info.kept} kept, ${info.broken} broken`),
+      ];
       if (info.alive && info.idle > 0) {
-        bits.push(`idle for ${info.idle} ${info.idle === 1 ? "turn" : "turns"}`
-          + (isInt(info.nextLoss) ? `: the Black Death takes ${info.nextLoss} next` : ""));
+        facts.push(el("span", { class: "g-player-idle" }, `idle ${info.idle}${isInt(info.nextLoss) ? `, Black Death ${info.nextLoss} next` : ""}`));
       }
-      if (!info.alive) bits.push(`knocked out${isInt(info.rank) ? `, rank ${info.rank}` : ""}`);
-      else if (status?.state === "running" && turnSeatNow() === player.seat && player.seat !== mySeat()) bits.push("thinking...");
-      const row = el("li", { class: `g-player g-seat-${player.seat}${info.alive ? "" : " g-out"}`, "aria-label": bits.join(", ") },
-        ...bits.map((bit, index) => index === 0
-          ? el("span", { class: "g-player-id" }, bit)
-          : el("span", { class: "g-player-fact" }, bit)));
+      if (!info.alive) {
+        facts.push(el("span", { class: "g-player-out" }, "knocked out"));
+      }
+      const row = el("li", { class: `g-player g-seat-${player.seat}${info.alive ? "" : " g-out"}${onTurnNow ? " g-on-turn" : ""}`,
+        "aria-label": `${info.mark} ${info.name}${player.seat === mySeat() ? " (you)" : ""}, ${lands} lands, ${armies} armies, pacts ${info.kept} kept, ${info.broken} broken${info.alive ? "" : `, knocked out, rank ${isInt(info.rank) ? info.rank : "?"}`}` },
+        el("div", { class: "g-player-main" }, ...head),
+        el("div", { class: "g-player-facts" }, ...facts));
       list.appendChild(row);
     }
     playersEl.appendChild(list);
@@ -404,16 +453,85 @@ export function show(container, params) {
 
   function setLatest(text) {
     lastLine = text || "";
-    latestEl.textContent = lastLine;
+  }
+
+  function updateTitle() {
+    if (!view) return;
+    const waiting = waitingForMe().filter((entry) => entry?.kind === "reply" || entry?.kind === "answer");
+    if (waiting.length && onlyWaiting()) {
+      document.title = `(${waiting.length}) Your answer - Pactbreaker`;
+    } else if (isMyTurn()) {
+      document.title = "Your turn - Pactbreaker";
+    } else {
+      document.title = "Pactbreaker";
+    }
+  }
+
+  function stepsEl() {
+    const phase = phaseNow();
+    const index = { placement: 0, reinforce: 0, attack: 1, move: 2 }[phase] ?? -1;
+    const steps = ["Place", "Attack", "Move"];
+    return el("ol", { class: "g-steps", "aria-label": "Turn steps" },
+      ...steps.map((label, stepIndex) => el("li", {
+        class: `g-step${stepIndex === index ? " g-step--now" : ""}${stepIndex < index ? " g-step--done" : ""}`,
+        ...(stepIndex === index ? { "aria-current": "step" } : {}),
+      }, label)));
+  }
+
+  function eventSeat(entry) {
+    if (isInt(entry?.seat)) return entry.seat;
+    if (isInt(entry?.data?.from)) return entry.data.from;
+    if (isInt(entry?.data?.seat)) return entry.data.seat;
+    if (isInt(entry?.data?.by)) return entry.data.by;
+    return null;
+  }
+
+  function rebuildRecent(fresh) {
+    const events = Array.isArray(fresh?.events) ? fresh.events : [];
+    const lines = [];
+    for (const entry of [...events].reverse()) {
+      if (!entry || ["roll", "attack_started", "turn_ended", "dice_revealed", "dice_changed"].includes(entry.type)) continue;
+      const text = safe(() => boardDescribe(entry, board), "");
+      if (!text) continue;
+      lines.push({ no: isInt(entry.no) ? entry.no : null, seat: eventSeat(entry), text });
+      if (lines.length >= 4) break;
+    }
+    recentLines = lines;
   }
 
   function turnSignature() {
     return JSON.stringify([view?.phase, view?.turn, view?.winner, turnSeatNow(), phaseNow(), allowed(), waitingForMe(), due(),
       board?.owner, board?.armies, view?.pacts?.length, isHost(), view?.players?.map((player) => player.alive),
-      [...placing], placeSelected, placeHistory.length, attackFrom, attackTo, stopWhen, moveFrom, moveTo, moveArmies]);
+      [...placing], placeSelected, placeHistory, attackFrom, attackTo, stopWhen, moveFrom, moveTo, moveArmies,
+      recentLines.map((entry) => entry.text), view?.order]);
+  }
+
+  function turnShell(panel, title, sentence, actions, details) {
+    const top = el("div", { class: "g-turn-top" },
+      el("div", { class: "g-turn-left" }, stepsEl(), el("h2", { class: "g-turn-title" }, title), el("p", { class: "g-turn-sentence" }, sentence)),
+      el("div", { class: "g-turn-actions" }, ...actions));
+    panel.append(top);
+    if (details) panel.append(details);
+  }
+
+  function nextSeatAfter(seat) {
+    const order = Array.isArray(view?.order) && view.order.length ? view.order.filter(isInt)
+      : (view?.players || []).map((player) => player.seat).filter(isInt);
+    if (!order.length || !isInt(seat)) return null;
+    const alive = (player) => !view?.players?.find((entry) => entry.seat === player) || view.players.find((entry) => entry.seat === player).alive !== false;
+    for (let step = 1; step <= order.length; step += 1) {
+      const candidate = order[(order.indexOf(seat) + step) % order.length];
+      if (candidate !== seat && alive(candidate)) return candidate;
+    }
+    return null;
   }
 
   function renderTurn() {
+    const urgent = Boolean(view) && onlyWaiting();
+    turnEl.classList.toggle("g-turn-urgent", urgent);
+    turnEl.classList.toggle("g-turn--over", Boolean(view?.phase === "over"));
+    chatWrap.classList.toggle("g-chat-attention", urgent);
+    updateTitle();
     // a button must not vanish under the pointer when nothing has changed
     const signature = turnSignature();
     if (signature === shownTurn && turnEl.firstChild) return;
@@ -445,27 +563,29 @@ export function show(container, params) {
       const from = [...new Set(waiting.map((entry) => (view.events || []).find((known) => known.data?.id === entry.id
         && ["message", "offer"].includes(known.type))?.data?.from).filter(isInt))].map((other) => seatInfo(other).name);
       const who = from.length ? from.join(" and ") : "Someone";
-      turnEl.append(
-        el("h2", { class: "g-turn-title" }, answers ? `${who} made you an offer` : `${who} wrote to you`),
-        el("p", {}, `The game waits for your ${answers ? "answer" : "reply"}.`),
-        el("div", { class: "row" },
-          el("button", { type: "button", class: "btn primary", onclick: focusChat }, answers ? "Look at the offer" : "Read and reply")),
-      );
-      chatWrap.classList.add("g-chat-attention");
+      turnShell(turnEl,
+        answers ? `${who} made you an offer` : `${who} wrote to you`,
+        `The game waits for your ${answers ? "answer" : "reply"}.`,
+        [el("button", { type: "button", class: "btn primary g-main-btn", onclick: focusChat }, answers ? "Look at the offer" : "Read and reply")]);
       try { map?.select({ choices: new Set(), hint: null }); } catch { /* map may not be ready */ }
       return;
     }
-    chatWrap.classList.remove("g-chat-attention");
     if (!isMyTurn()) {
       const turnSeat = turnSeatNow();
-      const heading = turnSeat !== undefined && turnSeat !== null
-        ? `${seatInfo(turnSeat).name} is ${phaseLabel(phaseNow())}.`
-        : "Waiting...";
-      turnEl.append(
-        el("h2", { class: "g-turn-title" }, "Not your turn"),
-        el("p", {}, heading),
-        el("p", {}, isHost() ? "You are watching. Use Pause above to catch up." : "Watch the map. Talking opens on your own turn."),
-      );
+      const info = isInt(turnSeat) ? seatInfo(turnSeat) : null;
+      turnShell(turnEl,
+        isHost() ? "Watching" : "Not your turn",
+        info ? `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}.` : "Waiting...",
+        []);
+      if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
+        turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
+      }
+      if (recentLines.length) {
+        turnEl.append(el("ul", { class: "g-feed", "aria-label": "What happened last" },
+          ...recentLines.slice(0, 3).map((entry) => el("li", {
+            class: `g-feed-line${isInt(entry.seat) ? ` g-seat-${entry.seat}` : ""}`,
+          }, entry.text))));
+      }
       try { map?.select({ choices: new Set(), hint: null }); } catch { /* map may not be ready */ }
       return;
     }
@@ -477,8 +597,7 @@ export function show(container, params) {
     } else if (list.includes("move") || view.phase === "move") {
       renderMove(turnEl);
     } else {
-      turnEl.append(el("h2", { class: "g-turn-title" }, "Your turn"),
-        el("p", {}, "Watch the map and the talk window."));
+      turnShell(turnEl, "Your turn", "Watch the map and the talk window.", []);
     }
   }
 
@@ -489,65 +608,80 @@ export function show(container, params) {
     if (target) target.focus();
   }
 
+  function previewPlacing() {
+    if (!board) return;
+    if (!placing.size) {
+      try { map?.update(board, { animate: false }); } catch { /* map may not be ready */ }
+      return;
+    }
+    const preview = { ...board, owner: board.owner.slice(), armies: board.armies.slice(), reserved: board.reserved.slice() };
+    for (const [territoryId, count] of placing) {
+      if (isInt(preview.armies[territoryId])) preview.armies[territoryId] += count;
+    }
+    try { map?.update(preview, { animate: false }); } catch { /* map may not be ready */ }
+  }
+
   function renderPlacement(panel) {
     const total = due();
     const placed = [...placing.values()].reduce((sum, value) => sum + value, 0);
     const remaining = Math.max(0, total - placed);
-    panel.append(
-      el("h2", { class: "g-turn-title" }, `Place ${total} ${total === 1 ? "army" : "armies"}`),
-      el("p", {}, remaining > 0
-        ? `Place ${remaining} more ${remaining === 1 ? "army" : "armies"}: click your lands.`
-        : "All placed. Press Place armies."),
-    );
-    if (placeSelected !== null && isInt(placeSelected)) {
-      const count = placing.get(placeSelected) || 0;
-      panel.append(el("p", {}, `${landName(placeSelected)}: ${count} ${count === 1 ? "army" : "armies"} placed.`));
-      panel.append(el("div", { class: "row" },
-        el("button", { type: "button", class: "btn small", disabled: count === 0,
-          onclick: () => { placeSelected = null; renderTurn(); } }, "Choose another land"),
-        el("button", { type: "button", class: "btn small", onclick: () => adjustPlacement(placeSelected, -1) }, "−"),
-        el("button", { type: "button", class: "btn small", onclick: () => adjustPlacement(placeSelected, 1) }, "+"),
-        el("button", { type: "button", class: "btn small", disabled: remaining === 0,
-          onclick: () => { placing.set(placeSelected, (placing.get(placeSelected) || 0) + remaining); placeHistory.push(placeSelected); renderTurn(); } }, "Place them all here"),
-        el("button", { type: "button", class: "btn small", disabled: placeHistory.length === 0, onclick: undoPlacement }, "Undo"),
-      ));
-    } else {
-      panel.append(el("div", { class: "row" },
-        el("button", { type: "button", class: "btn small", disabled: placeHistory.length === 0, onclick: undoPlacement }, "Undo"),
-        el("p", { class: "g-hint" }, "Click one of your lands to add an army there."),
-      ));
-    }
-    panel.append(el("div", { class: "row" },
-      el("button", { type: "button", class: "btn primary", disabled: remaining > 0,
+    const sentence = remaining === 0
+      ? "All placed. Use Place armies to carry on."
+      : placeSelected !== null && isInt(placeSelected)
+        ? `${landName(placeSelected)} has ${placing.get(placeSelected) || 0} placed, with ${remaining} more to place. Click your lands to add more, or put the rest here.`
+        : `Click your lands to add armies, with ${remaining} more to place. Shift-click or press and hold adds 5.`;
+    turnShell(panel, `Place ${total} ${total === 1 ? "army" : "armies"}`, sentence, [
+      el("button", { type: "button", class: "btn small", disabled: placeSelected === null || remaining === 0,
+        onclick: () => {
+          placing.set(placeSelected, (placing.get(placeSelected) || 0) + remaining);
+          placeHistory.push({ territory: placeSelected, armies: remaining });
+          renderTurn();
+        } }, "Place them all here"),
+      el("button", { type: "button", class: "btn small", disabled: placeHistory.length === 0, onclick: undoPlacement }, "Undo"),
+      el("button", { type: "button", class: "btn small", disabled: placing.size === 0, onclick: startOverPlacement }, "Start over"),
+      el("button", { type: "button", class: "btn primary g-main-btn", disabled: remaining > 0,
         onclick: () => sendAction({ type: "place", placements: [...placing.entries()].map(([territory, armies]) => ({ territory, armies })) }) },
-        "Place armies")));
+        "Place armies"),
+    ]);
+    previewPlacing();
     try {
-      map?.select({ choices: new Set(ownedLands(mySeat())), hint: `Place ${remaining} more ${remaining === 1 ? "army" : "armies"}: click your lands.` });
+      map?.select({ choices: new Set(ownedLands(mySeat())), hint: null });
     } catch { /* map may not be ready */ }
   }
 
-  function adjustPlacement(territoryId, delta) {
-    if (delta < 0) {
-      const count = placing.get(territoryId) || 0;
-      if (count <= 0) return;
-      placing.set(territoryId, count - 1);
-      placeHistory = placeHistory.filter((entry) => entry !== territoryId || (count - 1) > 0 || true);
-      const index = placeHistory.lastIndexOf(territoryId);
-      if (index >= 0) placeHistory.splice(index, 1);
-    } else {
-      if (due() - [...placing.values()].reduce((sum, value) => sum + value, 0) <= 0) return;
-      placing.set(territoryId, (placing.get(territoryId) || 0) + 1);
-      placeHistory.push(territoryId);
-    }
+  function addPlacement(territoryId, amount) {
+    const left = due() - [...placing.values()].reduce((sum, value) => sum + value, 0);
+    const count = Math.max(0, Math.min(isInt(amount) ? amount : 1, left));
+    if (count <= 0) return;
+    placing.set(territoryId, (placing.get(territoryId) || 0) + count);
+    placeHistory.push({ territory: territoryId, armies: count });
+    placeSelected = territoryId;
     renderTurn();
   }
 
   function undoPlacement() {
-    const territoryId = placeHistory.pop();
-    if (territoryId === undefined) return;
-    const count = placing.get(territoryId) || 0;
-    if (count <= 1) placing.delete(territoryId);
-    else placing.set(territoryId, count - 1);
+    const entry = placeHistory.pop();
+    if (!entry) return;
+    const territoryId = isInt(entry) ? entry : entry.territory;
+    const count = isInt(entry) ? 1 : (isInt(entry.armies) ? entry.armies : 1);
+    const current = placing.get(territoryId) || 0;
+    if (current <= count) placing.delete(territoryId);
+    else placing.set(territoryId, current - count);
+    renderTurn();
+  }
+
+  function startOverPlacement() {
+    placing.clear();
+    placeHistory = [];
+    placeSelected = null;
+    renderTurn();
+  }
+
+  function cancelAttack() {
+    attackFrom = null;
+    attackTo = null;
+    stopWhen = 1;
+    oddsShown = null;
     renderTurn();
   }
 
@@ -557,43 +691,40 @@ export function show(container, params) {
     let text = "Click one of your lands, then a neighbour. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
-      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. Click a neighbour.`;
+      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. Click a neighbour to attack, or another of your lands to start there.`;
     }
     if (attackFrom !== null && attackTo !== null) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
-      text = `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army" : "armies"} defend ${landName(attackTo)}.`;
+      text = `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
     }
-    panel.append(el("h2", { class: "g-turn-title" }, heading), el("p", {}, text));
-    if (attackFrom !== null && attackTo !== null) {
-      const stopBox = el("div", { class: "row" },
-        el("button", { type: "button", class: "btn small", disabled: stopWhen <= 1,
-          onclick: () => { stopWhen -= 1; renderTurn(); } }, "−"),
-        el("span", {}, `Stop when ${stopWhen} ${stopWhen === 1 ? "army" : "armies"} are left`),
-        el("button", { type: "button", class: "btn small", disabled: stopWhen >= Math.max(1, armiesOf(attackFrom) - 1),
-          onclick: () => { stopWhen += 1; renderTurn(); } }, "+"));
-      panel.append(el("p", { class: "g-hint" }, "How many armies must stay behind?"), stopBox);
-      const oddsLine = el("p", { class: "g-odds", "aria-live": "polite" }, oddsShown || "Chance: working out...");
-      panel.append(oddsLine);
-      void refreshOdds(attackFrom, attackTo, stopWhen, oddsLine);
-      panel.append(el("div", { class: "row" },
-        el("button", { type: "button", class: "btn primary", onclick: doAttack }, "Attack"),
-        el("button", { type: "button", class: "btn", onclick: () => { attackFrom = null; attackTo = null; renderTurn(); } }, "Cancel"),
-      ));
-    }
-    panel.append(el("div", { class: "row" },
-      el("button", { type: "button", class: "btn", onclick: () => sendAction({ type: "end_attacks" }) }, "No more attacks"),
-      el("button", { type: "button", class: "btn", onclick: () => sendAction({ type: "end_turn" }) }, "End turn"),
-    ));
+    const stopControl = el("div", { class: "g-stop" },
+      el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen <= 1,
+        onclick: () => { stopWhen -= 1; renderTurn(); } }, "−"),
+      el("span", { class: "g-stop-label" }, `Stop when ${stopWhen === 1 ? "1 army is" : `${stopWhen} armies are`} left`),
+      el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen >= Math.max(1, armiesOf(attackFrom) - 1),
+        onclick: () => { stopWhen += 1; renderTurn(); } }, "+"));
+    const oddsLine = el("p", { class: "g-odds", "aria-live": "polite" },
+      attackFrom !== null && attackTo !== null ? (oddsShown || "Chance: working out...") : "Chance: pick a target to see the odds.");
+    const details = el("div", { class: "g-turn-details" }, stopControl, oddsLine,
+      el("p", { class: "g-stop-help" }, "The attack stops before the land drops below this many armies, so you keep at least this many behind."));
+    if (attackFrom !== null && attackTo !== null) void refreshOdds(attackFrom, attackTo, stopWhen, oddsLine);
+    const actions = [];
+    if (attackFrom !== null) actions.push(el("button", { type: "button", class: "btn small", onclick: cancelAttack }, "Cancel"));
+    actions.push(
+      el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_attacks" }) }, "No more attacks"),
+      el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_turn" }) }, "End turn"),
+      el("button", { type: "button", class: "btn primary g-main-btn", disabled: attackFrom === null || attackTo === null, onclick: doAttack }, "Attack"),
+    );
+    turnShell(panel, heading, text, actions, details);
     try {
       if (attackFrom === null) {
-        map?.select({ choices: new Set(ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1)),
-          hint: "Attack? Click one of your lands, then a neighbour." });
-      } else if (attackTo === null) {
-        map?.select({ from: attackFrom, choices: new Set(neighboursOf(attackFrom).filter((entry) => ownerOf(entry) !== mySeat())),
-          hint: `From ${landName(attackFrom)}: click a neighbour to attack.` });
+        map?.select({ choices: new Set(ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1)), hint: null });
       } else {
-        map?.select({ from: attackFrom, to: attackTo, choices: new Set(),
-          hint: `${landName(attackFrom)} attacks ${landName(attackTo)}.` });
+        const choices = new Set([
+          ...ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1),
+          ...neighboursOf(attackFrom).filter((entry) => ownerOf(entry) !== mySeat()),
+        ]);
+        map?.select({ from: attackFrom, to: attackTo ?? undefined, choices, hint: null });
       }
     } catch { /* map may not be ready */ }
   }
@@ -676,30 +807,30 @@ export function show(container, params) {
       heading = `${landName(moveFrom)} to ${landName(moveTo)}`;
       text = `Move ${moveArmies} ${moveArmies === 1 ? "army" : "armies"}.`;
     }
-    panel.append(el("h2", { class: "g-turn-title" }, heading), el("p", {}, text));
+    let details = null;
     if (moveFrom !== null && moveTo !== null) {
-      panel.append(el("div", { class: "row" },
+      details = el("div", { class: "g-turn-details" },
         el("button", { type: "button", class: "btn small", disabled: moveArmies <= 1,
           onclick: () => { moveArmies -= 1; renderTurn(); } }, "−"),
         el("span", {}, `${moveArmies} ${moveArmies === 1 ? "army" : "armies"}`),
         el("button", { type: "button", class: "btn small", disabled: moveArmies >= freeOf(moveFrom),
-          onclick: () => { moveArmies += 1; renderTurn(); } }, "+"),
-        el("button", { type: "button", class: "btn primary", onclick: () => sendAction({ type: "move", from: moveFrom, to: moveTo, armies: moveArmies }) }, "Move armies"),
-        el("button", { type: "button", class: "btn", onclick: () => { moveFrom = null; moveTo = null; renderTurn(); } }, "Cancel"),
-      ));
+          onclick: () => { moveArmies += 1; renderTurn(); } }, "+"));
     }
-    panel.append(el("div", { class: "row" },
-      el("button", { type: "button", class: "btn", onclick: () => sendAction({ type: "end_turn" }) }, "End turn")));
+    const actions = [];
+    if (moveFrom !== null) actions.push(el("button", { type: "button", class: "btn small", onclick: () => { moveFrom = null; moveTo = null; renderTurn(); } }, "Cancel"));
+    actions.push(
+      el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_turn" }) }, "End turn"),
+      el("button", { type: "button", class: "btn primary g-main-btn", disabled: moveFrom === null || moveTo === null,
+        onclick: () => sendAction({ type: "move", from: moveFrom, to: moveTo, armies: moveArmies }) }, "Move armies"),
+    );
+    turnShell(panel, heading, text, actions, details);
     try {
       if (moveFrom === null) {
-        map?.select({ choices: new Set(ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1)),
-          hint: "Move armies once, or end your turn." });
+        map?.select({ choices: new Set(ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1)), hint: null });
       } else if (moveTo === null) {
-        map?.select({ from: moveFrom, choices: new Set(reachableOwn(moveFrom)),
-          hint: `From ${landName(moveFrom)}: click another of your lands.` });
+        map?.select({ from: moveFrom, choices: new Set(reachableOwn(moveFrom)), hint: null });
       } else {
-        map?.select({ from: moveFrom, to: moveTo, choices: new Set(),
-          hint: `${landName(moveFrom)} to ${landName(moveTo)}.` });
+        map?.select({ from: moveFrom, to: moveTo, choices: new Set(), hint: null });
       }
     } catch { /* map may not be ready */ }
   }
@@ -740,8 +871,13 @@ export function show(container, params) {
         placeSelected = null;
       }
       if (action.type === "attack") {
-        attackFrom = null;
+        const conquered = [...returned].reverse().find((entry) => entry?.type === "conquered");
+        const won = conquered && isInt(conquered.data?.to) && ownerOf(conquered.data.to) === mySeat() && freeOf(conquered.data.to) >= 1
+          ? conquered.data.to : null;
+        attackFrom = won;
         attackTo = null;
+        stopWhen = 1;
+        oddsShown = null;
       }
       if (action.type === "move") {
         moveFrom = null;
@@ -784,7 +920,7 @@ export function show(container, params) {
           if (fresh?.territories?.[territoryId]?.owner === seat) kept.set(territoryId, count);
         }
         placing = kept;
-        placeHistory = placeHistory.filter((entry) => kept.has(entry));
+        placeHistory = placeHistory.filter((entry) => kept.has(isInt(entry) ? entry : entry?.territory));
         if (placeSelected !== null && !kept.has(placeSelected) && fresh?.territories?.[placeSelected]?.owner !== seat) {
           placeSelected = null;
         }
@@ -806,9 +942,14 @@ export function show(container, params) {
       moveFrom = null;
       moveTo = null;
     }
+    if (isInt(fresh?.turn_no) && fresh.turn_no !== prevTurnNo) {
+      prevTurnNo = fresh.turn_no;
+      endTurnAskedFor = null;
+    }
     view = fresh;
     status = fresh.status || status;
     board = boardFromView(fresh);
+    rebuildRecent(fresh);
     try { map?.update(board, { animate: false }); } catch { /* map may not be ready */ }
     feedChat(fresh);
     renderHeader();
@@ -921,6 +1062,12 @@ export function show(container, params) {
       const line = safe(() => boardDescribe(entry, board), "");
       if (line) setLatest(line);
     }
+    if (!["roll", "attack_started", "turn_ended", "dice_revealed", "dice_changed"].includes(entry.type)) {
+      const line = safe(() => boardDescribe(entry, board), "");
+      if (line && !recentLines.some((known) => isInt(entry.no) && known.no === entry.no)) {
+        recentLines = [{ no: isInt(entry.no) ? entry.no : null, seat: eventSeat(entry), text: line }, ...recentLines].slice(0, 4);
+      }
+    }
     try { tellChat(entry); chat?.setBoard(board); } catch (error) { console.error(error); }
     renderHeader();
     renderPlayers();
@@ -1027,16 +1174,15 @@ export function show(container, params) {
   }
 
   function onPick(territoryId) {
+    const amount = (pointerDownInfo?.shift || longPressPending) ? 5 : 1;
+    longPressPending = false;
+    pointerDownInfo = null;
     if (!isMyTurn() || busy) return;
     const seat = mySeat();
     if (onlyWaiting()) return;
     if (view.phase === "placement" || view.phase === "reinforce") {
       if (ownerOf(territoryId) !== seat) return;
-      if (due() - [...placing.values()].reduce((sum, value) => sum + value, 0) <= 0) return;
-      placing.set(territoryId, (placing.get(territoryId) || 0) + 1);
-      placeHistory.push(territoryId);
-      placeSelected = territoryId;
-      renderTurn();
+      addPlacement(territoryId, amount);
       return;
     }
     if (view.phase === "attack") {
@@ -1050,14 +1196,23 @@ export function show(container, params) {
         }
         return;
       }
-      if (attackTo === null) {
-        if (neighboursOf(attackFrom).includes(territoryId) && ownerOf(territoryId) !== seat) {
-          attackTo = territoryId;
-          stopWhen = 1;
-          oddsShown = null;
-          renderTurn();
-        }
+      if (territoryId === attackFrom) {
+        cancelAttack();
         return;
+      }
+      if (neighboursOf(attackFrom).includes(territoryId) && ownerOf(territoryId) !== seat) {
+        attackTo = territoryId;
+        stopWhen = 1;
+        oddsShown = null;
+        renderTurn();
+        return;
+      }
+      if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1) {
+        attackFrom = territoryId;
+        attackTo = null;
+        stopWhen = 1;
+        oddsShown = null;
+        renderTurn();
       }
       return;
     }
@@ -1102,11 +1257,52 @@ export function show(container, params) {
     }
   }
 
+  function cancelSelection() {
+    if (attackFrom !== null || attackTo !== null) { cancelAttack(); return; }
+    if (moveFrom !== null || moveTo !== null) { moveFrom = null; moveTo = null; renderTurn(); return; }
+    if (placeSelected !== null) { placeSelected = null; renderTurn(); }
+  }
+
+  function canStillAttack() {
+    const seat = mySeat();
+    if (seat === null) return false;
+    return ownedLands(seat).some((territoryId) => freeOf(territoryId) >= 1
+      && neighboursOf(territoryId).some((next) => ownerOf(next) !== seat));
+  }
+
+  async function endTurnKey() {
+    if (busy || !isMyTurn() || onlyWaiting()) return;
+    if (!["attack", "move"].includes(view.phase)) return;
+    if (!allowed().includes("end_turn")) return;
+    const turnKey = `${view?.turn_no ?? ""}:${view?.turn?.seat ?? ""}`;
+    if (view.phase === "attack" && canStillAttack() && endTurnAskedFor !== turnKey) {
+      endTurnAskedFor = turnKey;
+      const ok = await confirmDialog("End your turn now?",
+        "You could still attack with armies that are free. Ending now may count as idle. End your turn anyway?",
+        "End turn", "Keep playing");
+      if (!ok) return;
+    }
+    await sendAction({ type: "end_turn" });
+  }
+
   function onKeyDown(event) {
     if (destroyed) return;
+    if (document.querySelector("dialog[open]")) return;
     const target = event.target;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
     const key = String(event.key || "").toLowerCase();
+    if (event.key === "Escape") {
+      if (optionsOpen) { setOptionsOpen(false); return; }
+      cancelSelection();
+      return;
+    }
+    if (event.key === "Enter") {
+      if (target && (target.tagName === "BUTTON" || target.tagName === "A" || target.closest?.(".g-map"))) return;
+      const main = turnEl.querySelector(".g-main-btn");
+      if (main && !main.disabled) { event.preventDefault(); main.click(); }
+      return;
+    }
+    if (key === "e") { void endTurnKey(); return; }
     if (!["i", "l", "m"].includes(key)) return;
     heldKeys.add(key);
     if (heldKeys.has("i") && heldKeys.has("l") && heldKeys.has("m")) {
@@ -1179,6 +1375,26 @@ export function show(container, params) {
     } catch (error) {
       toast("The map could not be drawn.", "error");
     }
+    // Added after createMap, so the map's own pointerup (and its pick) runs first.
+    mapWrap.addEventListener("pointerdown", (event) => {
+      pointerDownInfo = { x: event.clientX, y: event.clientY, shift: Boolean(event.shiftKey), pointerId: event.pointerId };
+      longPressPending = false;
+      clearTimeout(longPressTimer);
+      longPressTimer = setTimeout(() => { longPressPending = true; }, 450);
+    });
+    mapWrap.addEventListener("pointermove", (event) => {
+      if (pointerDownInfo && Math.hypot(event.clientX - pointerDownInfo.x, event.clientY - pointerDownInfo.y) > 10) {
+        clearTimeout(longPressTimer);
+      }
+    });
+    const clearPress = () => { clearTimeout(longPressTimer); pointerDownInfo = null; longPressPending = false; };
+    mapWrap.addEventListener("pointerup", clearPress);
+    mapWrap.addEventListener("pointercancel", clearPress);
+    turnEl.addEventListener("click", (event) => {
+      if (event.target.closest("button, a, select, input, textarea")) return;
+      if (turnEl.classList.contains("g-turn-urgent") && window.matchMedia("(max-width: 640px)").matches) setPhoneTab("chat");
+    });
+    if (isInt(view?.turn_no)) prevTurnNo = view.turn_no;
     renderHeader();
     renderPlayers();
     renderTurn();
@@ -1205,6 +1421,8 @@ export function show(container, params) {
       try { map?.destroy(); } catch { /* already destroyed */ }
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keyup", onKeyUp);
+      clearTimeout(longPressTimer);
+      document.title = "Pactbreaker";
       queue = [];
     },
   };
