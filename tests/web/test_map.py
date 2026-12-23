@@ -374,6 +374,140 @@ def test_odd_inputs_do_not_throw(open_map):
     assert errors == []
 
 
+OVERLAP_JS = """() => {
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; };
+  const regions = [...document.querySelectorAll('text.pb-region-label')].map((el) => ({el, r: visible(el)})).filter((x) => x.r);
+  const lands = [...document.querySelectorAll('.pb-land text')].map((el) => ({el, r: visible(el)})).filter((x) => x.r);
+  const overlaps = [];
+  for (const a of regions) for (const b of lands) {
+    if (a.r.left < b.r.right && a.r.right > b.r.left && a.r.top < b.r.bottom && a.r.bottom > b.r.top) {
+      overlaps.push([a.el.textContent, b.el.textContent, b.el.getAttribute('class')]);
+    }
+  }
+  return {regions: regions.length, lands: lands.length, overlaps};
+}"""
+
+def _font_sizes(page):
+    return page.evaluate("""() => {
+      const svg = document.querySelector('svg.pb-map-svg');
+      const vb = svg.viewBox.baseVal;
+      const sr = svg.getBoundingClientRect();
+      const scale = Math.min(sr.width / vb.width, sr.height / vb.height) * Number(document.querySelector('.pb-map').dataset.zoom);
+      const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const sizes = (sel) => [...document.querySelectorAll(sel)].filter(vis).map((el) => parseFloat(getComputedStyle(el).fontSize) * scale);
+      const army = sizes('.pb-land-army');
+      const names = sizes('.pb-land-name, .pb-land-owner, .pb-region-label');
+      return {army_min: army.length ? Math.min(...army) : None, name_min: names.length ? Math.min(...names) : None, army_count: army.length, name_count: names.length};
+    }""")
+
+
+def test_region_labels_do_not_overlap_land_labels_on_40_worlds(open_map):
+    import time
+
+    started = time.monotonic()
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    worlds = []
+    for i in range(40):
+        n = [12, 18, 24, 36, 48, 60][i % 6]
+        shape = ["continent", "islands", "ring", "two_fronts"][i % 4]
+        w = make_world(n, shape=shape, seed=100 + i)
+        worlds.append((w, board_for(w)))
+    for viewport in ((1280, 800), (390, 844)):
+        page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
+        for w, b in worlds:
+            page.evaluate("(args) => window.__make(args.world, 'grid', args.board)", {"world": w, "board": b})
+            result = page.evaluate(OVERLAP_JS)
+            assert result["overlaps"] == [], (viewport, result)
+            if viewport[0] == 1280:
+                assert result["regions"] >= 1
+    assert time.monotonic() - started < 15
+    assert errors == []
+
+
+def test_region_labels_stay_clear_after_hover_and_select(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    page.locator('g.pb-land[data-id="1"]').hover()
+    assert page.evaluate(OVERLAP_JS)["overlaps"] == []
+    page.evaluate("window.__map.select({from: 1, to: 2})")
+    assert page.evaluate(OVERLAP_JS)["overlaps"] == []
+    assert errors == []
+
+
+@pytest.mark.parametrize("viewport", [(1280, 800), (390, 844)])
+def test_army_and_name_sizes_follow_the_screen(open_map, viewport):
+    world = make_world(60, shape="ring", seed=33)
+    page, errors = open_map(world, board_for(world), viewport=viewport)
+    result = _font_sizes(page)
+    assert result["army_count"] == 60
+    assert result["army_min"] >= 12 - 0.01
+    if result["name_count"]:
+        assert result["name_min"] >= 10 - 0.01
+    assert errors == []
+
+
+def test_owner_hidden_until_hover_or_chosen_and_names_trimmed_on_phone(open_map):
+    world = make_world(60, shape="ring", seed=33)
+    page, errors = open_map(world, board_for(world), viewport=(390, 844))
+    visible_owners = page.evaluate("() => [...document.querySelectorAll('.pb-land-owner')].filter((el) => getComputedStyle(el).display !== 'none').length")
+    assert visible_owners == 0
+    visible_names = page.evaluate("() => [...document.querySelectorAll('.pb-land-name')].filter((el) => getComputedStyle(el).display !== 'none').length")
+    assert visible_names < len(world["territories"])
+    a, b = world["edges"][0]
+    neighbours = {b} | {x for edge in world["edges"] if a in edge for x in edge if x != a}
+    page.evaluate("(id) => window.__map.select({from: id})", a)
+    shown_names = page.evaluate("() => [...document.querySelectorAll('.pb-land-name')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => Number(el.closest('g.pb-land').dataset.id))")
+    shown_owners = page.evaluate("() => [...document.querySelectorAll('.pb-land-owner')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => Number(el.closest('g.pb-land').dataset.id))")
+    assert a in shown_names and neighbours <= set(shown_names)
+    assert shown_owners == [a]
+    assert errors == []
+
+
+def test_wheel_zoom_capped_at_four_and_whole_map_button(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    assert page.locator(".pb-whole-map").is_hidden()
+    assert page.evaluate("() => getComputedStyle(document.querySelector('.pb-map')).touchAction") == "pan-y"
+    page.mouse.move(640, 360)
+    for _ in range(8):
+        page.mouse.wheel(0, -600)
+    page.wait_for_function("Number(document.querySelector('.pb-map').dataset.zoom) >= 3.9")
+    assert float(page.locator(".pb-map").get_attribute("data-zoom")) <= 4.001
+    assert page.evaluate("() => getComputedStyle(document.querySelector('.pb-map')).touchAction") == "none"
+    assert page.locator(".pb-whole-map").is_visible()
+    page.locator(".pb-whole-map").click()
+    page.wait_for_function("document.querySelector('.pb-map').dataset.zoom === '1'")
+    assert page.locator(".pb-whole-map").is_hidden()
+    assert errors == []
+
+
+def test_drag_does_not_pick_a_land(open_map):
+    world, board = small_world_board()
+    page, errors = open_map(world, board)
+    rect = page.locator('g.pb-land[data-id="1"]').bounding_box()
+    x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 30, y + 20, steps=5)
+    page.mouse.up()
+    assert page.evaluate("window.__picks") == []
+    assert errors == []
+
+
+def test_screenshots_all_themes_at_three_sizes(open_map, tmp_path):
+    world = make_world(24, shape="islands", seed=22)
+    page, errors = open_map(world, board_for(world), viewport=(1280, 800))
+    for viewport in ((1280, 800), (820, 1180), (390, 844)):
+        page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
+        for theme in ("grid", "space", "medieval", "plain", "light"):
+            page.evaluate("(args) => window.__make(args.world, args.theme, args.board)", {"world": world, "theme": theme, "board": board_for(world)})
+            page.wait_for_timeout(50)
+            assert page.locator("g.pb-land").count() == len(world["territories"])
+            page.screenshot(path=str(tmp_path / f"24-islands-{theme}-{viewport[0]}x{viewport[1]}.png"))
+    assert errors == []
+
+
 def test_shipped_js_uses_no_innerhtml_or_cdn():
     for name in ("map.js", "themes.js"):
         text = (WEB / "js" / name).read_text()

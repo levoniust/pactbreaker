@@ -5,7 +5,7 @@ import { loadCss } from "./ui.js";
 export { MARKS };
 
 export const MIN_ZOOM = 1;
-export const MAX_ZOOM = 8;
+export const MAX_ZOOM = 4;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PIP_GRID = { 1: [[0, 0]], 2: [[-0.55, -0.55], [0.55, 0.55]], 3: [[-0.55, -0.55], [0, 0], [0.55, 0.55]], 4: [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]], 5: [[-0.55, -0.55], [0.55, -0.55], [0, 0], [-0.55, 0.55], [0.55, 0.55]], 6: [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0], [0.55, 0], [-0.55, 0.55], [0.55, 0.55]] };
@@ -115,6 +115,26 @@ function pointInPolygon(x, y, polygon) {
     if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
+}
+
+function convexHull(points) {
+  const pts = [...new Map(points.map((p) => [p[0] + "," + p[1], p])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = pts.length - 1; i >= 0; i -= 1) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
 }
 
 export function pipPositions(value) {
@@ -266,6 +286,13 @@ export function createMap(container, worldInput, themeInput) {
   let attackToken = 0;
   let pendingAttackResolve = null;
   let resizeObserver = null;
+  let hoveredId = null;
+  let focusedId = null;
+  let hoverClearTimer = null;
+  let lastTap = null;
+  const lastState = new Map();
+  const regionMode = new Map();
+  const landMeta = new Map();
 
   container.classList.add("pb-map");
   container.classList.add("pb-theme-" + theme.id);
@@ -277,6 +304,13 @@ export function createMap(container, worldInput, themeInput) {
   status.setAttribute("aria-live", "polite");
   status.hidden = true;
   container.appendChild(status);
+
+  const wholeMapButton = document.createElement("button");
+  wholeMapButton.type = "button";
+  wholeMapButton.className = "pb-whole-map";
+  wholeMapButton.textContent = "Whole map";
+  wholeMapButton.style.display = "none";
+  container.appendChild(wholeMapButton);
 
   const pointsX = world.territories.flatMap((t) => t.polygon.map((p) => p[0]));
   const pointsY = world.territories.flatMap((t) => t.polygon.map((p) => p[1]));
@@ -361,6 +395,15 @@ export function createMap(container, worldInput, themeInput) {
     const reservedText = svgEl("text", { class: "pb-land-reserved", x: centre.x, y: centre.y + 48 }, "");
     group.append(hit, glow, shape, inner, nameText, armyText, ownerText, reservedText);
     group.addEventListener("keydown", (event) => onLandKey(event, territory.id));
+    group.addEventListener("pointerenter", () => setHover(territory.id));
+    group.addEventListener("pointerleave", () => { if (hoveredId === territory.id) setHover(null); });
+    group.addEventListener("focus", () => setFocus(territory.id));
+    group.addEventListener("blur", () => { if (focusedId === territory.id) setFocus(null); });
+    const xs = territory.polygon.map((p) => p[0]);
+    const ys = territory.polygon.map((p) => p[1]);
+    const nearest = world.territories.filter((o) => o.id !== territory.id)
+      .reduce((best, o) => Math.min(best, Math.hypot(o.x - territory.x, o.y - territory.y)), Infinity);
+    landMeta.set(territory.id, { width: Math.max(1, Math.max(...xs) - Math.min(...xs)), height: Math.max(1, Math.max(...ys) - Math.min(...ys)), nearest: Number.isFinite(nearest) ? nearest : 1000 });
     landsLayer.appendChild(group);
     landById.set(territory.id, { group, hit, glow, shape, inner, nameText, armyText, ownerText, reservedText, territory });
   }
@@ -386,18 +429,9 @@ export function createMap(container, worldInput, themeInput) {
     if (!members.length) continue;
     const cx = members.reduce((sum, t) => sum + t.x, 0) / members.length;
     const cy = members.reduce((sum, t) => sum + t.y, 0) / members.length;
-    // where the name is farthest from every number, near the middle of its region
-    let spot = { x: cx, y: cy - 34, free: -Infinity };
-    for (const t of members) {
-      for (const [dx, dy] of [[0, -34], [0, 34], [0, -46], [0, 46], [(cx - t.x) / 2, (cy - t.y) / 2 - 20], [(cx - t.x) / 2, (cy - t.y) / 2 + 20]]) {
-        const [x, y] = [t.x + dx, t.y + dy];
-        const nearest = Math.min(...world.territories.map((o) => Math.hypot((o.x - x) / 2.4, o.y - y)));
-        const free = Math.min(nearest, 26) - Math.hypot(x - cx, y - cy) / 12;
-        if (free > spot.free) spot = { x, y, free };
-      }
-    }
-    const label = svgEl("text", { class: "pb-region-label", x: spot.x, y: spot.y, "data-region": region.id },
+    const label = svgEl("text", { class: "pb-region-label", x: cx, y: cy, "data-region": region.id },
       region.name + (region.bonus ? " +" + region.bonus : ""));
+    label.style.display = "none";
     regionLabelLayer.appendChild(label);
     regionLabelById.set(region.id, label);
   }
@@ -513,6 +547,265 @@ export function createMap(container, worldInput, themeInput) {
     return { x: (point.x - view.tx) / view.k, y: (point.y - view.ty) / view.k };
   }
 
+  function fontSizes() {
+    const eff = Math.max(0.05, (screenScale() || 1) * view.k);
+    return {
+      army: clamp(12 / eff, 20, 64),
+      name: clamp(10 / eff, 13, 48),
+      owner: clamp(10 / eff, 12, 48),
+      reserved: clamp(10 / eff, 11, 40),
+      region: clamp(10 / eff, 16, 48),
+    };
+  }
+
+  function updateLabelLayout() {
+    const sizes = fontSizes();
+    for (const entry of landById.values()) {
+      const cy = entry.territory.y;
+      const armyY = cy + sizes.army * 0.35;
+      const nameY = armyY - sizes.army * 0.9 - sizes.name * 0.35 - Math.max(2, sizes.army * 0.12);
+      const ownerY = armyY + sizes.army * 0.25 + sizes.owner * 0.75 + Math.max(2, sizes.army * 0.12);
+      const reservedY = ownerY + sizes.owner * 0.25 + sizes.reserved * 0.75 + Math.max(2, sizes.reserved * 0.12);
+      const set = (node, size, y) => {
+        node.style.fontSize = size + "px";
+        node.style.strokeWidth = String(Math.max(3, size * 0.15));
+        node.setAttribute("x", String(entry.territory.x));
+        node.setAttribute("y", String(y));
+      };
+      set(entry.nameText, sizes.name, nameY);
+      set(entry.armyText, sizes.army, armyY);
+      set(entry.ownerText, sizes.owner, ownerY);
+      set(entry.reservedText, sizes.reserved, reservedY);
+    }
+    for (const label of regionLabelById.values()) {
+      label.style.fontSize = sizes.region + "px";
+      label.style.strokeWidth = String(Math.max(3, sizes.region * 0.16));
+    }
+    return sizes;
+  }
+
+  function chosenIds() {
+    return [selection.from, selection.to].filter((id) => Number.isInteger(id));
+  }
+
+  function isNameFitting(entry) {
+    const meta = landMeta.get(entry.territory.id);
+    if (!meta) return false;
+    const sizes = fontSizes();
+    const width = entry.territory.name.length * 0.68 * sizes.name;
+    return width <= meta.nearest * 0.92 && sizes.name <= meta.width * 0.38 && sizes.name <= meta.height * 0.55;
+  }
+
+  function isNameVisible(entry) {
+    const id = entry.territory.id;
+    if (hoveredId === id || focusedId === id || chosenIds().includes(id)) return true;
+    for (const chosen of chosenIds()) {
+      if ((neighbours.get(chosen) || []).includes(id)) return true;
+    }
+    return isNameFitting(entry);
+  }
+
+  function isOwnerVisible(entry) {
+    const id = entry.territory.id;
+    return hoveredId === id || focusedId === id || chosenIds().includes(id);
+  }
+
+  function refreshLandLabels() {
+    for (const entry of landById.values()) {
+      entry.nameText.style.display = isNameVisible(entry) ? "block" : "none";
+      entry.ownerText.style.display = isOwnerVisible(entry) ? "block" : "none";
+      entry.armyText.style.display = "";
+      entry.reservedText.style.display = (entry.reservedText.textContent || "").trim() ? "block" : "none";
+    }
+  }
+
+  function textBox(x, baseline, fontSize, length) {
+    const halfW = (length * 0.68 * fontSize) / 2 + fontSize * 0.25 + 3;
+    return { x1: x - halfW, x2: x + halfW, y1: baseline - fontSize * 0.98, y2: baseline + fontSize * 0.45 };
+  }
+
+  function boxesOverlap(a, b) {
+    return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+  }
+
+  function landLabelBoxes(sizes) {
+    const boxes = [];
+    for (const entry of landById.values()) {
+      const x = entry.territory.x;
+      const yOf = (node) => parseFloat(node.getAttribute("y")) || 0;
+      if ((entry.armyText.textContent || "").trim()) boxes.push(textBox(x, yOf(entry.armyText), sizes.army, entry.armyText.textContent.length));
+      if (entry.nameText.style.display !== "none" && isNameVisible(entry)) boxes.push(textBox(x, yOf(entry.nameText), sizes.name, entry.territory.name.length));
+      if (isOwnerVisible(entry)) {
+        const state = lastState.get(entry.territory.id);
+        boxes.push(textBox(x, yOf(entry.ownerText), sizes.owner, seatName(state ? state.owner : null).length));
+      }
+      if ((entry.reservedText.textContent || "").trim()) boxes.push(textBox(x, yOf(entry.reservedText), sizes.reserved, entry.reservedText.textContent.length));
+    }
+    return boxes;
+  }
+
+  function regionCandidates(members, cx, cy, sizes) {
+    const seen = new Set();
+    const out = [];
+    const add = (x, y) => {
+      const key = Math.round(x) + "," + Math.round(y);
+      if (seen.has(key) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      seen.add(key);
+      out.push({ x, y });
+    };
+    const stepX = Math.max(18, sizes.region * 0.9);
+    const stepY = Math.max(16, sizes.region * 0.85);
+    for (let i = -1; i <= 1; i += 1) for (let j = -1.5; j <= 1.51; j += 0.5) add(cx + i * stepX, cy + j * stepY);
+    const d1 = Math.max(24, sizes.army * 1.1);
+    const d2 = Math.max(44, sizes.army * 1.8 + sizes.name * 0.8);
+    const d3 = Math.max(64, (sizes.army + sizes.name + sizes.owner) * 1.2);
+    for (const t of members) {
+      for (const d of [d1, d2, d3]) {
+        add(t.x, t.y - d); add(t.x, t.y + d); add(t.x - d, t.y); add(t.x + d, t.y);
+        add(t.x - d1, t.y - d1); add(t.x + d1, t.y - d1); add(t.x - d1, t.y + d1); add(t.x + d1, t.y + d1);
+      }
+      add((t.x + cx) / 2, (t.y + cy) / 2 - sizes.region * 0.8);
+      add((t.x + cx) / 2, (t.y + cy) / 2 + sizes.region * 0.8);
+    }
+    const pairs = [];
+    if (members.length <= 10) {
+      for (let i = 0; i < members.length; i += 1) for (let j = i + 1; j < members.length; j += 1) pairs.push([members[i], members[j]]);
+    } else {
+      for (const t of members) {
+        const near = [...members].filter((o) => o !== t).sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y)).slice(0, 2);
+        for (const o of near) pairs.push([t, o]);
+      }
+    }
+    for (const [a, b] of pairs) {
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      add(mx, my);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      for (const off of [-stepY, stepY]) add(mx + (-dy / len) * off, my + (dx / len) * off);
+    }
+    return out;
+  }
+
+  function edgeCandidates(members, cx, cy, sizes) {
+    const points = members.flatMap((t) => t.polygon);
+    const hull = convexHull(points);
+    if (hull.length < 2) return [];
+    const seen = new Set();
+    const out = [];
+    const add = (x, y) => {
+      const key = Math.round(x) + "," + Math.round(y);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ x, y });
+    };
+    for (let i = 0; i < hull.length; i += 1) {
+      const a = hull[i];
+      const b = hull[(i + 1) % hull.length];
+      const mx = (a[0] + b[0]) / 2;
+      const my = (a[1] + b[1]) / 2;
+      let nx = -(b[1] - a[1]);
+      let ny = b[0] - a[0];
+      const len = Math.hypot(nx, ny) || 1;
+      nx /= len; ny /= len;
+      if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }
+      add(mx, my);
+      for (const d of [sizes.region * 0.55, -sizes.region * 0.55, sizes.region * 1.1, -sizes.region * 1.1]) add(mx + nx * d, my + ny * d);
+      for (const [vx, vy] of [a, b]) add(vx + nx * sizes.region * 0.6, vy + ny * sizes.region * 0.6);
+    }
+    return out;
+  }
+
+  function refreshRegionVisibility() {
+    for (const [regionId, label] of regionLabelById) {
+      if (regionMode.get(regionId) !== "hover") {
+        label.style.display = "";
+        continue;
+      }
+      const hoverRegion = hoveredId !== null ? territoryById.get(hoveredId)?.region : undefined;
+      const focusRegion = focusedId !== null ? territoryById.get(focusedId)?.region : undefined;
+      label.style.display = hoverRegion === regionId || focusRegion === regionId ? "" : "none";
+    }
+  }
+
+  function placeRegionLabels() {
+    if (!regionLabelById.size) return;
+    const sizes = updateLabelLayout();
+    const obstacles = landLabelBoxes(sizes);
+    const placed = [];
+    for (const region of world.regions) {
+      const label = regionLabelById.get(region.id);
+      if (!label) continue;
+      const members = world.territories.filter((t) => t.region === region.id);
+      if (!members.length) continue;
+      const cx = members.reduce((sum, t) => sum + t.x, 0) / members.length;
+      const cy = members.reduce((sum, t) => sum + t.y, 0) / members.length;
+      const length = label.textContent.length;
+      const boxFor = (point) => textBox(point.x, point.y, sizes.region, length);
+      const inView = (box) => box.x1 >= vb.x - 2 && box.x2 <= vb.x + vb.width + 2 && box.y1 >= vb.y - 2 && box.y2 <= vb.y + vb.height + 2;
+      const freeOf = (box, extra) => [...obstacles, ...placed, ...(extra || [])].every((o) => !boxesOverlap(box, o));
+      const insideMember = (point) => members.some((t) => pointInPolygon(point.x, point.y, t.polygon));
+      let chosen = null;
+      let mode = "always";
+      for (const point of regionCandidates(members, cx, cy, sizes)) {
+        const box = boxFor(point);
+        if (!inView(box) || !freeOf(box)) continue;
+        const score = Math.hypot(point.x - cx, point.y - cy) + (insideMember(point) ? 0 : 18);
+        if (!chosen || score < chosen.score) chosen = { point, score };
+      }
+      if (!chosen) {
+        for (const point of edgeCandidates(members, cx, cy, sizes)) {
+          const box = boxFor(point);
+          if (!inView(box) || !freeOf(box)) continue;
+          const score = Math.hypot(point.x - cx, point.y - cy);
+          if (!chosen || score < chosen.score) chosen = { point, score };
+        }
+      }
+      if (chosen) {
+        label.setAttribute("x", String(chosen.point.x));
+        label.setAttribute("y", String(chosen.point.y));
+        regionMode.set(region.id, "always");
+        placed.push(boxFor(chosen.point));
+      } else {
+        let best = { x: cx, y: cy, score: Infinity };
+        for (const point of regionCandidates(members, cx, cy, sizes)) {
+          const box = boxFor(point);
+          let bad = 0;
+          for (const o of obstacles) if (boxesOverlap(box, o)) bad += 1;
+          const score = bad * 1000 + Math.hypot(point.x - cx, point.y - cy) * 0.1 + (insideMember(point) ? 0 : 8);
+          if (score < best.score) best = { x: point.x, y: point.y, score };
+        }
+        label.setAttribute("x", String(best.x));
+        label.setAttribute("y", String(best.y));
+        regionMode.set(region.id, "hover");
+      }
+    }
+    refreshRegionVisibility();
+  }
+
+  function setHover(id) {
+    if (hoveredId === id) return;
+    if (hoverClearTimer) { clearTimeout(hoverClearTimer); hoverClearTimer = null; }
+    hoveredId = id;
+    refreshLandLabels();
+    placeRegionLabels();
+  }
+
+  function setFocus(id) {
+    if (focusedId === id) return;
+    focusedId = id;
+    refreshLandLabels();
+    placeRegionLabels();
+  }
+
+  function territoryAt(worldPoint) {
+    for (const territory of world.territories) {
+      if (pointInPolygon(worldPoint.x, worldPoint.y, territory.polygon)) return territory.id;
+    }
+    return null;
+  }
+
   function applyTransform() {
     svg.setAttribute("transform", "");
     landsLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
@@ -525,11 +818,16 @@ export function createMap(container, worldInput, themeInput) {
     container.dataset.zoom = String(view.k);
     container.classList.toggle("pb-zoomed", view.k >= 1.2);
     container.classList.toggle("pb-zoomed-names", view.k >= 1.5);
-    const showRegions = view.k >= 1.15 || world.territories.length <= 24;
-    for (const label of regionLabelById.values()) label.style.display = showRegions ? "" : "none";
+    const touchAction = view.k > 1.001 ? "none" : "pan-y";
+    container.style.touchAction = touchAction;
+    svg.style.touchAction = touchAction;
+    wholeMapButton.style.display = view.k > 1.001 ? "" : "none";
     const scale = screenScale() || 1;
     const hitRadius = Math.max(6, 14 / (scale * view.k));
     for (const entry of landById.values()) entry.hit.setAttribute("r", String(hitRadius));
+    updateLabelLayout();
+    refreshLandLabels();
+    placeRegionLabels();
   }
 
   function zoomAt(clientX, clientY, factor) {
@@ -552,6 +850,7 @@ export function createMap(container, worldInput, themeInput) {
     view = { k: 1, tx: 0, ty: 0 };
     applyTransform();
   }
+  wholeMapButton.addEventListener("click", () => resetView());
 
   function applySelection() {
     for (const entry of landById.values()) {
@@ -560,6 +859,8 @@ export function createMap(container, worldInput, themeInput) {
       entry.group.classList.toggle("pb-pickable", selection.choices.has(entry.territory.id));
       entry.group.classList.toggle("pb-hint", Number.isInteger(selection.hint) && entry.territory.id === selection.hint);
     }
+    refreshLandLabels();
+    placeRegionLabels();
   }
 
   function render(board) {
@@ -589,7 +890,8 @@ export function createMap(container, worldInput, themeInput) {
       entry.ownerText.textContent = seatName(owner);
       entry.ownerText.setAttribute("fill", owner === null ? theme.css["--dim"] || "#7fb6cc" : colour);
       entry.reservedText.textContent = reserved > 0 ? reserved + " kept" : "";
-      entry.reservedText.style.display = reserved > 0 ? "" : "none";
+      entry.reservedText.style.display = reserved > 0 ? "block" : "none";
+      lastState.set(territory.id, { owner, armies, reserved });
       const parts = [territory.name, seatName(owner), armies + " " + armyWord(armies)];
       if (reserved > 0) parts.push(reserved + " reserved");
       entry.group.setAttribute("aria-label", parts.join(", "));
@@ -708,7 +1010,11 @@ export function createMap(container, worldInput, themeInput) {
     } catch {}
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size === 1) {
-      drag = { x: event.clientX, y: event.clientY, tx: view.tx, ty: view.ty, moved: false };
+      drag = { x: event.clientX, y: event.clientY, tx: view.tx, ty: view.ty, moved: false, pan: event.pointerType !== "touch" || view.k > 1.001 };
+      if (event.pointerType === "touch") {
+        const id = territoryAt(viewBoxToWorld(screenToViewBox(event.clientX, event.clientY)));
+        if (id !== null) setHover(id);
+      }
     } else if (pointers.size === 2) {
       const points = [...pointers.values()];
       const mid = { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 };
@@ -736,7 +1042,7 @@ export function createMap(container, worldInput, themeInput) {
       const dx = event.clientX - drag.x;
       const dy = event.clientY - drag.y;
       if (Math.hypot(dx, dy) > 5) drag.moved = true;
-      if (drag.moved) {
+      if (drag.moved && drag.pan) {
         view.tx = drag.tx + dx / scale;
         view.ty = drag.ty + dy / scale;
         applyTransform();
@@ -746,11 +1052,22 @@ export function createMap(container, worldInput, themeInput) {
 
   function endPointer(event) {
     const wasDragging = drag && drag.moved;
+    const wasTouch = event.pointerType === "touch";
     pointers.delete(event.pointerId);
     if (pointers.size < 2) pinch = null;
     if (drag && !wasDragging && pointers.size === 0 && event.type === "pointerup") {
-      const worldPoint = viewBoxToWorld(screenToViewBox(event.clientX, event.clientY));
-      pick(hitTest(worldPoint));
+      if (view.k > 1.001 && lastTap && Date.now() - lastTap.time < 350 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 40) {
+        lastTap = null;
+        resetView();
+      } else {
+        lastTap = { time: Date.now(), x: event.clientX, y: event.clientY };
+        const worldPoint = viewBoxToWorld(screenToViewBox(event.clientX, event.clientY));
+        pick(hitTest(worldPoint));
+      }
+    }
+    if (wasTouch && pointers.size === 0) {
+      if (hoverClearTimer) clearTimeout(hoverClearTimer);
+      hoverClearTimer = setTimeout(() => { hoverClearTimer = null; setHover(null); }, 2500);
     }
     if (pointers.size === 0) drag = null;
   }
@@ -765,9 +1082,10 @@ export function createMap(container, worldInput, themeInput) {
 
   svg.addEventListener("dblclick", (event) => {
     event.preventDefault();
-    // on a land it is two quick picks, for example two armies: the view must not jump then
-    if (hitTest(viewBoxToWorld(screenToViewBox(event.clientX, event.clientY))) === null) resetView();
+    // at 1x a double click on a land is two quick picks; zoomed in, it comes back to the whole map
+    if (view.k > 1.001 || hitTest(viewBoxToWorld(screenToViewBox(event.clientX, event.clientY))) === null) resetView();
   });
+  svg.addEventListener("pointerleave", () => { if (hoveredId !== null && pointers.size === 0) setHover(null); });
 
   svg.addEventListener("keydown", (event) => {
     if (event.target !== svg) return;
@@ -937,7 +1255,7 @@ export function createMap(container, worldInput, themeInput) {
     }
     const width = Math.max(1, maxX - minX);
     const height = Math.max(1, maxY - minY);
-    const k = clamp(Math.min((vb.width - 48) / width, (vb.height - 48) / height), MIN_ZOOM, 6);
+    const k = clamp(Math.min((vb.width - 48) / width, (vb.height - 48) / height), MIN_ZOOM, MAX_ZOOM);
     view.k = k;
     view.tx = vb.x + vb.width / 2 - k * ((minX + maxX) / 2);
     view.ty = vb.y + vb.height / 2 - k * ((minY + maxY) / 2);
@@ -982,9 +1300,11 @@ export function createMap(container, worldInput, themeInput) {
     destroyed = true;
     cancelAttack();
     cancelTimers(timers);
+    if (hoverClearTimer) { clearTimeout(hoverClearTimer); hoverClearTimer = null; }
     resizeObserver?.disconnect();
     pickHandlers.length = 0;
     if (status.parentNode) status.parentNode.removeChild(status);
+    if (wholeMapButton.parentNode) wholeMapButton.parentNode.removeChild(wholeMapButton);
     if (svg.parentNode) svg.parentNode.removeChild(svg);
   }
 

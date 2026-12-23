@@ -8,7 +8,7 @@
   color: var(--text, #e8f6ff);
   font-family: var(--font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   border: 1px solid var(--line, #22d3ee);
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -35,6 +35,29 @@
   min-height: 420px;
   cursor: grab;
   outline: none;
+  touch-action: pan-y;
+}
+
+.pb-whole-map {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text, #e8f6ff);
+  background: var(--panel, #05070d);
+  border: 1px solid var(--line, #22d3ee);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.pb-whole-map:focus-visible {
+  outline: 3px solid var(--accent, #22d3ee);
+  outline-offset: 2px;
 }
 
 .pb-map-svg:active {
@@ -136,18 +159,8 @@
   font-style: italic;
 }
 
-.pb-land:hover .pb-land-name,
-.pb-land:hover .pb-land-owner,
-.pb-land:focus-visible .pb-land-name,
-.pb-land:focus-visible .pb-land-owner,
-.pb-land.pb-pickable .pb-land-name,
-.pb-land.pb-pickable .pb-land-owner,
-.pb-land.pb-from .pb-land-name,
-.pb-land.pb-to .pb-land-name,
-.pb-map.pb-zoomed-names .pb-land-name,
-.pb-map.pb-zoomed-names .pb-land-owner {
-  display: block;
-}
+/* Land names and owner names are shown by map.js only: on the pointer or
+   focused land, on the chosen land and, for names, its neighbours. */
 
 .pb-land:focus-visible .pb-land-shape {
   stroke-width: 8;
