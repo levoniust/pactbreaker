@@ -43,7 +43,12 @@
 ## Open
 Each has a suggested answer, which is used if nothing else is decided.
 
-1. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-2. **Tablet and phone?** Suggested: PC browser first, others later.
-3. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-4. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **Must a failed attack hurt the defender to stop the Black Death?** Now: your own losses are enough. Glimmer and Inkling
+   want damage to the defender, Qwen4 wants to keep it. Suggested: keep it, because an honest failed attack should count
+   and the Final Plague ends the game anyway.
+   Smaller point: "lost half" should only count if the player has no larger army **anywhere**, not only at the border.
+2. **Fog of war in the first version?** Suggested: later. It makes secrets harder to protect and LLMs guess more.
+3. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+4. **Tablet and phone?** Suggested: PC browser first, others later.
+5. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+6. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
