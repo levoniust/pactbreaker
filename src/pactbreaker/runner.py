@@ -165,6 +165,11 @@ class Runner:
                 state = "paused" if self._pause_ack else "pausing"
             return {"state": state, "seat": self._seat, "since": self._since, "message": self._message}
 
+    def read(self, look: Callable[[Any], Any]) -> Any:
+        """`look(game)` between two actions: never half an action, and never one that is not saved yet."""
+        with self._cv:
+            return look(self.game)
+
     # -- the game thread -------------------------------------------------------------
 
     def _run(self, epoch: int) -> None:

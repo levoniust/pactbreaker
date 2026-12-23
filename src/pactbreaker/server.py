@@ -973,19 +973,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return caller
 
     def _game_view(self, record: GameRecord) -> None:
-        """The view for the caller's token; always through views.py."""
+        """The view for the caller's token; always through views.py, and only of what is saved already."""
         caller = self._caller_of(record)
+        read = record.runner.read
         if caller.role == "seat":
             if record.minds_open():
-                self._json(200, views.spectator(record.game))  # people see everything once minds are open
+                self._json(200, read(views.spectator))  # people see everything once minds are open
             else:
-                self._json(200, views.view(record.game, caller.seat))
+                self._json(200, read(lambda game: views.view(game, caller.seat)))
         elif caller.role == "host":
             if record.minds_open():
-                self._json(200, views.spectator(record.game))
+                self._json(200, read(views.spectator))
             else:
                 # a watching host sees the public game only while minds are closed
-                self._json(200, views.view(record.game, len(record.game.state.players)))
+                self._json(200, read(lambda game: views.view(game, len(game.state.players))))
         else:
             self._fail(403, "no_access", "a seat or host token is needed")
 
@@ -993,7 +994,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         thoughts = record.runner.thoughts
         models = {i: str(seat.get("model_id") or seat.get("bot") or seat.get("name") or "")
                   for i, seat in enumerate(record.seats)}
-        page = report_html(record.game, thoughts, models)
+        page = record.runner.read(lambda game: report_html(game, thoughts, models))
         self._bytes(200, page.encode("utf-8"), "text/html; charset=utf-8")
 
     def _export(self, record: GameRecord) -> None:

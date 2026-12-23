@@ -380,3 +380,77 @@ def test_the_talk_question_names_the_lands_that_can_pay_for_a_pact():
     assert "No territory of yours can spare an army" in ask()
     game.state.armies[own[0]] = 4
     assert f"can come only from these: {own[0]} (up to 3)." in ask()
+
+
+def test_nobody_sees_an_action_before_it_is_saved(tmp_path):
+    """Found on Windows: a visitor saw 59 events, then the program was killed, and the save had 58."""
+    from pactbreaker.runner import Runner
+
+    saving, go_on = threading.Event(), threading.Event()
+
+    class SlowStore(Store):
+        def append(self, *args, **kwargs):
+            saving.set()
+            assert go_on.wait(10)
+            return super().append(*args, **kwargs)
+
+    game = simulate._build_game(2, 5, 5, "mixed", {})
+    store = SlowStore(tmp_path / "g.db")
+    game_id = store.create(game, game.dice, {})
+    before = len(game.events)
+    runner = Runner(game, [{"kind": "bot", "name": n, "bot": "greedy"} for n in "AB"], store, game_id)
+    runner.start()
+    try:
+        assert saving.wait(10)
+        assert len(game.events) > before  # the action is done in memory, but not saved
+        seen: list[int] = []
+        reader = threading.Thread(target=lambda: seen.append(runner.read(lambda g: len(views.spectator(g)["events"]))))
+        reader.start()
+        reader.join(0.3)
+        assert not seen  # the visitor waits for the save
+        go_on.set()
+        reader.join(10)
+        assert seen and seen[0] <= len(Store(tmp_path / "g.db").load(game_id)[0].events)
+    finally:
+        go_on.set()
+        runner.stop()
+
+
+def test_the_server_reads_a_running_game_only_through_the_runner():
+    import inspect
+
+    from pactbreaker import server
+
+    for name in ("_game_view", "_report"):
+        source = inspect.getsource(getattr(server.Handler, name))
+        assert "record.runner.read" in source and "views.view(record.game" not in source and "report_html(record.game" not in source
+
+
+def test_a_save_can_be_read_while_another_program_writes_to_it(tmp_path):
+    """Between reading the events and the boards the other program saved four more events: "damaged save"."""
+    game = simulate._build_game(2, 5, 5, "mixed", {})
+    writer = Store(tmp_path / "g.db")
+    game_id = writer.create(game, game.dice, {})
+    stop, trouble = threading.Event(), []
+
+    def write():
+        bots = [BOTS["greedy"](seed=s) for s in range(2)]
+        while not stop.is_set() and game.state.phase != Phase.OVER:
+            seat = game.awaiting()[0]["seat"]
+            try:
+                writer.append(game_id, game, game.act(seat, bots[seat].act(game, seat)))
+            except Exception as exc:
+                trouble.append(exc)
+                return
+
+    thread = threading.Thread(target=write)
+    thread.start()
+    reader, end = Store(tmp_path / "g.db"), time.monotonic() + 2
+    try:
+        while thread.is_alive() and time.monotonic() < end:
+            reader.load(game_id)
+            reader.export(game_id)
+    finally:
+        stop.set()
+        thread.join(10)
+    assert not trouble

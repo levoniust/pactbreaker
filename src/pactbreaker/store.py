@@ -362,6 +362,21 @@ def _locked(fn):
     return wrapper
 
 
+def _one_view(fn):
+    """All reads of `fn` see the file at one moment, even while another program writes to it."""
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        if self._conn.in_transaction:
+            return fn(self, *args, **kwargs)
+        self._conn.execute("BEGIN")
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            self._conn.rollback()  # nothing was written
+
+    return wrapper
+
+
 # -- Store ----------------------------------------------------------------------
 
 class Store:
@@ -424,6 +439,7 @@ class Store:
             "SELECT event_no, state, dice FROM snapshots WHERE game_id = ? AND event_no = ?", (game_id, event_no)
         ).fetchone()
 
+    @_one_view
     def _verify(self, game_id: str):
         """Re-verify the hash chain and the integrity hashes of one save.
 
@@ -980,6 +996,7 @@ class Store:
         return out
 
     @_locked
+    @_one_view
     def export(self, game_id: str) -> bytes:
         """Export a save as bytes that `import_` can restore.
 

@@ -172,7 +172,7 @@ class Show:
             self.save()
 
     def board(self) -> dict[str, Any]:
-        board = views.spectator(self.game)
+        board = self.runner.read(views.spectator)
         del board["events"]  # they are in the log
         error: str | None = None
         if self.runner.last_error:
