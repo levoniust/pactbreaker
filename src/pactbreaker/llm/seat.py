@@ -69,6 +69,7 @@ class LlmSeat:
         self.last_diary: str = ""
         self.last_reply: Reply | None = None
         self.last_attempts: int = 0
+        self.last_mistakes: list[str] = []  # why answers of the last decide() did not count
 
     def decide(self, game: Game, seat: int, waiting: dict, error: str | None = None,
                on_text: Any = None, on_thinking: Any = None) -> list[dict] | None:
@@ -76,6 +77,7 @@ class LlmSeat:
         self.last_diary = ""
         self.last_reply = None
         self.last_attempts = 0
+        self.last_mistakes = []
         kind = _kind_for(game, waiting)
         if kind not in _KINDS:
             return None
@@ -104,16 +106,19 @@ class LlmSeat:
             except BadAnswer as exc:
                 attempt_error = exc.reason
                 self.last_diary = _extract_diary(reply.text) if reply is not None else ""
+                self.last_mistakes.append(attempt_error)
                 continue
             except Offline:
                 raise
             except (TooSlow, Refused) as exc:
                 attempt_error = f"{type(exc).__name__}: {exc}" if str(exc).strip() else type(exc).__name__
+                self.last_mistakes.append(attempt_error)
                 continue
             if expected_id is not None and kind in ("reply", "answer"):
                 if not actions or actions[0].get("id") != expected_id:
                     got = actions[0].get("id") if actions else None
                     attempt_error = f"id must be {expected_id}, got {got!r}"
+                    self.last_mistakes.append(attempt_error)
                     continue
             if kind == "answer" and actions and actions[0].get("answer") == "accept" and "terms" in actions[0]:
                 offered = next((e.get("terms") for e in game.state.turn.open
@@ -122,9 +127,11 @@ class LlmSeat:
                 if changed is not None:
                     attempt_error = (f"'accept' takes the offer exactly as it is, but your terms have another {changed!r}. "
                                      "Accept without 'terms', or answer 'counter' with your own terms")
+                    self.last_mistakes.append(attempt_error)
                     continue
             if not actions:
                 attempt_error = "no actions returned"
+                self.last_mistakes.append(attempt_error)
                 continue
             self.last_diary = diary_line
             self.diary.append(diary_line)

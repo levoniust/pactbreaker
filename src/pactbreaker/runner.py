@@ -278,6 +278,7 @@ class Runner:
                 if outcome == "gone":
                     return  # turn moved on or something opened: drop the rest, ask afresh from the loop
                 if isinstance(outcome, tuple):  # ("refused", reason)
+                    self._note_mistake(seat, f"rules: {outcome[1]}")
                     if played:
                         return  # refused later: drop the rest, ask afresh from the loop
                     if not was_retry:
@@ -351,9 +352,16 @@ class Runner:
             except Exception as exc:  # losing a thought must not end the game; the game itself is saved by _save
                 self.last_error = repr(exc)
 
+    def _note_mistake(self, seat: int, reason: str) -> None:
+        """Why an answer did not count: only for reports, no player sees it."""
+        self._keep_thought({"no": len(self.game.events), "seat": seat, "turn_no": self.game.state.turn_no,
+                            "kind": "mistake", "text": str(reason)[:1000]})
+
     def _collect_thoughts(self, obj: Any, seat: int, used: bool = True) -> None:
         """The diary and thinking text the LlmSeat kept from the last decide(); thoughts, not events."""
         turn_no = self.game.state.turn_no
+        for reason in getattr(obj, "last_mistakes", None) or []:
+            self._note_mistake(seat, reason)
         for kind, attr in (("diary", "last_diary"), ("thinking", "last_thinking")):
             text = getattr(obj, attr, None)
             if text:

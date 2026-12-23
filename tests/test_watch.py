@@ -169,7 +169,7 @@ def test_a_model_keeps_its_diary_after_a_restart_but_a_new_player_does_not_get_i
         saved = second.runner._saved_diary(0)
         assert saved and noted[: len(saved)] == saved and len(noted) - len(saved) <= 1  # an answer that came after stop()
         noted = saved
-        assert second.runner.stats[0]["questions"] > 0
+        assert 0 <= first.runner.stats[0]["questions"] - second.runner.stats[0]["questions"] <= 1
         asked = second.runner.stats[0]["questions"]
         _finish(second)
         if second.runner.stats[0]["questions"] > asked:  # else Ann was knocked out before her next turn
@@ -177,3 +177,28 @@ def test_a_model_keeps_its_diary_after_a_restart_but_a_new_player_does_not_get_i
         second.runner.replace(0, {"kind": "bot", "bot": "greedy"})
         third = watch.Show(config, tmp_path, resume=True)
         assert third.runner._saved_diary(0) == []
+
+
+def test_a_broken_rule_is_written_down_and_the_game_goes_on(tmp_path, monkeypatch):
+    show = watch.Show(_config(), tmp_path)
+    monkeypatch.setattr(watch.simulate, "check_invariants", lambda *a: (_ for _ in ()).throw(ValueError("armies vanished")))
+    _finish(show)
+    assert "armies vanished" in show.problems.read_text()
+
+
+def test_a_normal_game_has_no_problems(tmp_path):
+    show = watch.Show(_config(territories=18, regions=4), tmp_path)
+    _finish(show)
+    assert not show.problems.exists()
+
+
+def test_why_an_answer_did_not_count_is_kept(tmp_path):
+    from pretend_llm import PretendLLM
+
+    with PretendLLM(delay=0) as pretend:
+        config = _config(win_mode="round_limit", round_limit=1)
+        config["seats"][0] = {"name": "Ann", "label": "Model A", "url": pretend.url, "model": "stubborn", "effort": "low"}
+        show = watch.Show(config, tmp_path)
+        _finish(show)
+        reasons = [t["text"] for t in show.store.thoughts(show.game_id) if t["kind"] == "mistake"]
+        assert len(reasons) >= 2 and all(reasons)

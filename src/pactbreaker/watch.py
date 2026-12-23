@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import settings as settings_module, views, worldgen
+from . import settings as settings_module, simulate, views, worldgen
 from .dice import SecretDice
 from .engine import Game
 from .llm.connect import ChatModel
@@ -104,9 +104,27 @@ class Show:
         saved = self._resume(seats) if resume else None
         if saved is None:
             self._create(config, seats)
+        self.problems = folder / "problems.txt"
+        self._check_every_action()
         self.runner = Runner(self.game, [self._seat(s) for s in seats], self.store, self.game_id, publish=self._publish)
         for now, before in zip(self.runner.stats, saved or []):
             now.update(before)
+
+    def _check_every_action(self) -> None:
+        """Compare the board before and after every action with the rules. A problem is written down, the game goes on."""
+        def checked(play: Any) -> Any:
+            def wrapper(seat: int, what: Any) -> list[dict[str, Any]]:
+                before = simulate._snapshot(self.game)
+                events = play(seat, what)
+                try:
+                    simulate.check_invariants(before, events, self.game)
+                except Exception as exc:
+                    with self.problems.open("a", encoding="utf-8") as file:
+                        file.write(f"event {len(self.game.events)}, seat {seat}, {json.dumps(what, default=str)}: {exc!r}\n")
+                return events
+            return wrapper
+
+        self.game.act, self.game.fallback = checked(self.game.act), checked(self.game.fallback)
 
     def _create(self, config: dict[str, Any], seats: list[dict[str, Any]]) -> None:
         settings = settings_module.make("standard", **{**config.get("settings", {}), "players": len(seats)})
@@ -123,16 +141,16 @@ class Show:
         if len(games) != 1:
             raise ValueError(f"expected one saved game in this folder, found {len(games)}")
         self.game_id = games[0]["id"]
-        self.game, _meta = self.store.load(self.game_id)
+        self.game, meta = self.store.load(self.game_id)
         if [p.name for p in self.game.state.players] != [s["name"] for s in seats]:
             raise ValueError("the names in the config are not those of the saved game")
         try:
             page = json.loads(self.file.read_text(encoding="utf-8"))
-            records, stats = page["records"], page["board"]["stats"]
+            records = page["records"]
         except (OSError, ValueError, KeyError, TypeError):
-            records, stats = [], []
+            records = []
         self.log.restore(records, self.game.events, self.store.thoughts(self.game_id))
-        return stats
+        return meta.get("stats") or []
 
     @staticmethod
     def _seat(spec: dict[str, Any]) -> dict[str, Any]:
@@ -145,6 +163,8 @@ class Show:
 
     def _publish(self, kind: str, data: Any) -> None:
         self.log.publish(kind, data)
+        if kind == "diary":  # one per answered question
+            self.store.set_meta(self.game_id, stats=self.runner.stats)
         if kind == "event" and data["type"] in ("turn_ended", "dice_revealed"):
             self.save()
 
