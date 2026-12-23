@@ -26,6 +26,9 @@
 | Private talks | Others see that two players talked, not what was said |
 | Ending a pact early | Only if both agree. Otherwise it is a betrayal |
 | Players who sit still | Black Death: from the second idle turn in a row 2, 4, 8... armies are lost. An attempt stops it, the level is remembered |
+| What stops the Black Death | Taking a territory, losing 3 armies trying, or losing half (or all but one) of the attacking armies |
+| What it takes | Last armies only when every territory of that player is down to one. Empty land belongs to nobody |
+| Knocking out a player | Only the land, no extra reward |
 | Last two players | All pacts end, stakes are returned |
 | Hosting | One computer hosts, the others use a browser |
 | Same LLM in several seats | Allowed, also with different personalities |
@@ -39,12 +42,9 @@
 ## Open
 Each has a suggested answer, which is used if nothing else is decided.
 
-1. **What is a real attempt?** If any attack counts, a player can send one army every second turn and stay safe forever.
-   Suggested: an attempt counts when the territory is taken, or when at least 3 armies were lost trying.
-2. **What if the Black Death kills the last army in a territory?** Suggested: it becomes empty and belongs to nobody. Anyone
-   next to it can walk in, which counts as taking a new territory. A player who loses everything is out.
-3. **What does knocking out a player give you?** Suggested: only their land. Nothing extra, so leaders do not run away.
-4. **Cloud models?** Suggested: supported, off by default, with a limit per game.
-5. **Tablet and phone?** Suggested: PC browser first, others later.
-6. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
-7. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.
+1. **Limit for small attacks?** Suggested: "lost half of its armies" only counts as a real try if the player had no larger
+   army that could have attacked.
+2. **Cloud models?** Suggested: supported, off by default, with a limit per game.
+3. **Tablet and phone?** Suggested: PC browser first, others later.
+4. **Name?** *Pactbreaker* is a working title. A Pathfinder adventure already has that name.
+5. **Public or private, and which licence?** Suggested: private until the back end works, then public under MIT.

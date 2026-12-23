@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 7, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 8, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -136,10 +136,19 @@ players are left, all pacts end by themselves. In each case all stakes are retur
 ### The Black Death
 A punishment for players who sit still. It keeps the game moving and puts pressure on comfortable alliances.
 
-- A turn is **idle** when the player neither takes nor tries to take a new territory. An attack counts, won or lost.
+- A turn is **idle** when the player neither takes nor really tries to take a new territory. A real try is one of these:
+  - the territory is taken,
+  - at least 3 armies are lost trying,
+  - the attacking territory loses at least half of its armies, or is down to its last one. *Proposed limit:* this one only
+    counts if the player had no larger army that could have attacked. Otherwise losing 1 army from a territory of 2 would
+    always be enough.
 - At the end of the **second idle turn in a row**, the Black Death starts: that player loses **2 armies**, picked at random.
+- It **never takes the last army of a territory** while the player still has a territory with more than one. Only when
+  every territory is down to a single army does it take those too. Losing land is the last thing that happens.
+- A territory without armies belongs to nobody. Any neighbour can walk in, which counts as taking a new territory. A
+  player who loses everything is out.
 - Each further idle turn **doubles** the loss: 4, 8, 16...
-- One attempt stops it at once, but **the level is remembered**. After two new idle turns in a row it continues where it
+- One real try stops it at once, but **the level is remembered**. After two new idle turns in a row it continues where it
   left off.
 
 Example for one player:
@@ -149,7 +158,7 @@ Example for one player:
 | 1 | Nothing | 0 |
 | 2 | Nothing | 2 |
 | 3 | Nothing | 4 |
-| 4 | Attacks (won or lost) | 0, it stops |
+| 4 | Really tries (won or lost) | 0, it stops |
 | 5 | Nothing | 0 |
 | 6 | Nothing | 8 |
 
@@ -166,6 +175,7 @@ Example for one player:
   - **Domination:** hold a chosen share of the map at the end of a round (60 % suggested).
   - **Round limit:** after a chosen number of rounds, the highest score wins (territories plus region bonuses). A tie is
     decided by most armies, then by extra rounds.
+- Knocking out a player gives you only the land you took, no extra reward.
 - The order of elimination gives the final ranking, which the Elo rating uses.
 - An eliminated person chooses: keep watching, fast-forward to the result, or leave. Secrets are revealed only if no other person is still playing.
 
@@ -435,7 +445,7 @@ A phase is finished only when everything under **Done when** has passed.
 ## 9. Test and break plan
 
 **Always on (every change):** rule tests, dice tests, same-seed test, and random-play tests that check armies never
-appear or vanish, every territory has one owner, and the game always ends.
+appear or vanish, every territory has one owner or is empty, and the game always ends.
 
 **Attack list:**
 
