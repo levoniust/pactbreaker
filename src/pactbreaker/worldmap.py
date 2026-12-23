@@ -46,6 +46,9 @@ def validate(world: WorldMap) -> None:
             raise ValueError(f"territory {i} has id {territory.id}; ids must match list position")
         if not isinstance(territory.name, str) or not territory.name.strip():
             raise ValueError(f"territory {i} has no name")
+        for label, value in (("x", territory.x), ("y", territory.y)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"territory {i} has invalid coordinate {label}={value!r}")
         if not (COORD_MIN <= territory.x <= COORD_MAX and COORD_MIN <= territory.y <= COORD_MAX):
             raise ValueError(
                 f"territory {i} centre ({territory.x}, {territory.y}) is outside {COORD_MIN}..{COORD_MAX}"
@@ -56,6 +59,8 @@ def validate(world: WorldMap) -> None:
             if not isinstance(vertex, (tuple, list)) or len(vertex) != 2:
                 raise ValueError(f"territory {i} polygon vertex {vertex!r} is not (x, y)")
             vx, vy = vertex
+            if isinstance(vx, bool) or isinstance(vy, bool) or not isinstance(vx, (int, float)) or not isinstance(vy, (int, float)):
+                raise ValueError(f"territory {i} polygon vertex ({vx!r}, {vy!r}) is not a pair of numbers")
             if not (COORD_MIN <= vx <= COORD_MAX and COORD_MIN <= vy <= COORD_MAX):
                 raise ValueError(f"territory {i} polygon vertex ({vx}, {vy}) is outside {COORD_MIN}..{COORD_MAX}")
         if not isinstance(territory.region, int) or not 0 <= territory.region < len(regions):

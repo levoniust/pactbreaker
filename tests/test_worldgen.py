@@ -485,3 +485,12 @@ def test_every_generated_map_passes_its_own_fairness_check(shape, territories, r
     for seed in range(40):
         world = generate(settings, encode(settings, seed))
         assert fairness(world, players)["ok"]
+
+
+@pytest.mark.parametrize("shape", ["continent", "islands", "ring", "two_fronts"])
+def test_generated_maps_pass_the_strict_map_check(shape):
+    from pactbreaker.worldmap import validate
+
+    for seed in range(15):
+        settings = Settings(players=4, territories=24 + seed, regions=5, shape=shape)
+        validate(generate(settings, encode(settings, seed)))

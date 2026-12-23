@@ -192,6 +192,15 @@ def check_end(state: GameState, emit, round_end: bool) -> bool:
     for player in state.players:
         if player.rank is not None and player.rank != 1:
             used_ranks.add(player.rank)
+    # Dead players without a rank (e.g. a degenerate state) take the next free slots.
+    dead_unranked = [player.seat for player in state.players if not player.alive and player.rank is None]
+    dead_unranked.sort(key=lambda seat: seat)
+    for seat in dead_unranked:
+        rank = 2
+        while rank in used_ranks:
+            rank += 1
+        used_ranks.add(rank)
+        state.players[seat].rank = rank
     alive_non_winner = [seat for seat in alive if seat != winner]
     alive_non_winner.sort(key=lambda seat: (-score(state, seat), -state.total_armies(seat), seat))
     for seat in alive_non_winner:
