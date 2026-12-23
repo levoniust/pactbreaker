@@ -265,7 +265,10 @@ class Game:
     def _run_atomic(self, fn) -> list[dict]:
         old_len = len(self.events)
         fixed = {id(self.state.world): self.state.world, id(self.state.settings): self.state.settings}
-        working = copy.deepcopy(self.state, fixed)  # map and settings never change: share them
+        # a finished pact never changes again either; without this, every move would copy the whole history
+        fixed.update({id(pact): pact for pact in self.state.pacts if pact.status != "active"})
+        fixed[id(self.state.owner)], fixed[id(self.state.armies)] = list(self.state.owner), list(self.state.armies)
+        working = copy.deepcopy(self.state, fixed)  # map, settings and finished pacts are shared
         tentative = list(self.events)
         emit = _make_emit(working, tentative)
         snapshot = self._dice_snapshot()

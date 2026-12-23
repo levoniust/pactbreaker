@@ -472,3 +472,19 @@ def test_the_dice_key_is_revealed_only_when_the_game_is_over():
     game.fallback(1, "idle")
     assert game.events[-1]["type"] == "dice_revealed" and game.events[-1]["data"]["key"] == key
     assert hashlib.sha256(bytes.fromhex(key)).hexdigest() == promised
+
+
+def test_a_refused_action_leaves_no_trace_even_with_finished_pacts():
+    game = new_game(start_pool=0)
+    to_attack(game)
+    game.act(0, {"type": "offer", "to": 1, "terms": {"kind": "ceasefire", "rounds": 3}, "sources": []})
+    game.act(1, {"type": "answer", "id": game.awaiting()[0]["id"], "answer": "accept", "sources": []})
+    game.act(0, {"type": "attack", "from": 2, "to": 3})
+    assert game.state.pacts[0].status == "broken"
+    before = copy.deepcopy(game.to_dict())
+    old = game.state
+    with pytest.raises(RuleError):
+        game.act(0, {"type": "attack", "from": 0, "to": 1})
+    assert game.to_dict() == before and game.state is old
+    game.act(0, {"type": "end_turn"})
+    assert old.to_dict() == before["state"]  # the state from before the move was not touched
