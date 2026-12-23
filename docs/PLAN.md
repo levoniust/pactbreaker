@@ -130,6 +130,10 @@ The game never blocks the breaking of a pact. It only records it.
   with the best chance against that target). This is judged per player. If the target is eliminated before you tried, or was never within your reach, the
   pact ends for you as neither kept nor broken.
 
+**One pact of each kind per pair:** signing a new ceasefire with the same player replaces the old one, with the new terms and
+the new end. The old one counts as neither kept nor broken, its stakes are returned, and an agreed sweetener is still paid.
+So nobody collects a good reputation by signing the same deal many times. Different kinds can run side by side.
+
 **Contradicting pacts are allowed**, such as a ceasefire with Blue and a joint target against Blue. Double-dealing is part
 of the game, and refusing the second pact would reveal the first. Only the player with the conflict gets a private warning.
 

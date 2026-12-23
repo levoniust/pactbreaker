@@ -774,3 +774,79 @@ def test_collecting_never_empties_a_territory_worn_down_by_fighting():
 def test_odd_seat_keys_are_refused(key):
     with pytest.raises(RuleError):
         pacts.check_terms(make_state(), ceasefire(stakes={key: 1}), 0, 1)
+
+
+# -- one active pact of each kind per pair ------------------------------------------
+
+
+def free(kind="ceasefire", **kw):
+    return {"kind": kind, "rounds": 2, "secret": False, "stakes": {}, "sweeteners": {}, **kw}
+
+
+def test_a_new_ceasefire_replaces_the_old_one_and_counts_once():
+    state = make_state()
+    events, emit = collector()
+    for rounds in (2, 3, 4, 5):  # seen in the first real game: four ceasefires side by side, four times credit
+        pacts.sign(state, 0, 1, free(rounds=rounds), [], [], emit)
+    assert [p.status for p in state.pacts] == ["ended"] * 3 + ["active"]
+    assert [(d["reason"], d["kept"]) for d in by_type(events, "pact_ended")] == [("replaced", [])] * 3
+    assert state.pacts[-1].last_round == 6
+    for state.round in range(1, 7):
+        pacts.on_round_end(state, emit)
+    assert [p.pacts_kept for p in state.players] == [1, 1, 0, 0]
+
+
+def test_the_order_of_the_partners_does_not_matter_and_others_are_untouched():
+    state = make_state()
+    _events, emit = collector()
+    pacts.sign(state, 0, 1, free(), [], [], emit)
+    pacts.sign(state, 0, 2, free(), [], [], emit)
+    pacts.sign(state, 0, 1, free("joint_target", target=3), [], [], emit)
+    pacts.sign(state, 1, 0, free(), [], [], emit)
+    assert [p.status for p in state.pacts] == ["ended", "active", "active", "active"]
+
+
+def test_replacing_returns_the_stakes_and_attacking_breaks_only_one_pact():
+    state = make_state()
+    events, emit = collector()
+    pacts.sign(state, 0, 1, free(stakes={"0": 2, "1": 1}), [{"territory": 0, "armies": 2}],
+               [{"territory": 2, "armies": 1}], emit)
+    pacts.on_turn_end(state, 0, emit)
+    assert (state.armies[0], state.armies[2]) == (3, 3)
+    pacts.sign(state, 0, 1, free(), [], [], emit)
+    assert [p.reserve for p in state.players[:2]] == [2, 1]
+    pacts.on_attack(state, 0, 1, emit)
+    assert len(by_type(events, "pact_broken")) == 1 and state.players[0].pacts_broken == 1
+
+
+def test_an_agreed_gift_cannot_be_extended_away():
+    state = make_state()
+    _events, emit = collector()
+    pacts.sign(state, 0, 1, free(sweeteners={"0": 2, "1": 0}, stakes={"0": 1, "1": 0}),
+               [{"territory": 0, "armies": 3}], [], emit)
+    pacts.sign(state, 0, 1, free(rounds=4), [], [], emit)  # in the same turn, before the armies were collected
+    assert state.armies[0] == 3 and state.players[1].reserve == 2  # gift paid, stake only lifted
+    assert state.reserved(0) == 0
+    pacts.on_turn_end(state, 0, emit)
+    assert state.armies[0] == 3 and [p.reserve for p in state.players[:2]] == [0, 2]
+
+
+def test_a_refused_new_pact_leaves_the_old_one_alone():
+    state = make_state()
+    events, emit = collector()
+    pacts.sign(state, 0, 1, free(), [], [], emit)
+    before = copy.deepcopy(state)
+    with pytest.raises(RuleError):
+        pacts.sign(state, 0, 1, free(stakes={"0": 99, "1": 0}), [{"territory": 0, "armies": 99}], [], emit)
+    assert state == before and len(events) == 1
+
+
+@pytest.mark.parametrize(("old_secret", "new_secret", "reason", "seen_by"),
+                         [(False, True, "agreed", None), (False, False, "replaced", None), (True, True, "replaced", {0, 1})])
+def test_a_secret_successor_of_a_public_pact_is_not_given_away(old_secret, new_secret, reason, seen_by):
+    state = make_state()
+    events, emit = collector()
+    pacts.sign(state, 0, 1, free(secret=old_secret), [], [], emit)
+    pacts.sign(state, 0, 1, free(secret=new_secret), [], [], emit)
+    data, visible_to = visible(events, "pact_ended")[0]
+    assert data["reason"] == reason and (visible_to if visible_to is None else set(visible_to)) == seen_by

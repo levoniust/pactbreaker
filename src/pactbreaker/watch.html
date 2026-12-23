@@ -7,7 +7,12 @@
 body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif;height:100vh;display:grid;
  grid-template:auto 1fr/minmax(320px,42%) 1fr}
 header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line)}
-header b{font-size:17px}#status{color:var(--dim)}header label{margin-left:auto;cursor:pointer}header label+label{margin-left:0}
+header b{font-size:17px}#status{color:var(--dim)}#views{margin-left:auto;display:flex}header label{cursor:pointer}
+header button{background:var(--panel);color:var(--text);border:1px solid var(--line);padding:5px 12px;font:inherit;cursor:pointer;border-radius:6px}
+#views button{border-radius:6px 0 0 6px}#views button+button{border-radius:0 6px 6px 0;border-left:0}#views .on{background:#2f6fed;border-color:#2f6fed;color:#fff}
+.why{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:14px;color:#b8c6d6}.why b{color:var(--c);font-weight:600}
+.rd{display:none;color:var(--dim)}.talks .rd{display:inline}.talks #log>:not(.social),.talks .extra{display:none}
+.talks #log{font-size:16px}#none{display:none}.talks #none.social{display:block}
 #left{overflow:auto;padding:12px;border-right:1px solid var(--line)}
 svg{width:100%;max-height:62vh;background:var(--panel);border:1px solid var(--line);border-radius:8px}
 svg text{fill:var(--text);text-anchor:middle;font:600 24px system-ui}svg .name{font-weight:400;font-size:19px;fill:var(--dim)}
@@ -24,9 +29,10 @@ details div{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var
 @media(max-width:800px){body{display:block;height:auto}#left{border:0}#log{height:auto;overflow:visible}#down{position:fixed}}
 </style></head><body class="noraw">
 <header><b>Pactbreaker</b><span id="round"></span><span id="status">Loading…</span>
-<label><input type="checkbox" id="think" checked> Thoughts</label><label><input type="checkbox" id="raw"> Raw answers</label></header>
+<span id="views"><button data-view="all" class="on">Everything</button><button data-view="talks">Conversations</button></span>
+<label class="extra"><input type="checkbox" id="think" checked> Thoughts</label><label class="extra"><input type="checkbox" id="raw"> Raw answers</label><button id="save">Save as text</button></header>
 <div id="left"><div id="map"></div><div id="players"></div><h2>Pacts</h2><div id="pacts"></div></div>
-<div id="right"><div id="log"></div><button id="down" hidden>↓ Newest</button></div>
+<div id="right"><div id="log"><p id="none" class="dim social">No conversations yet. Offers, answers, messages and pacts appear here.</p></div><button id="down" hidden>↓ Newest</button></div>
 <script>
 "use strict";
 const COLORS=["#4cc9f0","#ff9f5a","#a78bfa","#7ddf82","#ff7aa8","#ffe066"],$=id=>document.getElementById(id);
@@ -40,8 +46,11 @@ function terms(t){const names={ceasefire:"ceasefire",shared_border:"shared borde
  let out=names[t.kind]||t.kind;if(t.target!=null)out+=" against "+who(t.target);if(t.rounds!=null)out+=" for "+rounds(t.rounds);
  if(t.borders)out+=" at "+t.borders.map(land).join(", ")+", at most "+armies(t.max_armies)+" each";if(t.secret!=null)out+=t.secret?", secret":", public";
  const stakes=give(t.stakes),extra=give(t.sweeteners);if(stakes)out+="; at stake: "+stakes;if(extra)out+="; gift: "+extra;return out}
-function talk(e,seat,head,text){const d=el("div","talk");d.style.setProperty("--c",color(seat));d.append(el("div","dim",head));if(text)d.append(el("div","",text));return d}
-function line(text,big){return el("div",big?"e big":"e",text)}
+const said={},whyUsed={};
+function reason(seat){const t=said[seat];if(!t||whyUsed[seat]===t)return "";const m=[...t.matchAll(/"diary"\s*:\s*("(?:[^"\\]|\\.)*")/g)].pop();if(!m)return "";whyUsed[seat]=t;try{return JSON.parse(m[1])}catch(e){return ""}}
+function talk(e,seat,head,text){const d=el("div","talk social"),h=el("div","dim");d.style.setProperty("--c",color(seat));h.append(el("span","rd","Round "+e.round+" · "),head);d.append(h);
+ if(text)d.append(el("div","",text));const why=reason(seat);if(why){const w=el("div","why");w.append(el("b","",who(seat)+"'s private note: "),why);d.append(w)}return d}
+function line(text,big,social){const d=el("div",big?"e big":"e");if(social){d.classList.add("social");d.append(el("span","rd","Round "+social.round+" · "))}d.append(text);return d}
 function event(e){const d=e.data,s=e.seat;switch(e.type){
  case"game_started":return line("The game starts. Order: "+d.order.map(who).join(", ")+".",1);
  case"turn_started":{const t=el("div","turn","Round "+e.round+" · "+who(s)+" ("+board.labels[s]+") · "+armies(d.armies_due)+" to place");t.style.setProperty("--c",color(s));return t}
@@ -55,22 +64,22 @@ function event(e){const d=e.data,s=e.seat;switch(e.type){
  case"reply":return talk(e,d.from,who(d.from)+" answers "+who(d.to)+(e.visible_to?" (private)":" (public)"),d.text==null?"(silence)":d.text);
  case"offer":return talk(e,d.from,"🤝 "+who(d.from)+" offers "+who(d.to)+": "+terms(d.terms),d.text);
  case"answer":return talk(e,d.from,who(d.from)+({accept:" accepts the offer of ",refuse:" refuses the offer of ",counter:" answers with a counter-offer to "}[d.answer]||" answers ")+who(d.to),d.answer==="counter"?null:d.text); // the counter-offer itself follows
- case"pact_signed":return line("📜 Pact "+d.pact_id+" signed by "+who(d.a)+" and "+who(d.b)+": "+terms(d.terms)+".",1);
- case"pact_broken":return line("💥 "+who(d.by)+" BREAKS pact "+d.pact_id+" with "+who(d.victim)+"!",1);
- case"pact_ended":return line("Pact "+d.pact_id+" ends ("+({time:"time is up",agreed:"both agreed",last_two:"only two players left",eliminated:"a player is out"}[d.reason]||d.reason)+").",1);
+ case"pact_signed":return line("📜 Pact "+d.pact_id+" signed by "+who(d.a)+" and "+who(d.b)+": "+terms(d.terms)+".",1,e);
+ case"pact_broken":return line("💥 "+who(d.by)+" BREAKS pact "+d.pact_id+" with "+who(d.victim)+"!",1,e);
+ case"pact_ended":return line("Pact "+d.pact_id+" ends ("+({time:"time is up",agreed:"both agreed",replaced:"a new one takes its place",last_two:"only two players left",eliminated:"a player is out"}[d.reason]||d.reason)+").",1,e);
  case"armies_left":return line(armies(d.territories.reduce((a,x)=>a+x[1],0))+" of "+who(d.seat)+" set aside for a pact.");
  case"black_death":return line("☠ The Black Death takes "+armies(d.loss)+" from "+who(d.seat)+".",1);
  case"final_plague":return line("☠ The Final Plague: "+Object.entries(d.losses).map(([p,n])=>who(+p)+" −"+n).join(", ")+".",1);
- case"eliminated":return line("✖ "+who(d.seat)+" is out"+(d.by==null?"":", beaten by "+who(d.by))+". Place "+d.rank+".",1);
+ case"eliminated":return line("✖ "+who(d.seat)+" is out"+(d.by==null?"":", beaten by "+who(d.by))+". Place "+d.rank+".",1,e);
  case"fallback":return line("⚠ "+who(d.seat)+" gave no usable answer ("+d.reason+"). The game plays safe instead.",1);
  case"turn_ended":return d.idle?line("No real attack this turn ("+d.idle_streak+" in a row)."):null;
- case"game_over":return line("🏆 "+(d.winner==null?"The game is over without a single winner":who(d.winner)+" ("+board.labels[d.winner]+") wins")+". Order: "+d.ranking.map(who).join(", ")+".",1);
+ case"game_over":return line("🏆 "+(d.winner==null?"The game is over without a single winner":who(d.winner)+" ("+board.labels[d.winner]+") wins")+". Order: "+d.ranking.map(who).join(", ")+".",1,e);
  case"dice_revealed":return line("The dice key is public now. The rolls can be checked.");
  default:return null}}
 function thought(r){const d=el("details",r.kind);d.style.setProperty("--c",color(r.seat));d.open=!replay;d.append(el("summary"),el("div"));return d}
-function draw(r){if(r.kind==="event"){if(!shown.has(r.no)){latest=r;const n=event(r.event);shown.set(r.no,n);if(n)log.append(n)}return}
+function draw(r){if(r.kind==="event"){if(!shown.has(r.no)){latest=r;const n=event(r.event);shown.set(r.no,n);if(n){log.append(n);if(n.classList.contains("social"))$("none").classList.remove("social")}}return}
  latest=r;if(r.kind==="thinking"&&!shown.has(r.no)){if(last[r.seat]===r.text)return} // the runner repeats a finished thought as a whole
- if(r.kind==="thinking")last[r.seat]=r.text;
+ if(r.kind==="thinking")last[r.seat]=r.text;else said[r.seat]=r.text;
  let d=shown.get(r.no);if(!d){d=thought(r);shown.set(r.no,d);log.append(d)}
  const box=d.lastChild,end=box.scrollTop+box.clientHeight>box.scrollHeight-30;
  d.firstChild.textContent=who(r.seat)+(r.kind==="thinking"?" thinks":" answers")+" · "+time(r.until-r.time);box.textContent=r.text;if(end)box.scrollTop=box.scrollHeight}
@@ -103,5 +112,13 @@ log.onscroll=()=>{follow=log.scrollTop+log.clientHeight>log.scrollHeight-60;$("d
 $("down").onclick=()=>{follow=true;log.scrollTop=log.scrollHeight};
 $("think").onchange=e=>document.body.classList.toggle("nothink",!e.target.checked);
 $("raw").onchange=e=>document.body.classList.toggle("noraw",!e.target.checked);
+const bottom=()=>{follow=true;log.scrollTop=log.scrollHeight};
+function show(view){document.body.classList.toggle("talks",view==="talks");for(const x of document.querySelectorAll("#views button"))x.classList.toggle("on",x.dataset.view===view);bottom()}
+for(const b of document.querySelectorAll("#views button"))b.onclick=()=>{history.replaceState(null,"",b.dataset.view==="talks"?"#talks":"#");show(b.dataset.view)};
+show(location.hash==="#talks"?"talks":"all");window.onhashchange=()=>show(location.hash==="#talks"?"talks":"all");
+$("save").onclick=()=>{const talks=document.body.classList.contains("talks"),out=["Pactbreaker, "+board.players.map(p=>p.name+" = "+board.labels[p.seat]).join(", "),""];
+ for(const n of log.children){if(n.id==="none"||talks&&!n.classList.contains("social")||n.classList.contains("text")||n.classList.contains("thinking")&&!$("think").checked)continue;
+  out.push([...(n.children.length?n.childNodes:[n])].filter(c=>talks||!c.classList||!c.classList.contains("rd")).map(c=>c.textContent).join(n.classList.contains("e")?"":"\n")+(n.classList.contains("e")?"":"\n"))}
+ const a=el("a");a.href=URL.createObjectURL(new Blob([out.join("\n")],{type:"text/plain"}));a.download="pactbreaker-"+(talks?"conversations":"game")+".txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
 load();
 </script></body></html>

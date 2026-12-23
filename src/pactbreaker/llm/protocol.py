@@ -664,7 +664,7 @@ def instructions(settings: Any, personality: str | None = None) -> str:
             "reserved stake and sweetener leave the board and go to the victim's reserve, or, once "
             "collected, both stakes go to the victim's reserve, and the breaker's pacts_broken count goes "
             "up by one. Every broken pact is announced to all players, even if the pact was secret. "
-            "Pacts end when two players are left. Pacts between different partners may overlap."
+            "Pacts end when two players are left. Pacts between different partners may overlap. With the same partner only one pact of each kind can be active: a new one replaces the old one, which then ends without counting as kept or broken; its stakes are returned and an agreed sweetener is still paid."
         )
     final_text = (f"The Final Plague starts in round {final_round} and hits every player at the end of "
                   f"each round from then on: {plague_first} armies in round {final_round}, multiplied by "

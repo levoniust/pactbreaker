@@ -288,6 +288,19 @@ def _conflicts(state: Any, new_pact: Pact) -> dict[int, list[int]]:
     return result
 
 
+def _replace(state: Any, old: Pact, new_terms: dict, emit: Any) -> None:
+    """One active pact of each kind per pair: the old one ends, neither kept nor broken, when a new one is signed."""
+    if not old.collected:  # an agreed gift is still paid, else an extension could cancel it
+        for party in (old.a, old.b):
+            taken = _take(state, party, old.sweeteners.get(party, ()))
+            old.sweeteners[party] = taken
+            _player(state, _other(old, party)).reserve += sum(n for _t, n in taken)
+            _emit_armies_left(emit, party, [], taken)
+    # everybody sees the end of a public pact: do not tell them that a secret one follows
+    hidden = new_terms.get("secret", False) and not old.terms.get("secret", False)
+    _end_pact_plain(state, old, "agreed" if hidden else "replaced", [], emit)
+
+
 def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
     """Create a pact after checking everything; nothing changes on RuleError."""
     normalised = check_terms(state, terms, a, b)
@@ -298,6 +311,9 @@ def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
         return state.pacts[normalised["pact_id"]]
     stake_a, sweet_a = check_sources(state, a, normalised, sources_a)
     stake_b, sweet_b = check_sources(state, b, normalised, sources_b)
+    for old in list(state.active_pacts()):
+        if {old.a, old.b} == {a, b} and old.terms.get("kind") == normalised["kind"]:
+            _replace(state, old, normalised, emit)
     pact = Pact(
         id=len(state.pacts),
         a=a,
