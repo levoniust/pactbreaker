@@ -1,0 +1,432 @@
+"""Runs one game in its own thread: asks bots and LlmSeats in turn, waits for people, saves after every action."""
+
+from __future__ import annotations
+
+import threading
+import time
+from contextlib import suppress
+from typing import TYPE_CHECKING, Any, Callable
+
+from .model import Phase, RuleError
+
+if TYPE_CHECKING:  # engine.py and store.py are written at the same time; only the types are needed here
+    from .engine import Game
+    from .store import Store
+
+__all__ = ["Runner"]
+
+OFFLINE_RETRY_SECONDS = 60.0  # wait this long before asking an offline model again (on the condition)
+STOP_JOIN_SECONDS = 1.5  # stop() waits at most this long for a busy runner thread, so it always returns quickly
+TEXT_EVENTS = frozenset({"message", "reply", "offer", "answer"})  # events also published as "text"
+
+
+class Runner:
+    """Plays one game until it is over, stopped, or paused between turns.
+
+    The game is only ever touched while holding `self._cv` (an RLock-based condition), so people acting
+    from other threads and the runner thread can never interleave a change. Long calls (a bot reading,
+    an LLM deciding) run outside the lock; every wait runs on the condition, so stop() stays prompt.
+    """
+
+    def __init__(self, game: Game, seats: list[dict[str, Any]], store: Store | None, game_id: str | None,
+                 publish: Callable[[str, Any], None] | None = None, sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        self.game = game
+        self.store = store
+        self.game_id = game_id
+        self.thoughts: list[dict[str, Any]] = []
+        self.counted = True  # False once a seat was replaced: the game no longer counts for Elo
+        self._publish = publish
+        self._sleep = sleep  # kept for the contract; waiting happens on the condition so stop() is prompt
+        self._clock = clock
+        self._seats = [dict(s) for s in seats]
+        self._cv = threading.Condition(threading.RLock())
+        self._thread: threading.Thread | None = None
+        self._stopped = False
+        self._poke = False  # something happened that a waiting runner must re-check
+        self._pause_on = False
+        self._pause_ack = False
+        self._pause_turn_no: int | None = None  # the turn that was running when pause was asked
+        self._gens = [0] * len(seats)  # bumped on replace: late answers of the old seat are ignored
+        self._bots: dict[int, Any] = {}
+        self._llm: dict[int, Any] = {}
+        self._deadlines: dict[Any, float] = {}  # person limits: key -> when the wait runs out
+        self._spin_key: Any = None  # the awaiting entry seen so often without a new event
+        self._spin_events = -1
+        self._spin_tries = 0
+        self._state = "running"
+        self._seat: int | None = None
+        self._since = clock()
+        self._message = "not started"
+        self._error: str | None = None
+
+    # -- public API ------------------------------------------------------------------
+
+    def start(self) -> None:
+        """Start the game thread; calling it again while it runs does nothing."""
+        with self._cv:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stopped = False
+            self._thread = threading.Thread(target=self._run, name=f"runner-{self.game_id}", daemon=True)
+            thread = self._thread
+        thread.start()
+
+    def stop(self) -> None:
+        """Stop after the current action; always returns within about STOP_JOIN_SECONDS, even while a
+        model is thinking or the runner waits out an offline retry. A late answer is then ignored."""
+        with self._cv:
+            self._stopped = True
+            self._poke = True
+            self._cv.notify_all()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=STOP_JOIN_SECONDS)
+
+    def pause(self, on: bool) -> None:
+        """Pause takes effect between turns: the turn running when pause was asked finishes first."""
+        with self._cv:
+            self._pause_on = bool(on)
+            self._pause_ack = False
+            self._pause_turn_no = self.game.state.turn_no if on else None
+            self._cv.notify_all()
+
+    def submit(self, seat: int, action: dict[str, Any], number: int) -> list[dict[str, Any]]:
+        """A person's action. `number` must be the events so far, else RuleError("stale"); nothing changes."""
+        with self._cv:
+            if self._spec(seat).get("kind", "person") != "person":
+                raise RuleError("not_a_person", f"seat {seat} is not played by a person")
+            current = len(self.game.events)
+            if number != current:
+                raise RuleError("stale", f"the game has {current} events, this answer said {number}")
+            events = self.game.act(seat, action)
+            self._save(events)
+            self._report(events)
+            self._poke = True
+            self._cv.notify_all()
+            return events
+
+    def replace(self, seat: int, spec: dict[str, Any]) -> None:
+        """Another LLM or bot takes the seat; late answers of the old one are ignored; the game stops counting."""
+        with self._cv:
+            self._seats[seat] = dict(spec)
+            self._gens[seat] += 1
+            self._bots.pop(seat, None)
+            self._llm.pop(seat, None)
+            self.counted = False
+            self._message = "a seat was replaced: the game no longer counts"
+            self._poke = True
+            self._cv.notify_all()
+
+    def status(self) -> dict[str, Any]:
+        """{"state": running|pausing|paused|offline|waiting|error|over, "seat", "since", "message"}."""
+        with self._cv:
+            state = self._state
+            if state not in ("over", "error") and self._pause_on:
+                state = "paused" if self._pause_ack else "pausing"
+            return {"state": state, "seat": self._seat, "since": self._since, "message": self._message}
+
+    # -- the game thread -------------------------------------------------------------
+
+    def _run(self) -> None:
+        try:
+            self._loop()
+        except Exception as exc:  # an unexpected error must not hang the game: state "error", game saved
+            self._error = repr(exc)
+            with self._cv:
+                self._save([])
+                self._state = "error"
+                self._message = f"runner stopped with an error: {exc!r}"
+                self._since = self._clock()
+                self._emit("status", self.status())
+
+    def _loop(self) -> None:
+        while True:
+            with self._cv:
+                if self._stopped:
+                    return
+                if self.game.state.phase == Phase.OVER:
+                    self._set_state("over", None, "game over")
+                    return
+                waiting = self.game.awaiting()
+                if not waiting:
+                    self._set_state("over", None, "game over")
+                    return
+                w = waiting[0]
+                seat = int(w["seat"])
+                kind = w.get("kind", "turn")
+                # pause only between turns: the turn running when pause was asked finishes first
+                if kind == "turn" and self._pause_on and self.game.state.turn_no != self._pause_turn_no:
+                    self._pause_ack = True
+                    self._set_state("paused", seat, "paused between turns")
+                    while self._pause_on and not self._stopped:
+                        self._cv.wait()
+                    self._pause_ack = False
+                    continue
+                skind = self._spec(seat).get("kind", "person")
+                if skind == "person":
+                    self._wait_person(seat, w, kind)
+                    continue
+                gen = self._gens[seat]
+                if self._spin_guard(seat, w, gen):
+                    self._fallback(seat, "no progress", gen)
+                    continue
+            self._take_turn(seat, w, skind, gen)
+
+    def _take_turn(self, seat: int, w: dict[str, Any], skind: str, gen: int) -> None:
+        """Ask the seat for its action (outside the lock) and apply it (inside)."""
+        if skind == "llm":
+            self._llm_turn(seat, w, gen)
+            return
+        try:
+            action = self._bot_action(seat)
+        except Exception as exc:
+            self._fallback(seat, f"bot error: {exc!r}", gen)
+            return
+        self._apply(seat, action, gen)
+
+    def _bot_action(self, seat: int) -> dict[str, Any]:
+        """One action from the seat's bot; the bot reads the game and never changes it."""
+        from .bots import BOTS
+
+        bot = self._bots.get(seat)
+        if bot is None:
+            bot = BOTS[self._spec(seat)["bot"]]()
+            self._bots[seat] = bot
+        return bot.act(self.game, seat)
+
+    # -- LLM seats -------------------------------------------------------------------
+
+    def _llm_turn(self, seat: int, w: dict[str, Any], gen: int) -> None:
+        """Ask the LlmSeat until its turn is done, refused into a fallback, or dropped for the others."""
+        from .llm.connect import Offline
+        from .llm.seat import LlmSeat
+
+        obj = self._llm.get(seat)
+        if obj is None:
+            spec = self._spec(seat)
+            model = spec.get("model")
+            if model is None:
+                self._fallback(seat, "no model", gen)
+                return
+            obj = LlmSeat(model, self.game.state.settings, spec.get("personality"), spec.get("time_limit", 600))
+            self._llm[seat] = obj
+
+        def on_text(piece: str) -> None:
+            self._emit("text", {"seat": seat, "turn_no": self.game.state.turn_no, "text": piece})
+
+        def on_thinking(piece: str) -> None:
+            self._emit("thinking", {"seat": seat, "turn_no": self.game.state.turn_no, "text": piece})
+
+        retry_error: str | None = None
+        while True:
+            if self._stale(seat, gen):
+                return
+            with self._cv:
+                # the retry ask carries the error and must not be cut short by the spin guard
+                spinning = retry_error is None and self._spin_guard(seat, w, gen)
+                if not spinning and not self._entry_matches(self.game.awaiting(), seat, w):
+                    return  # the entry was answered or moved on: ask afresh from the loop
+            if spinning:
+                self._fallback(seat, "no progress", gen)
+                return
+            try:
+                result = obj.decide(self.game, seat, w, on_text=on_text, on_thinking=on_thinking,
+                                    error=retry_error)
+            except Offline as exc:
+                with self._cv:
+                    if self._stopped or self._gens[seat] != gen:
+                        return
+                    self._save([])
+                    self._set_state("offline", seat, f"model offline: {exc}")
+                if not self._wait_retry(seat, gen):
+                    return
+                retry_error = None
+                self._spin_tries = 0  # waiting out the retry is not spinning
+                continue
+            except Exception as exc:
+                self._fallback(seat, f"model error: {exc!r}", gen)
+                return
+            if self._stale(seat, gen):
+                return  # replaced or stopped while deciding: the late answer is ignored
+            was_retry = retry_error is not None
+            retry_error = None  # only the immediate re-ask carries the error
+            self._collect_thoughts(obj, seat)
+            if result is None:
+                self._fallback(seat, "no answer", gen)
+                return
+            turn_no_at = self.game.state.turn_no
+            played = 0
+            for action in result:
+                outcome = self._play_one(seat, action, gen, turn_no_at, w)
+                if outcome == "gone":
+                    return  # turn moved on or something opened: drop the rest, ask afresh from the loop
+                if isinstance(outcome, tuple):  # ("refused", reason)
+                    if played:
+                        return  # refused later: drop the rest, ask afresh from the loop
+                    if not was_retry:
+                        retry_error = outcome[1]
+                        break  # nothing of this answer was played: ask once more with the error
+                    self._fallback(seat, outcome[1], gen)  # a second refusal: fallback
+                    return
+                played += 1
+
+    def _entry_matches(self, waiting: list[dict[str, Any]], seat: int, w: dict[str, Any]) -> bool:
+        """awaiting() still contains the entry this seat was asked for (inside the lock): a turn as before,
+        a reply or answer by the same seat, kind and id (one of several entries for a public message)."""
+        kind = w.get("kind", "turn")
+        if kind == "turn":
+            return (len(waiting) == 1 and int(waiting[0]["seat"]) == seat
+                    and waiting[0].get("kind", "turn") == "turn")
+        return any(int(e["seat"]) == seat and e.get("kind", "turn") == kind and e.get("id") == w.get("id")
+                   for e in waiting)
+
+    def _spin_guard(self, seat: int, w: dict[str, Any], gen: int) -> bool:
+        """The same awaiting entry came back 3 times without a new event: the loop must not spin, the seat
+        gets a fallback. A new generation (replace) starts the count again. Inside the lock."""
+        key = (seat, w.get("kind", "turn"), w.get("id"), gen)
+        if key == self._spin_key and len(self.game.events) == self._spin_events:
+            self._spin_tries += 1
+        else:
+            self._spin_key = key
+            self._spin_events = len(self.game.events)
+            self._spin_tries = 1
+        if self._spin_tries >= 3:
+            self._spin_tries = 0
+            return True
+        return False
+
+    def _play_one(self, seat: int, action: dict[str, Any], gen: int, turn_no_at: int,
+                  w: dict[str, Any]):
+        """One action of an LLM answer: "played", ("refused", reason) or "gone". Inside the lock."""
+        with self._cv:
+            if self._stopped or self._gens[seat] != gen:
+                return "gone"
+            if not self._entry_matches(self.game.awaiting(), seat, w):
+                return "gone"
+            if w.get("kind", "turn") == "turn" and self.game.state.turn_no != turn_no_at:
+                return "gone"
+            try:
+                events = self.game.act(seat, action)
+            except RuleError as exc:
+                return ("refused", exc.message)
+            self._save(events)
+            self._report(events)
+            self._poke = True
+            self._cv.notify_all()
+            return "played"
+
+    def _collect_thoughts(self, obj: Any, seat: int) -> None:
+        """The diary and thinking text the LlmSeat kept from the last decide(); thoughts, not events."""
+        turn_no = self.game.state.turn_no
+        for kind, attr in (("diary", "last_diary"), ("thinking", "last_thinking")):
+            text = getattr(obj, attr, None)
+            if text:
+                thought = {"no": len(self.game.events), "seat": seat, "turn_no": turn_no,
+                           "kind": kind, "text": text}
+                self.thoughts.append(thought)
+                self._emit(kind, thought)
+
+    def _wait_retry(self, seat: int, gen: int) -> bool:
+        """Wait out the offline retry on the condition; True = ask again, False = stopped or replaced."""
+        deadline = self._clock() + OFFLINE_RETRY_SECONDS
+        while True:
+            with self._cv:
+                if self._stopped or self._gens[seat] != gen:
+                    return False
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    return True
+                self._cv.wait(remaining)
+
+    # -- people ----------------------------------------------------------------------
+
+    def _wait_person(self, seat: int, w: dict[str, Any], kind: str) -> None:
+        """Wait for a person's turn or reply; the spec limits (seconds) run out into a fallback."""
+        spec = self._spec(seat)
+        limit = spec.get("time_limit") if kind == "turn" else spec.get("reply_limit")
+        key: Any = (seat, "turn", self.game.state.turn_no) if kind == "turn" else (seat, kind, w.get("id"))
+        deadline = self._deadlines.setdefault(key, self._clock() + float(limit)) if limit is not None else None
+        self._poke = False
+        self._set_state("waiting", seat, f"waiting for {spec.get('name') or seat}")
+        timed_out = False
+        while not self._stopped and not self._poke:
+            if deadline is None:
+                self._cv.wait()
+                continue
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                timed_out = True
+                break
+            self._cv.wait(remaining)
+        if timed_out:
+            self._deadlines.pop(key, None)
+            with self._cv:
+                if self._stopped:
+                    return
+                events = self.game.fallback(seat, "time ran out")
+                self._save(events)
+                self._report(events)
+                self._poke = True
+                self._cv.notify_all()
+
+    # -- applying, saving, publishing, status ------------------------------------------
+
+    def _apply(self, seat: int, action: dict[str, Any], gen: int) -> bool:
+        """One bot action into the engine, saved and published; an illegal one becomes a fallback."""
+        with self._cv:
+            if self._stopped or self._gens[seat] != gen:
+                return False
+            try:
+                events = self.game.act(seat, action)
+            except RuleError as exc:
+                events = self.game.fallback(seat, f"illegal action: {exc.message}")
+            self._save(events)
+            self._report(events)
+            self._poke = True
+            self._cv.notify_all()
+            return True
+
+    def _fallback(self, seat: int, reason: str, gen: int) -> bool:
+        with self._cv:
+            if self._stopped or self._gens[seat] != gen:
+                return False
+            events = self.game.fallback(seat, reason)
+            self._save(events)
+            self._report(events)
+            self._poke = True
+            self._cv.notify_all()
+            return True
+
+    def _spec(self, seat: int) -> dict[str, Any]:
+        """The seat spec; a seat beyond the list (should not happen) is treated as a person."""
+        return self._seats[seat] if 0 <= seat < len(self._seats) else {"kind": "person"}
+
+    def _stale(self, seat: int, gen: int) -> bool:
+        with self._cv:
+            return self._stopped or self._gens[seat] != gen
+
+    def _save(self, events: list[dict[str, Any]]) -> None:
+        """The store is written after every action; call it inside the lock."""
+        if self.store is not None and self.game_id is not None:
+            self.store.append(self.game_id, self.game, events)
+
+    def _report(self, events: list[dict[str, Any]]) -> None:
+        """Events out through publish; a broken listener never kills the game. Inside the lock."""
+        for ev in events:
+            self._emit("event", ev)
+            if ev.get("type") in TEXT_EVENTS:
+                self._emit("text", ev)
+
+    def _emit(self, kind: str, data: Any) -> None:
+        if self._publish is not None:
+            with suppress(Exception):
+                self._publish(kind, data)
+
+    def _set_state(self, state: str, seat: int | None, message: str) -> None:
+        """Inside the lock: change the status and tell the listener about it."""
+        self._state = state
+        self._seat = seat
+        self._message = message
+        self._since = self._clock()
+        self._emit("status", self.status())
