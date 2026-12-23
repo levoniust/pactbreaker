@@ -812,11 +812,18 @@ class Store:
                 raise SaveError("snapshot_mismatch", "the source snapshot is missing the world or settings")
         try:
             dice_rec = _loads(src[2], "dice record")
+            _dice_from_record(dice_rec)
             fresh_dice = _fresh_dice(dice_rec)
         except SaveError:
             raise
         except Exception as exc:
             raise SaveError("bad_dice", f"cannot rebuild fork's dice: {exc}") from exc
+        try:
+            Game.from_dict({"state": src_state, "events": []}, fresh_dice)
+        except SaveError:
+            raise
+        except Exception as exc:
+            raise SaveError("bad_state", f"cannot rebuild fork source: {exc}") from exc
         new_meta = dict(meta)
         new_meta["counted"] = False
         round_ = src_state.get("round", 1)
@@ -876,6 +883,16 @@ class Store:
         game's export contains the dice key: only for the admin or host.
         """
         meta, events, snapshots = self._verify(game_id)
+        try:
+            state = self._latest_state(snapshots)
+            dice = self._latest_dice(snapshots)
+            Game.from_dict({"state": state, "events": self._events_to_dicts(events)}, dice)
+            for _event_no, _state_text, dice_text in snapshots:
+                _dice_from_record(_loads(dice_text, "dice record"))
+        except SaveError:
+            raise
+        except Exception as exc:
+            raise SaveError("bad_state", f"cannot rebuild save {game_id!r}: {exc}") from exc
         doc = {
             "format": FORMAT,
             "version": FORMAT_VERSION,

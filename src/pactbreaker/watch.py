@@ -15,8 +15,10 @@ game.json: {"settings": {...}, "world_code": "...", "seats": [{"name": "Ann", "l
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import os
+import sys
 import threading
 import time
 import urllib.parse
@@ -98,6 +100,7 @@ class Show:
     def __init__(self, config: dict[str, Any], folder: Path, resume: bool = False):
         seats = config["seats"]
         self.labels = [s.get("label") or f"bot: {s.get('bot')}" for s in seats]
+        self._reported_error: str | None = None
         self.log = Log()
         self.file = folder / "game.json"
         self.store = Store(folder / "games.db")
@@ -171,7 +174,16 @@ class Show:
     def board(self) -> dict[str, Any]:
         board = views.spectator(self.game)
         del board["events"]  # they are in the log
-        return dict(board, labels=self.labels, stats=self.runner.stats, error=self.runner.last_error)
+        error: str | None = None
+        if self.runner.last_error:
+            # Detail only on stderr, never on the page: exception text can
+            # name an internal server.
+            if self.runner.last_error != self._reported_error:
+                print(f"runner error: {self.runner.last_error}", file=sys.stderr)
+                self._reported_error = self.runner.last_error
+            error = "program error, see the log"
+        return dict(board, labels=list(self.labels),
+                    stats=copy.deepcopy(self.runner.stats), error=error)
 
     def data(self, revision: int) -> dict[str, Any]:
         return dict(self.log.since(revision), board=self.board())
