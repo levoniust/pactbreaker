@@ -406,7 +406,7 @@ ring, two fronts), symmetry.
 | Black Death | On or off, idle turns allowed, first loss, growth, round of the Final Plague |
 | Combat | Dice counts, who wins ties, show odds or not |
 | Politics | Messages per turn, message length, pact types, secret pacts, stakes and sweeteners (on/off, maximum), public record |
-| Information | Full view (default) or fog of war, Open minds |
+| Information | Open minds |
 | Look | Theme |
 | Ending | Way to win (default last one standing), domination share, round limit, scoring |
 | Time | Time per turn and reply for people, estimate of the length |
@@ -487,7 +487,7 @@ A phase is finished only when everything under **Done when** has passed.
   models stay on their own server.
 - **C2. Spoken messages:** a text-to-speech plugin that reads the AIs' talk aloud, with a different voice per seat.
 - **C3. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor,
-  shrinking map.
+  shrinking map, fog of war.
 
 ## 9. Test and break plan
 
