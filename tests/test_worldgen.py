@@ -124,6 +124,51 @@ def bridges(world):
     return out
 
 
+
+def vowel_groups(name):
+    groups = 0
+    in_group = False
+    for c in name.lower():
+        if c in "aeiou":
+            if not in_group:
+                groups += 1
+                in_group = True
+        else:
+            in_group = False
+    return groups
+
+
+def check_names_sayable(names):
+    """2-3 syllables, at most 9 letters, no run of 3, clearly different."""
+    assert len(names) == len(set(names)), "names must be unique"
+    assert len({name[:2] for name in names}) == len(names), "names share an opening pair"
+    for name in names:
+        assert name.isalpha() and 4 <= len(name) <= 9, name
+        assert 2 <= vowel_groups(name) <= 3, name
+        run_vow = run_cons = 0
+        for c in name.lower():
+            if c in "aeiou":
+                run_vow, run_cons = run_vow + 1, 0
+            else:
+                run_cons, run_vow = run_cons + 1, 0
+            assert run_vow < 3 and run_cons < 3, f"letter heap in {name}"
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            assert _edit_distance(a, b) > 2, (a, b)
+    return True
+
+
+def _edit_distance(a, b):
+    if len(a) < len(b):
+        a, b = b, a
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb)))
+        previous = current
+    return previous[-1]
+
 def check_world(world, shape, players=4):
     assert world.name
     assert [t.id for t in world.territories] == list(range(len(world.territories)))
@@ -163,13 +208,8 @@ def check_world(world, shape, players=4):
         assert seen == set(members), f"region {r.id} is not connected"
     sizes = [sum(1 for t in world.territories if t.region == r.id) for r in world.regions]
     assert max(sizes) - min(sizes) <= 2, f"region sizes too uneven: {sizes}"
-    for name in [t.name for t in world.territories] + [r.name for r in world.regions]:
-        assert name.isalpha() and 3 <= len(name) <= 12
-        assert any(c in "aeiou" for c in name.lower()), name
-        run = 0
-        for c in name.lower():
-            run = run + 1 if c not in "aeiou" else 0
-            assert run < 3, f"unpronounceable consonant run in {name}"
+    all_names = [t.name for t in world.territories] + [r.name for r in world.regions]
+    assert check_names_sayable(all_names)
     if shape in ("continent", "ring"):
         assert land_components(world) == 1 and not world.sea_edges
     elif shape == "two_fronts":
@@ -182,7 +222,7 @@ def check_world(world, shape, players=4):
         for t in world.territories:
             d = math.hypot(t.x - 500.0, t.y - 500.0)
             assert 130.0 < d < 470.0, f"ring centre not on the ring: {d}"
-            assert all(130.0 < math.hypot(vx - 500.0, vy - 500.0) < 470.0 for vx, vy in t.polygon)
+            assert all(100.0 < math.hypot(vx - 500.0, vy - 500.0) < 490.0 for vx, vy in t.polygon)
     report = fairness(world, players)
     assert report["ok"], report["reasons"]
     assert report["min_per_player"] >= 3
@@ -494,3 +534,82 @@ def test_generated_maps_pass_the_strict_map_check(shape):
     for seed in range(15):
         settings = Settings(players=4, territories=24 + seed, regions=5, shape=shape)
         validate(generate(settings, encode(settings, seed)))
+
+
+def test_polygons_never_self_crossing():
+    for shape in SHAPES:
+        for seed in range(12):
+            settings = Settings(players=4, territories=36, regions=5, shape=shape)
+            world = generate(settings, encode(settings, seed))
+            for t in world.territories:
+                assert 3 <= len(t.polygon) <= 60
+                assert is_simple(t.polygon), f"{shape} seed {seed} territory {t.id} self-crosses"
+                assert point_in_polygon((t.x, t.y), t.polygon)
+
+
+def test_names_are_sayable_and_distinct():
+    seen_world_names = set()
+    for shape in SHAPES:
+        for seed in range(8):
+            settings = Settings(players=4, territories=48, regions=6, shape=shape)
+            world = generate(settings, encode(settings, seed))
+            check_names_sayable([t.name for t in world.territories] + [r.name for r in world.regions])
+            seen_world_names.add(world.name)
+    assert len(seen_world_names) >= 5, "world names should vary"
+    assert not all(name.endswith(" Lands") for name in seen_world_names)
+
+
+def test_coasts_are_jagged():
+    for shape in SHAPES:
+        counts = []
+        for seed in range(6):
+            settings = Settings(players=4, territories=36, regions=5, shape=shape)
+            counts.append([len(t.polygon) for t in generate(settings, encode(settings, seed)).territories])
+        assert sum(sum(c) for c in counts) / sum(len(c) for c in counts) >= 9.0
+        assert max(max(c) for c in counts) >= 12
+
+
+def test_island_regions_stay_on_one_island_when_numbers_allow():
+    for seed in range(6):
+        settings = Settings(players=4, territories=48, regions=12, shape="islands")
+        world = generate(settings, encode(settings, seed))
+        comps = land_component_sets(world)
+        assert len(comps) >= 2
+        assert settings.regions >= 2 * len(comps)
+        for r in world.regions:
+            members = {t.id for t in world.territories if t.region == r.id}
+            assert any(members <= comp for comp in comps), f"region {r.id} spans islands"
+
+
+def test_islands_differ_in_land_count():
+    differing = 0
+    for seed in range(20):
+        settings = Settings(players=4, territories=48, regions=6, shape="islands")
+        sizes = sorted(len(c) for c in land_component_sets(generate(settings, encode(settings, seed))))
+        if max(sizes) - min(sizes) >= 1:
+            differing += 1
+    assert differing >= 10
+
+
+def land_component_sets(world):
+    adj = [set() for _ in world.territories]
+    sea = set(world.sea_edges)
+    for a, b in world.edges:
+        if (a, b) not in sea:
+            adj[a].add(b)
+            adj[b].add(a)
+    seen, comps = set(), []
+    for start in range(len(adj)):
+        if start in seen:
+            continue
+        stack, comp = [start], set()
+        seen.add(start)
+        while stack:
+            v = stack.pop()
+            comp.add(v)
+            for w in adj[v]:
+                if w not in seen:
+                    seen.add(w)
+                    stack.append(w)
+        comps.append(comp)
+    return comps

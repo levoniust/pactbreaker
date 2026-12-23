@@ -282,19 +282,29 @@ def _regular(radius: float, cx: float = 500.0, cy: float = 500.0, sides: int = 4
 # ---------------------------------------------------------------- shapes
 
 class _Blob:
-    __slots__ = ("cx", "cy", "rx", "ry")
+    __slots__ = ("cx", "cy", "rx", "ry", "rot")
 
-    def __init__(self, cx: float, cy: float, rx: float, ry: float):
-        self.cx, self.cy, self.rx, self.ry = cx, cy, rx, ry
+    def __init__(self, cx: float, cy: float, rx: float, ry: float, rot: float = 0.0):
+        self.cx, self.cy, self.rx, self.ry, self.rot = cx, cy, rx, ry, rot
+
+    @property
+    def extent(self) -> float:
+        """Largest reach from the centre in any direction."""
+        return max(self.rx, self.ry)
 
     def inside(self, x: float, y: float, scale: float = 1.0) -> bool:
-        return ((x - self.cx) / (self.rx * scale)) ** 2 + ((y - self.cy) / (self.ry * scale)) ** 2 <= 1.0
+        dx, dy = x - self.cx, y - self.cy
+        c, s = math.cos(-self.rot), math.sin(-self.rot)
+        lx, ly = dx * c - dy * s, dx * s + dy * c
+        return (lx / (self.rx * scale)) ** 2 + (ly / (self.ry * scale)) ** 2 <= 1.0
 
     def polygon(self) -> list[tuple[float, float]]:
         pts: list[tuple[float, float]] = []
-        for i in range(24):
-            a = 2.0 * math.pi * i / 24
-            pts.append((self.cx + self.rx * math.cos(a), self.cy + self.ry * math.sin(a)))
+        for i in range(28):
+            a = 2.0 * math.pi * i / 28
+            lx, ly = self.rx * math.cos(a), self.ry * math.sin(a)
+            c, s = math.cos(self.rot), math.sin(self.rot)
+            pts.append((self.cx + lx * c - ly * s, self.cy + lx * s + ly * c))
         return pts
 
 
@@ -302,15 +312,15 @@ def _grid_in_blob(blob: _Blob, count: int, rng: random.Random) -> list[tuple[flo
     step = math.sqrt(math.pi * blob.rx * blob.ry / max(1, count)) * 1.12
     while True:
         cand: list[tuple[float, float]] = []
-        ix = int(math.floor((-blob.rx - 10) / step)) - 1
+        ix = int(math.floor((-blob.extent - 10) / step)) - 1
         while True:
             x = blob.cx + (ix + 0.5) * step
-            if x > blob.cx + blob.rx + 10:
+            if x > blob.cx + blob.extent + 10:
                 break
-            iy = int(math.floor((-blob.ry - 10) / step)) - 1
+            iy = int(math.floor((-blob.extent - 10) / step)) - 1
             while True:
                 y = blob.cy + (iy + 0.5) * step
-                if y > blob.cy + blob.ry + 10:
+                if y > blob.cy + blob.extent + 10:
                     break
                 if blob.inside(x, y, 0.90):
                     cand.append((x, y))
@@ -351,36 +361,44 @@ def _make_blobs(
 ) -> tuple[list[tuple[float, float]], list[_Blob], list[int], tuple[float, float] | None]:
     """Return (points, blobs, blob_index_per_point, ring (r_in, r_out) or None)."""
     if shape == "continent":
-        blob = _Blob(500.0, 500.0, rng.uniform(385.0, 445.0), rng.uniform(345.0, 415.0))
+        blob = _Blob(500.0, 500.0, rng.uniform(370.0, 450.0), rng.uniform(280.0, 420.0),
+                       rng.uniform(-0.6, 0.6))
         return _grid_in_blob(blob, n, rng), [blob], [0] * n, None
     if shape == "two_fronts":
         left = _Blob(
-            rng.uniform(240.0, 260.0), rng.uniform(470.0, 530.0),
-            rng.uniform(195.0, 215.0), rng.uniform(310.0, 370.0),
+            rng.uniform(240.0, 255.0), rng.uniform(465.0, 535.0),
+            rng.uniform(200.0, 235.0), rng.uniform(290.0, 360.0),
+            rng.uniform(-0.25, 0.25),
         )
         right = _Blob(
-            rng.uniform(740.0, 760.0), rng.uniform(470.0, 530.0),
-            rng.uniform(195.0, 215.0), rng.uniform(310.0, 370.0),
+            rng.uniform(745.0, 760.0), rng.uniform(465.0, 535.0),
+            rng.uniform(200.0, 235.0), rng.uniform(290.0, 360.0),
+            rng.uniform(-0.25, 0.25),
         )
-        left_count = max(2, min(n - 2, int(round(n * rng.uniform(0.42, 0.58)))))
+        left_count = max(3, min(n - 3, int(round(n * rng.uniform(0.35, 0.65)))))
         pts = _grid_in_blob(left, left_count, rng) + _grid_in_blob(right, n - left_count, rng)
         return pts, [left, right], [0] * left_count + [1] * (n - left_count), None
     if shape == "islands":
         k = min(6, max(3, n // 6))
         blobs: list[_Blob] = []
-        for _ in range(300):
+        for _ in range(400):
             if len(blobs) >= k:
                 break
-            rx, ry = rng.uniform(135.0, 170.0), rng.uniform(120.0, 155.0)
-            cand = _Blob(rng.uniform(rx + 25.0, 975.0 - rx), rng.uniform(ry + 25.0, 975.0 - ry), rx, ry)
-            if all(math.hypot(cand.cx - b.cx, cand.cy - b.cy) > cand.rx + b.rx + 70.0 for b in blobs):
+            # Islands differ clearly: wide range of sizes and elongations.
+            rx, ry = rng.uniform(115.0, 165.0), rng.uniform(100.0, 155.0)
+            extent = max(rx, ry)
+            cand = _Blob(
+                rng.uniform(extent + 25.0, 975.0 - extent), rng.uniform(extent + 25.0, 975.0 - extent),
+                rx, ry, rng.uniform(-0.7, 0.7),
+            )
+            if all(math.hypot(cand.cx - b.cx, cand.cy - b.cy) > cand.extent + b.extent + 60.0 for b in blobs):
                 blobs.append(cand)
         while len(blobs) < k:  # shrink and retry; the box is generous
             cand = _Blob(
                 rng.uniform(180.0, 820.0), rng.uniform(180.0, 820.0),
                 rng.uniform(95.0, 125.0), rng.uniform(90.0, 115.0),
             )
-            if all(math.hypot(cand.cx - b.cx, cand.cy - b.cy) > cand.rx + b.rx + 55.0 for b in blobs):
+            if all(math.hypot(cand.cx - b.cx, cand.cy - b.cy) > cand.extent + b.extent + 55.0 for b in blobs):
                 blobs.append(cand)
             else:
                 blobs = []
@@ -388,9 +406,16 @@ def _make_blobs(
             blobs = [
                 _Blob(240.0 + 280.0 * (i % 3), 230.0 + 270.0 * (i // 3), 120.0, 110.0) for i in range(k)
             ]
+        # Land counts per island differ by at most 2, so a single-island
+        # region layout can still be fair. Islands differ in form (size
+        # range, elongation, orientation) instead.
         counts = [n // k] * k
         for i in rng.sample(range(k), n - (n // k) * k):
             counts[i] += 1
+        if rng.random() < 0.7:
+            donor = rng.choice([i for i, c in enumerate(counts) if c == max(counts)])
+            counts[donor] -= 1
+            counts[rng.randrange(k)] += 1
         pts: list[tuple[float, float]] = []
         assign: list[int] = []
         for bi, (blob, cnt) in enumerate(zip(blobs, counts)):
@@ -403,13 +428,13 @@ def _make_blobs(
             return pts, [_Blob(500.0, 500.0, 430.0, 400.0)], [0] * n, None
         return pts, blobs, assign, None
     # ring
-    r_out = rng.uniform(435.0, 455.0)
-    width = min(280.0, max(160.0, 160.0 + 1.5 * (n - 12)))
+    r_out = rng.uniform(430.0, 458.0)
+    width = min(300.0, max(140.0, 130.0 + 1.7 * (n - 12)))
     r_in = r_out - width
     pts = []
     for i in range(n):
-        angle = 2.0 * math.pi * i / n + rng.uniform(-0.22, 0.22) * (2.0 * math.pi / n)
-        radius = (r_in + r_out) / 2.0 + rng.uniform(-0.18, 0.18) * width
+        angle = 2.0 * math.pi * i / n + rng.uniform(-0.24, 0.24) * (2.0 * math.pi / n)
+        radius = (r_in + r_out) / 2.0 + rng.uniform(-0.20, 0.20) * width
         pts.append((500.0 + radius * math.cos(angle), 500.0 + radius * math.sin(angle)))
     return pts, [], [], (r_in, r_out)
 
@@ -496,6 +521,153 @@ def _shared_segments(polys: list[list[tuple[float, float]]]) -> set[tuple[int, i
                 edges.add((uniq[x], uniq[y]))
     return edges
 
+
+
+def _point_in_polygon(p: tuple[float, float], poly: list[tuple[float, float]]) -> bool:
+    inside = False
+    for i in range(len(poly)):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % len(poly)]
+        if (y1 > p[1]) != (y2 > p[1]) and p[0] < (x2 - x1) * (p[1] - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def _is_simple(poly: list[tuple[float, float]]) -> bool:
+    """True when no two non-adjacent polygon edges cross."""
+    n = len(poly)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        for j in range(i + 1, n):
+            if len({i, (i + 1) % n, j, (j + 1) % n}) < 4:
+                continue
+            c, d = poly[j], poly[(j + 1) % n]
+            if (cross(c, d, a) > 0) != (cross(c, d, b) > 0) and (cross(a, b, c) > 0) != (cross(a, b, d) > 0):
+                return False
+    return True
+
+
+def _jaggedify(
+    polys: list[list[tuple[float, float]]], points: list[tuple[float, float]], rng: random.Random, shape: str
+) -> list[list[tuple[float, float]]]:
+    """Replace straight edges by jagged polylines, identically on both sides.
+
+    Inner borders are replaced once per unique segment, so neighbouring
+    territories share the exact same polyline. Coast edges are grouped
+    into chains along each polygon and subdivided by arc length, with
+    signed offsets (headlands outward, bays inward) tapered to zero at
+    the chain ends. A coast offset is capped by the distance from the
+    territory centre to the chain, so the centre stays inside and the
+    new line stays on the centre's side of the old coast. The result
+    stays a graph over the old line, hence simple; over-long results
+    fall back to the original polygon.
+    """
+    owners: dict[tuple[tuple[float, float], tuple[float, float]], list[int]] = {}
+    for tid, poly in enumerate(polys):
+        for i in range(len(poly)):
+            key = tuple(sorted((poly[i], poly[(i + 1) % len(poly)])))
+            owners.setdefault(key, []).append(tid)
+    insertions: dict[tuple[int, int], list[tuple[float, float]]] = {}
+
+    # Inner borders: one shared jagged line per segment.
+    for key in sorted(owners):
+        tids = sorted(set(owners[key]))
+        if len(tids) != 2:
+            continue
+        a, b = key
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        if length < 45.0:
+            continue
+        nx, ny = -(b[1] - a[1]) / length, (b[0] - a[0]) / length
+        amp = min(7.0, 0.07 * length)
+        if length < 110.0:
+            off = rng.choice([-1.0, 1.0]) * amp * rng.uniform(0.6, 1.0)
+            line = [(a[0] + 0.5 * (b[0] - a[0]) + nx * off, a[1] + 0.5 * (b[1] - a[1]) + ny * off)]
+        else:
+            s = amp * rng.uniform(0.5, 1.0)
+            line = [
+                (a[0] + 0.25 * (b[0] - a[0]) + nx * s, a[1] + 0.25 * (b[1] - a[1]) + ny * s),
+                (a[0] + 0.75 * (b[0] - a[0]) - nx * s, a[1] + 0.75 * (b[1] - a[1]) - ny * s),
+            ]
+        for tid in tids:
+            poly = polys[tid]
+            for i in range(len(poly)):
+                if {poly[i], poly[(i + 1) % len(poly)]} == {a, b}:
+                    insertions[(tid, i)] = line if poly[i] == a else list(reversed(line))
+                    break
+
+    # Coasts: subdivide each chain of consecutive single-owner edges.
+    coast_cap = 20.0 if shape == "ring" else 26.0
+    for tid, poly in enumerate(polys):
+        n = len(poly)
+        is_coast = [
+            len(set(owners[tuple(sorted((poly[i], poly[(i + 1) % n])))])) == 1 for i in range(n)
+        ]
+        if not any(is_coast) or all(is_coast):
+            continue
+        start = next(i for i, c in enumerate(is_coast) if not c)
+        order = [(start + k) % n for k in range(n)]
+        chains: list[list[int]] = []
+        current: list[int] = []
+        for i in order:
+            if is_coast[i]:
+                current.append(i)
+            elif current:
+                chains.append(current)
+                current = []
+        if current:
+            chains.append(current)
+        site = points[tid]
+        for chain in chains:
+            verts = [poly[chain[0]]] + [poly[(i + 1) % n] for i in chain]
+            seg_lens = [math.hypot(verts[j + 1][0] - verts[j][0], verts[j + 1][1] - verts[j][1]) for j in range(len(chain))]
+            total = sum(seg_lens)
+            if total < 24.0:
+                continue
+            min_dist = min(
+                abs((verts[j + 1][0] - verts[j][0]) * (site[1] - verts[j][1])
+                     - (verts[j + 1][1] - verts[j][1]) * (site[0] - verts[j][0])) / seg_lens[j]
+                for j in range(len(chain)) if seg_lens[j] > 0
+            )
+            amp = min(coast_cap, 0.42 * min_dist, 0.30 * total)
+            if amp < 2.0:
+                continue
+            humps = max(1, round(total / 70.0))
+            phase = rng.uniform(0.0, 2.0 * math.pi)
+            # Walk the chain, inserting a point every ~24 units.
+            target = 24.0
+            acc = 0.0
+            for j, seg in enumerate(seg_lens):
+                while acc + seg >= target and target < total - 1.0:
+                    f = (target - acc) / seg
+                    base = (verts[j][0] + f * (verts[j + 1][0] - verts[j][0]),
+                            verts[j][1] + f * (verts[j + 1][1] - verts[j][1]))
+                    u = target / total
+                    envelope = math.sin(math.pi * u) ** 0.5
+                    off = amp * envelope * math.sin(2.0 * math.pi * humps * u + phase)
+                    dx, dy = verts[j + 1][0] - verts[j][0], verts[j + 1][1] - verts[j][1]
+                    nx, ny = -dy / seg, dx / seg
+                    if nx * (base[0] - site[0]) + ny * (base[1] - site[1]) < 0:
+                        nx, ny = -nx, -ny
+                    insertions.setdefault((tid, chain[j]), []).append(
+                        (base[0] + nx * off, base[1] + ny * off)
+                    )
+                    target += 24.0
+                acc += seg
+
+    out: list[list[tuple[float, float]]] = []
+    for tid, poly in enumerate(polys):
+        rebuilt: list[tuple[float, float]] = []
+        for i in range(len(poly)):
+            rebuilt.append(poly[i])
+            rebuilt.extend(insertions.get((tid, i), []))
+        rebuilt = _snap(rebuilt)
+        out.append(rebuilt if 3 <= len(rebuilt) <= 60 else poly)
+    return out
 
 # ---------------------------------------------------------------- graph
 
@@ -821,6 +993,60 @@ def _assign_regions(
     return region_of
 
 
+def _land_components(n: int, land_edges: set[tuple[int, int]]) -> list[list[int]]:
+    adj = _adjacency(n, land_edges)
+    components: list[list[int]] = []
+    seen: set[int] = set()
+    for start in range(n):
+        if start in seen:
+            continue
+        comp, stack = [], [start]
+        seen.add(start)
+        while stack:
+            v = stack.pop()
+            comp.append(v)
+            for w in adj[v]:
+                if w not in seen:
+                    seen.add(w)
+                    stack.append(w)
+        components.append(sorted(comp))
+    return components
+
+
+def _assign_regions_by_component(
+    n: int, n_regions: int, land_edges: set[tuple[int, int]], rng: random.Random
+) -> list[int] | None:
+    """Regions confined to one landmass, when the numbers allow it.
+
+    Returns None when there are fewer regions than landmasses (some
+    region would have to span the sea). Otherwise each landmass gets
+    regions in proportion to its size (at least one each), assigned
+    and balanced using land edges only.
+    """
+    components = _land_components(n, land_edges)
+    if n_regions < len(components):
+        return None
+    # One region per landmass, then split the largest landmasses first
+    # so average region sizes stay as equal as possible.
+    quotas = [1] * len(components)
+    while sum(quotas) < n_regions:
+        quotas[max(range(len(components)), key=lambda i: len(components[i]) / quotas[i])] += 1
+    region_of = [-1] * n
+    offset = 0
+    for comp, quota in zip(components, quotas):
+        remap = {node: idx for idx, node in enumerate(comp)}
+        local_edges = {
+            (remap[a], remap[b]) for a, b in land_edges if a in remap and b in remap
+        }
+        local = _balance_regions(
+            _assign_regions(len(comp), quota, local_edges, rng), quota, local_edges
+        )
+        for node, local_region in zip(comp, local):
+            region_of[node] = offset + local_region
+        offset += quota
+    return region_of
+
+
 def _balance_regions(region_of: list[int], n_regions: int, edges: set[tuple[int, int]]) -> list[int]:
     """Shift boundary territories toward smaller regions until balanced.
 
@@ -882,55 +1108,100 @@ def _balance_regions(region_of: list[int], n_regions: int, edges: set[tuple[int,
 
 # ---------------------------------------------------------------- names
 
+# Syllables are onset + vowel (+ coda), so a name built from 2 or 3 of
+# them is sayable by construction: short, with vowel groups of one or
+# two letters and consonant runs of at most two.
 _ONSETS = (
     "", "b", "c", "d", "f", "g", "k", "l", "m", "n", "p", "r", "s", "t", "v", "z",
-    "br", "cr", "dr", "gr", "kl", "kr", "pl", "pr", "tr", "th", "sh",
+    "br", "cr", "dr", "gr", "pl", "tr", "ch", "sh", "th",
 )
-_VOWELS = ("a", "e", "i", "o", "u", "ae", "ia", "io", "ou", "ue")
-_CODAS = ("", "", "b", "d", "l", "m", "n", "r", "s", "t", "v", "th", "n")
+_VOWELS = ("a", "e", "i", "o", "u", "a", "e", "i", "o", "u", "ai", "au", "oi", "ea")
+_CODAS = ("", "", "", "b", "d", "l", "m", "n", "r", "s", "t", "v", "k", "g", "th", "sh")
 
 
 def _syllable(rng: random.Random) -> str:
     return rng.choice(_ONSETS) + rng.choice(_VOWELS) + rng.choice(_CODAS)
 
 
-def _pronounceable(name: str) -> bool:
-    if not (3 <= len(name) <= 12) or not name.isalpha():
-        return False
-    if not any(c in "aeiou" for c in name.lower()):
-        return False
-    run = 0
+def _vowel_groups(name: str) -> int:
+    groups = 0
+    in_group = False
     for c in name.lower():
-        run = run + 1 if c not in "aeiou" else 0
-        if run >= 3:
+        if c in "aeiou":
+            if not in_group:
+                groups += 1
+                in_group = True
+        else:
+            in_group = False
+    return groups
+
+
+def _pronounceable(name: str) -> bool:
+    """2-3 syllables, at most 9 letters, no run of 3 consonants or vowels."""
+    if not (4 <= len(name) <= 9) or not name.isalpha():
+        return False
+    if not 2 <= _vowel_groups(name) <= 3:
+        return False
+    run_cons = run_vow = 0
+    for c in name.lower():
+        if c in "aeiou":
+            run_vow, run_cons = run_vow + 1, 0
+        else:
+            run_cons, run_vow = run_cons + 1, 0
+        if run_cons >= 3 or run_vow >= 3:
             return False
     return True
 
 
+def _edit_distance(a: str, b: str) -> int:
+    if len(a) < len(b):
+        a, b = b, a
+    previous = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        current = [i]
+        for j, cb in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (ca != cb)))
+        previous = current
+    return previous[-1]
+
+
+def _clearly_different(name: str, others) -> bool:
+    """Distinct at a glance: different opening pair, edit distance > 2."""
+    return all(name[:2] != other[:2] and _edit_distance(name, other) > 2 for other in others)
+
+
 def _make_names(rng: random.Random, count: int, used: set[str]) -> list[str]:
     names: list[str] = []
-    for _ in range(2000):
+    pool = list(used)
+    for _ in range(4000):
         if len(names) >= count:
             break
-        name = "".join(_syllable(rng) for _ in range(2 if rng.random() < 0.6 else 3))
-        name = name.capitalize()
-        if name not in used and name not in names and _pronounceable(name):
+        name = "".join(_syllable(rng) for _ in range(2 if rng.random() < 0.55 else 3)).capitalize()
+        if _pronounceable(name) and _clearly_different(name, pool + names):
             names.append(name)
-    if len(names) < count:  # extremely unlikely: lengthen with a syllable
-        i = 0
-        while len(names) < count:
-            cand = (
-                (names[i % max(1, len(names))] + _syllable(rng)).capitalize()
-                if names
-                else _syllable(rng).capitalize()
-            )
-            if cand not in used and cand not in names and _pronounceable(cand):
-                names.append(cand)
-            i += 1
-            if i > 10000:
-                raise RuntimeError("could not make enough pronounceable names")
+    if len(names) < count:  # extremely unlikely: try harder with new onsets
+        for _ in range(20000):
+            if len(names) >= count:
+                break
+            name = "".join(_syllable(rng) for _ in range(2 if rng.random() < 0.5 else 3)).capitalize()
+            if _pronounceable(name) and _clearly_different(name, pool + names):
+                names.append(name)
+    if len(names) < count:
+        raise RuntimeError("could not make enough pronounceable, distinct names")
     used.update(names)
     return names
+
+
+_WORLD_TEMPLATES = (
+    "{name} Lands", "The {name} Coast", "Kingdom of {name}", "The {name} Reach",
+    "{name} Shores", "New {name}", "The Valley of {name}", "{name} Fields",
+    "The {name} Haven", "Port {name}", "The {name} Isles", "{name} the Bold",
+)
+
+
+def _world_name(rng: random.Random, used: set[str]) -> str:
+    base = _make_names(rng, 1, used)[0]
+    return rng.choice(_WORLD_TEMPLATES).format(name=base)
 
 
 # ---------------------------------------------------------------- codes
@@ -992,15 +1263,37 @@ def _generate_once(settings: Settings, rng: random.Random) -> WorldMap:
     points, blobs, assign, ring = _make_blobs(settings.shape, n, rng)
     points = _lloyd(points, settings.shape, blobs, assign, ring)
     polys = _make_polygons(points, settings.shape, blobs, assign, ring)
+    polys = _jaggedify(polys, points, rng, settings.shape)
     land = _shared_segments(polys)
     sea, _comps = _make_sea_edges(n, points, land)
     edges = _prune_edges(n, points, land, sea, rng)
-    region_of = _balance_regions(_assign_regions(n, settings.regions, edges, rng, sea=sea), settings.regions, edges)
+    def choose_regions() -> list[int]:
+        # On islands, keep each region on one island whenever that can
+        # also stay fair (region sizes within 2); otherwise regions may
+        # span the sea, which the numbers then require.
+        if settings.shape == "islands":
+            single = _assign_regions_by_component(n, settings.regions, set(edges) - set(sea), rng)
+            if single is not None:
+                single_sizes = [single.count(r) for r in range(settings.regions)]
+                if max(single_sizes) - min(single_sizes) <= 2:
+                    return single
+        return _balance_regions(
+            _assign_regions(n, settings.regions, edges, rng, sea=sea), settings.regions, edges
+        )
+
+    region_of = choose_regions()
     for _ in range(6):
         sizes = [region_of.count(r) for r in range(settings.regions)]
         if max(sizes) - min(sizes) <= 1:
             break
-        candidate = _balance_regions(_assign_regions(n, settings.regions, edges, rng, sea=sea), settings.regions, edges)
+        if settings.shape == "islands":
+            candidate = choose_regions()
+            if candidate == region_of:
+                break
+        else:
+            candidate = _balance_regions(
+                _assign_regions(n, settings.regions, edges, rng, sea=sea), settings.regions, edges
+            )
         cand_sizes = [candidate.count(r) for r in range(settings.regions)]
         if max(cand_sizes) - min(cand_sizes) < max(sizes) - min(sizes):
             region_of, sizes = candidate, cand_sizes
@@ -1023,7 +1316,7 @@ def _generate_once(settings: Settings, rng: random.Random) -> WorldMap:
         for i in range(settings.regions)
     )
     world = WorldMap(
-        name=f"{region_names[0]} Lands",
+        name=_world_name(rng, used),
         territories=territories,
         regions=regions,
         edges=tuple(sorted(edges)),
@@ -1037,9 +1330,13 @@ def _usable(world: WorldMap) -> bool:
     if len(world.territories) < 3:
         return False
     for t in world.territories:
-        if len(t.polygon) < 3 or abs(_signed_area(list(t.polygon))) <= 1e-6:
+        if len(t.polygon) < 3 or len(t.polygon) > 60 or abs(_signed_area(list(t.polygon))) <= 1e-6:
+            return False
+        if not _is_simple(list(t.polygon)) or not _point_in_polygon((t.x, t.y), list(t.polygon)):
             return False
         if not (-1.0 <= t.x <= 1001.0 and -1.0 <= t.y <= 1001.0):
+            return False
+        if any(not (0.0 <= vx <= 1000.0 and 0.0 <= vy <= 1000.0) for vx, vy in t.polygon):
             return False
     adj = _adjacency(len(world.territories), set(world.edges))
     if not _connected(len(world.territories), adj):
@@ -1084,9 +1381,10 @@ def generate(settings: Settings, code: str | None = None) -> WorldMap:
     for attempt in range(12):
         rng = random.Random(seed + 7919 * attempt)
         world = _generate_once(settings, rng)
-        if last is None or _usable(world):
+        usable = _usable(world)
+        if last is None or usable:
             last = world
-        if _usable(world) and fairness(world, settings.players)["ok"]:
+        if usable and fairness(world, settings.players)["ok"]:
             return WorldMap(
                 name=world.name,
                 territories=world.territories,
