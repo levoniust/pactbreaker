@@ -509,7 +509,7 @@ def test_offer_examples_are_gated_by_settings_on_real_game():
     prompt = real_request(game, 0, "turn")
     for kind in ("ceasefire", "shared_border", "joint_target", "end_pact"):
         assert kind in prompt
-    assert '"0":2' in prompt
+    assert '"0":1' in prompt
     assert '"sources":[]' in prompt and '"sources":[{"territory":0,"armies":2}]' in prompt
     quiet = real_game(pacts=False, stakes=False, sweeteners=False, secret_pacts=False)
     quiet_prompt = real_request(quiet, 0, "turn")
@@ -554,3 +554,27 @@ def test_request_says_who_you_are_and_how_old_offers_were_answered():
     assert 'You are seat 1, named "Bob".' in texts[1]
     assert "answer (refuse)" in texts[0] and "answer (refuse)" in texts[1]
     assert "refuse)" not in texts[2] and "Not now." not in texts[2]  # Cleo only knows that they talked
+
+
+@pytest.mark.parametrize("seat", [0, 1, 2])
+def test_the_real_engine_accepts_every_offer_example_from_every_seat(seat):
+    """Models copy the numbers of an example: they must be right for the seat that reads them."""
+    from pactbreaker.dice import ScriptedDice
+    from pactbreaker.engine import Game
+    from pactbreaker.settings import make
+    from pactbreaker.views import facts, view
+    from pactbreaker.worldmap import small_map
+
+    def game():
+        order = [seat, *(s for s in range(3) if s != seat)]
+        return Game.new(make("standard", players=3, start_pool=0, start_armies=4), small_map(), ScriptedDice(),
+                        ["Ann", "Bob", "Cleo"], order=order, owner=[t % 3 for t in range(len(small_map().territories))])
+
+    g = game()
+    text = request(view(g, seat), facts(g, seat), "turn", [])
+    offers = [json.loads(line[line.index('{"to"'):]) for line in text.splitlines()
+              if '{"to":' in line and '"terms":{' in line]
+    kinds = [o["terms"]["kind"] for o in offers]
+    assert kinds == ["ceasefire", "shared_border", "joint_target", "end_pact"]
+    for offer in offers[:3]:  # there is no pact yet that could be ended
+        assert game().act(seat, {"type": "offer", **offer})

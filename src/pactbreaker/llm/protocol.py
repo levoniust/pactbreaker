@@ -716,22 +716,44 @@ def _view_settings(view: Any) -> dict:
     return _dict(view.get("settings")) if isinstance(view, dict) else {}
 
 
-def _pact_format(settings: dict) -> list[str]:
+def _table(view: dict) -> dict[str, Any]:
+    """Own seat, partner, third player and lands for the examples: models copy example numbers literally."""
+    me = view.get("seat") if _is_int(view.get("seat")) else 0
+    rivals = [p["seat"] for p in view.get("players") or [] if isinstance(p, dict) and _is_int(p.get("seat"))
+              and p["seat"] != me and p.get("alive", True)]
+    for entry in _dict(view.get("turn")).get("open") or []:
+        other = entry.get("from") if isinstance(entry, dict) else None
+        if other in rivals:  # the player who waits for the answer comes first
+            rivals.remove(other)
+            rivals.insert(0, other)
+    lands = [t for t in view.get("territories") or [] if isinstance(t, dict) and _is_int(t.get("id"))]
+    mine = max((t for t in lands if t.get("owner") == me), key=lambda t: t.get("armies") or 0, default={"id": 0})["id"]
+    other = rivals[0] if rivals else (1 if me == 0 else 0)
+    owner = {t["id"]: t.get("owner") for t in lands}
+    border = next(([a, b] for a, b in _dict(view.get("world")).get("edges") or []
+                   if {owner.get(a), owner.get(b)} == {me, other}), [mine, mine + 1])
+    return {"me": me, "other": other, "third": rivals[1] if len(rivals) > 1 else None, "mine": mine, "border": border}
+
+
+def _pact_format(settings: dict, table: dict) -> list[str]:
     """How stakes, sweeteners and sources work, only for what the settings allow."""
     if not _setting(settings, "pacts", True):
         return []
     stakes_on = bool(_setting(settings, "stakes", True))
     sweeteners_on = bool(_setting(settings, "sweeteners", True))
     lines = []
+    me, other = table["me"], table["other"]
+    pays = (f'an object with exactly the two partners: the number next to a seat is what that seat pays. '
+            f'{{"{me}":1,"{other}":0}} = you pay 1 and seat {other} pays nothing; '
+            f'{{"{me}":0,"{other}":1}} = seat {other} pays 1 and you pay nothing.')
     if stakes_on and sweeteners_on:
-        lines.append('"stakes" and "sweeteners" are objects from seat (as a string) to armies, '
-                     'for example {"0": 2, "1": 0}.')
+        lines.append(f'"stakes" and "sweeteners" are each {pays} A sweetener goes to the partner as a gift.')
         given = "my own stake plus my own sweetener"
     elif stakes_on:
-        lines.append('"stakes" is an object from seat (as a string) to armies, for example {"0": 2, "1": 0}.')
+        lines.append(f'"stakes" is {pays}')
         given = "my own stake"
     elif sweeteners_on:
-        lines.append('"sweeteners" is an object from seat (as a string) to armies, for example {"0": 2, "1": 0}.')
+        lines.append(f'"sweeteners" is {pays} It goes to the partner as a gift.')
         given = "my own sweetener"
     else:
         given = "nothing"
@@ -744,7 +766,7 @@ def _pact_format(settings: dict) -> list[str]:
     return lines
 
 
-def _offer_examples(settings: dict) -> list[str]:
+def _offer_examples(settings: dict, table: dict) -> list[str]:
     if not _setting(settings, "pacts", True):
         return []
     stakes_on = bool(_setting(settings, "stakes", True))
@@ -752,7 +774,7 @@ def _offer_examples(settings: dict) -> list[str]:
     secret_on = bool(_setting(settings, "secret_pacts", True))
 
     def amounts(a: int, b: int) -> dict[str, int]:
-        return {"0": a, "1": b}
+        return {str(table["me"]): a, str(table["other"]): b}
 
     def terms(kind: str, **extra: Any) -> dict:
         out: dict[str, Any] = {"kind": kind}
@@ -770,19 +792,25 @@ def _offer_examples(settings: dict) -> list[str]:
     def offer(to: int, terms_: dict, sources: list) -> str:
         return _compact({"to": to, "terms": terms_, "sources": sources})
 
-    ceasefire_sources = [{"territory": 0, "armies": 2}] if stakes_on else (
-        [{"territory": 0, "armies": 1}] if sweeteners_on else [])
-    return [
-        "Offer examples (full offers):",
-        offer(1, terms("ceasefire", stakes=amounts(2, 0), sweeteners=amounts(0, 1)), ceasefire_sources),
-        offer(1, terms("shared_border", max_armies=3, borders=[1, 2]), []),
-        offer(1, terms("joint_target", target=2, stakes=amounts(1, 0)),
-              [{"territory": 0, "armies": 1}] if stakes_on else []),
-        offer(1, terms("end_pact", pact_id=0), []),
+    def from_mine(armies: int) -> list:
+        return [{"territory": table["mine"], "armies": armies}] if armies else []
+
+    other = table["other"]
+    lines = [
+        "Offer examples (full offers with invented numbers, not advice):",
+        "You stake 1 and give 1, the partner stakes 1: "
+        + offer(other, terms("ceasefire", stakes=amounts(1, 1), sweeteners=amounts(1, 0)),
+                from_mine(int(stakes_on) + int(sweeteners_on))),
+        "Nobody pays anything: "
+        + offer(other, terms("shared_border", max_armies=3, borders=table["border"]), []),
     ]
+    if table["third"] is not None:
+        lines.append("You stake 1, the partner nothing: " + offer(
+            other, terms("joint_target", target=table["third"], stakes=amounts(1, 0)), from_mine(int(stakes_on))))
+    return [*lines, offer(other, terms("end_pact", pact_id=0), [])]
 
 
-def _kind_prompt(kind: str, settings: dict) -> tuple[str, list[str], str]:
+def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str], str]:
     """(title, description lines, example) for one kind, gated by the settings."""
     pacts_on = bool(_setting(settings, "pacts", True))
     talk = 'one "message": {"to": <seat or "all">, "text": "..."}' + (
@@ -799,15 +827,15 @@ def _kind_prompt(kind: str, settings: dict) -> tuple[str, list[str], str]:
                 'without "placements" to negotiate before placing. After a message or offer the game '
                 'waits for the answer and then asks again, and actions after it in the same answer are dropped.']
         return ("Place your new armies, or negotiate first with one message or offer.",
-                desc + _pact_format(settings) + _offer_examples(settings),
+                desc + _pact_format(settings, table) + _offer_examples(settings, table),
                 '{"diary": "My plan for this turn.", "placements": [{"territory": 0, "armies": 2}]}')
     if kind == "attack":
         desc = ['Use "attacks": a list of {"from": <id>, "to": <id>, "stop_when_armies_left": <count>, '
                 '"advance": <optional count>}. Add "end_attacks": true together with attacks to end the '
                 'attack phase in the same answer. Use an empty "attacks" list to end the attack phase '
                 f'with no attacks. Optionally add {talk} before the attacks, as in turn.']
-        return ("Make your attacks, or end the attack phase.", desc + _pact_format(settings)
-                + _offer_examples(settings),
+        return ("Make your attacks, or end the attack phase.", desc + _pact_format(settings, table)
+                + _offer_examples(settings, table),
                 '{"diary": "What I am attacking and why.", '
                 '"attacks": [{"from": 0, "to": 1, "stop_when_armies_left": 1}]}')
     if kind == "move":
@@ -815,8 +843,8 @@ def _kind_prompt(kind: str, settings: dict) -> tuple[str, list[str], str]:
                 f'turn without moving. The attacks of this turn are over: a move shifts armies between two '
                 'territories you own, connected through your own land; it never enters land of another player '
                 f'or empty land. Optionally add {talk} before the move, as in turn.']
-        return ("Make your one move, or end your turn.", desc + _pact_format(settings)
-                + _offer_examples(settings),
+        return ("Make your one move, or end your turn.", desc + _pact_format(settings, table)
+                + _offer_examples(settings, table),
                 '{"diary": "My move and why.", "move": {"from": 0, "to": 1, "armies": 2}}')
     if kind == "reply":
         return ("Reply to the message addressed to you.",
@@ -828,7 +856,7 @@ def _kind_prompt(kind: str, settings: dict) -> tuple[str, list[str], str]:
             '"refuse" or "counter". accept and counter need "sources"; counter also needs "terms"; '
             '"text" is optional. Accept with "sources": [] when you give nothing. '
             'Do not use the id from the example.']
-    return ("Answer the offer addressed to you.", desc + _pact_format(settings),
+    return ("Answer the offer addressed to you.", desc + _pact_format(settings, table),
             '{"diary": "How I want to answer this offer.", "id": 0, "answer": "refuse"}')
 
 def _compact(value: Any) -> str:
@@ -1173,7 +1201,7 @@ def request(view: dict, facts: dict, kind: str, diary: list[str], error: str | N
     """
     if kind not in KINDS:
         raise ValueError(f"unknown kind: {kind!r}")
-    title, description, example = _kind_prompt(kind, _view_settings(view))
+    title, description, example = _kind_prompt(kind, _view_settings(view), _table(view))
     me = view.get("seat")
     names = {p.get("seat"): p.get("name") for p in view.get("players") or [] if isinstance(p, dict)}
     lines = [
