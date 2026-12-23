@@ -1,0 +1,295 @@
+/* tournaments.css — the tournament screens: the list (#/tournaments), the new form
+   and one tournament (#/tournaments/ID). Only t-* classes live here; base.css keeps
+   the shared parts (panels, buttons, fields, chips, toasts). */
+
+.t-panel {
+  gap: 18px;
+}
+
+.t-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.t-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.t-back {
+  margin-left: auto;
+}
+
+.t-intro {
+  color: var(--dim);
+  max-width: 70ch;
+}
+
+.t-new {
+  font-size: clamp(1.1rem, 2.6vw, 1.3rem);
+  padding: 16px 26px;
+  min-height: 56px;
+  align-self: flex-start;
+}
+
+/* --- the list ------------------------------------------------------------------ */
+
+.t-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.t-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 14px 16px;
+}
+
+.t-item-main {
+  min-width: 0;
+}
+
+.t-item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.t-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--dim);
+  font-size: 0.92rem;
+}
+
+.t-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.t-state {
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+
+.t-state--running { border-color: var(--accent); color: var(--accent); }
+.t-state--done { border-color: var(--good); color: var(--good); }
+.t-state--error { border-color: var(--danger); color: var(--danger); }
+
+.t-bar {
+  height: 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  overflow: hidden;
+  min-width: 120px;
+  max-width: 260px;
+  flex: 1 1 120px;
+}
+
+.t-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+}
+
+.t-bar-text {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* --- the new form --------------------------------------------------------------- */
+
+.t-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.t-players-note {
+  color: var(--dim);
+  font-size: 0.92rem;
+  max-width: 70ch;
+}
+
+.t-entrants {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.t-entrant {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 14px;
+  align-items: end;
+}
+
+.t-entrant-head {
+  grid-column: 1 / -1;
+  font-weight: 600;
+}
+
+.t-count-line {
+  font-size: 1.05rem;
+}
+
+.t-problem {
+  color: var(--danger);
+  font-size: 0.92rem;
+  margin: 4px 0 0;
+  min-height: 0;
+}
+
+.t-problem:empty {
+  margin: 0;
+}
+
+.t-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+/* --- one tournament -------------------------------------------------------------- */
+
+.t-sentence {
+  font-size: clamp(1.05rem, 2.4vw, 1.25rem);
+  max-width: 70ch;
+}
+
+.t-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.t-failed {
+  color: var(--warn);
+  font-size: 0.92rem;
+  max-width: 80ch;
+}
+
+.t-controls {
+  gap: 10px;
+}
+
+.t-live {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.t-live h2,
+.t-rank-section h2,
+.t-chart-section h2,
+.t-h2h-section h2 {
+  font-size: 1.1rem;
+  margin-bottom: 6px;
+}
+
+.t-live-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.t-live-id {
+  color: var(--dim);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.t-scroll {
+  overflow-x: auto;
+}
+
+.t-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.95rem;
+}
+
+.t-table th,
+.t-table td {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.t-table th {
+  background: var(--panel-2);
+  font-weight: 600;
+}
+
+.t-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.t-table .t-name {
+  overflow-wrap: anywhere;
+  min-width: 8ch;
+}
+
+.t-empty {
+  color: var(--dim);
+}
+
+.t-chart-svg {
+  width: 100%;
+  height: auto;
+  max-width: 720px;
+}
+
+.t-chart-label {
+  fill: var(--dim);
+  font-size: 13px;
+}
+
+.t-chart-num {
+  fill: var(--text);
+  font-size: 13px;
+}
+
+.t-chart-bar {
+  fill: var(--accent);
+}
+
+.t-h2h-cell {
+  text-align: center;
+}
+
+/* --- narrow screens ---------------------------------------------------------------- */
+
+@media (max-width: 560px) {
+  .t-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .t-item-actions {
+    justify-content: flex-start;
+  }
+
+  .t-back {
+    margin-left: 0;
+  }
+}

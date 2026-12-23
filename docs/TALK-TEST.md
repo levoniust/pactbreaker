@@ -26,3 +26,24 @@ and 10 that were already finished do not count. Rules, maps, number of pairs and
 
 Same day 12:10: the other model had to stop too, its computer ran out of memory. With it only pair 9 was finished; pairs 8 and 10 to 23 are
 still to be played.
+
+## Result, 2026-12-23: NOT passed
+
+All 24 pairs counted (`tests/gate_talk.py`):
+
+| Measured | Silent | Talking | Difference | p | Needed |
+|---|---|---|---|---|---|
+| Land changing hands, per turn | 1.035 | 0.913 | -11.8 % | 0.008 | 15 % and p < 0.025 |
+| Focus on one victim | 0.428 | 0.477 | +11.4 % | 0.065 | 15 % and p < 0.025 |
+| Attack on a neighbour under a ceasefire | | 20 of 175 (11 %) | | | at most half of |
+| Attack on a neighbour without one | | 408 of 625 (65 %) | | | the free rate: fulfilled |
+
+Every broken and kept pact was recorded correctly. So pacts are taken seriously and talking does change the war, but by less than was asked
+for before the start. The bar stays where it was: the gate is not passed.
+
+A look afterwards, a hint and no proof because nobody planned it: in the 12 games in which at least a fifth of the borders was under a
+ceasefire 18 % less land changed hands, in the other 12 only 2 %. 81 of 142 offers were signed, about three pacts per game of 6 rounds. The
+pacts work; they are too seldom worth signing.
+
+**Next.** A rule that makes a kept pact worth something, as a setting (off until the owner decides), and the same test again with new maps,
+its rules written down before the first game.
