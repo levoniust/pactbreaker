@@ -44,8 +44,8 @@ def _final_loss(state) -> int:
     growth = getattr(state.settings, "plague_growth", 1)
     try:
         return int(base * (growth ** (state.round - first)))
-    except (TypeError, ValueError, OverflowError):
-        return 0
+    except OverflowError:  # a growth like 1.5 over very many rounds: more than anyone can have
+        return 10**9
 
 
 def _owned_armies(state, seat) -> dict[int, int]:
@@ -198,8 +198,8 @@ def next_loss(state, seat) -> int:
     growth = getattr(state.settings, "plague_growth", 1)
     try:
         return int(base * (growth ** max(0, player.plague_level)))
-    except (TypeError, ValueError, OverflowError):
-        return 0
+    except OverflowError:  # a growth like 1.5 over very many rounds: more than anyone can have
+        return 10**9
 
 
 def end_turn(state, seat, dice, emit) -> None:
@@ -253,6 +253,7 @@ def final_plague(state, dice, emit) -> None:
         return
     base = _final_loss(state)
     losses: dict[int, int] = {}
+    own_plague: set[int] = set()  # only a player's own Black Death raises their level
     for seat in alive:
         player = _player(state, seat)
         would_be = 0
@@ -263,6 +264,8 @@ def final_plague(state, dice, emit) -> None:
         ):
             would_be = next_loss(state, seat)
         losses[seat] = max(base, would_be)
+        if would_be > 0:
+            own_plague.add(seat)
     if dice is None and any(losses[seat] > 0 and _owned_armies(state, seat) for seat in alive):
         raise RuleError("no_dice", "Final Plague needs a dice object")
     all_territories: list[list[int]] = []
@@ -272,7 +275,7 @@ def final_plague(state, dice, emit) -> None:
         total, emptied = _apply_losses(state, lost)
         if total > 0:
             player = _player(state, seat)
-            if player is not None:
+            if player is not None and seat in own_plague:
                 player.plague_level += 1
             all_territories.extend([t, lost[t]] for t in sorted(lost) if lost[t] > 0)
         all_emptied.extend(emptied)

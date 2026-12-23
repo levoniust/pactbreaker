@@ -375,3 +375,16 @@ class Series:
 per finished game, written before the next game starts. A game is never counted twice, also not after a crash between two writes.
 Differences between two entrants or variants come with the number of games and a 95 % interval; with too few games the summary
 says so in words instead of naming a winner.
+
+### tune.py
+Measures whether the rules are fair and how long games last, with bots, in parallel processes (`processes`, default: half the cores).
+```python
+def measure(settings: Settings, bots: list[str], games: int, first_seed: int = 1, processes: int | None = None) -> dict
+    # {"games", "win_by_turn_position": [share], "win_by_start_area": [share], "win_by_bot": {name: share}, each with a 95 % interval,
+    #  "rounds": {"p25", "p50", "p75", "p90", "max"}, "plague_ended": share, "first_elimination_round": median, "failed": [{"seed", "why"}]}
+def fair(result: dict, tolerance: float = 0.02) -> tuple[bool, str]    # shares within 1/players +- tolerance, and enough games to tell
+def final_plague_table(player_counts, territory_counts, games) -> dict # dynamic default round: later than 3 of 4 games needed without it
+python -m pactbreaker.tune --players 4 --territories 42 --bots greedy,greedy,greedy,greedy --games 20000 [--json out]
+```
+Bots change places from game to game, so a strong bot does not look like a strong seat. The same seeds give the same result with any
+number of processes.

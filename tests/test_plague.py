@@ -584,3 +584,25 @@ def test_best_chance_is_bounded_and_monotonic(attackers, defenders, due):
     assert 0.0 <= low <= 1.0
     assert 0.0 <= high <= 1.0
     assert high >= low - 1e-9
+
+
+def test_final_plague_raises_only_the_level_of_idle_players():
+    from dataclasses import replace
+
+    from pactbreaker.dice import SecretDice
+    from pactbreaker.model import Settings
+
+    state = make_state([0, 0, 1, 1, 1], [9, 9, 9, 9, 9], settings=replace(Settings(), final_plague_round=5), round=5)
+    state.players[1].idle_streak = 2
+    plague.final_plague(state, SecretDice(bytes(32)), lambda *a: None)
+    assert (state.players[0].plague_level, state.players[1].plague_level) == (0, 1)
+
+
+def test_an_overflowing_loss_is_huge_and_not_zero():
+    from dataclasses import replace
+
+    from pactbreaker.model import Settings
+
+    state = make_state([0, 1, 1, 1, 1], [9] * 5, settings=replace(Settings(), plague_growth=1.5))
+    state.players[0].plague_level = 5000
+    assert plague.next_loss(state, 0) >= 10**9
