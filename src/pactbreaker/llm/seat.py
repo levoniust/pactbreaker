@@ -1,0 +1,124 @@
+"""One LLM seat: asks the model, parses the answer, retries once.
+
+`decide` returns actions for `Game.act`, or None so the caller uses
+`Game.fallback`. With an `error` (the engine refused the previous
+answer) it makes exactly one attempt. `Offline` propagates; `TooSlow`
+and `Refused` count as failed attempts. After each call,
+`last_thinking`, `last_diary` and `last_reply` hold what the model said.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from .protocol import BadAnswer, _candidates, _diary, _strip_think, instructions, parse, request
+from .connect import Offline, Refused, Reply, TooSlow
+from pactbreaker.views import facts as _facts, view as _view
+
+if TYPE_CHECKING:  # pragma: no cover
+    from pactbreaker.engine import Game
+    from pactbreaker.llm.connect import ChatModel
+
+_KINDS = ("placement", "turn", "attack", "move", "reply", "answer")
+
+__all__ = ["LlmSeat"]
+
+
+def _extract_diary(text: str) -> str:
+    """Best-effort diary line from a refused answer, for `last_diary`."""
+    if not isinstance(text, str):
+        return ""
+    found = ""
+    for candidate in _candidates(_strip_think(text.lstrip("\ufeff"))):
+        if isinstance(candidate, dict):
+            try:
+                found = _diary(candidate)
+            except BadAnswer:
+                continue
+    return found
+
+
+def _kind_for(game: Any, waiting: Any) -> str | None:
+    if isinstance(waiting, dict):
+        kind = waiting.get("kind")
+        if kind is not None and kind not in _KINDS:
+            return None
+        if kind in ("reply", "answer") or (kind in _KINDS and kind != "turn"):
+            return kind
+        if kind == "turn":
+            phase = str(getattr(game.state.phase, "value", game.state.phase)).lower()
+            if phase == "over":
+                return None
+            return {"placement": "placement", "reinforce": "turn", "attack": "attack",
+                    "move": "move"}.get(phase, "turn")
+    phase = getattr(game.state.phase, "value", game.state.phase)
+    return {"placement": "placement", "reinforce": "turn", "attack": "attack", "move": "move"}.get(str(phase).lower())
+
+
+class LlmSeat:
+    """An LLM player seat. Keeps its diary; one retry, then None."""
+
+    def __init__(self, model: ChatModel, settings: Any, personality: str | None = None,
+                 time_limit: float = 600, diary: list[str] | None = None):
+        self.model = model
+        self.settings = settings
+        self.personality = personality
+        self.time_limit = time_limit
+        self.diary: list[str] = list(diary) if diary is not None else []
+        self.last_thinking: str = ""
+        self.last_diary: str = ""
+        self.last_reply: Reply | None = None
+        self.last_attempts: int = 0
+
+    def decide(self, game: Game, seat: int, waiting: dict, error: str | None = None,
+               on_text: Any = None, on_thinking: Any = None) -> list[dict] | None:
+        self.last_thinking = ""
+        self.last_diary = ""
+        self.last_reply = None
+        self.last_attempts = 0
+        kind = _kind_for(game, waiting)
+        if kind not in _KINDS:
+            return None
+        view = _view(game, seat)
+        facts = _facts(game, seat)
+        if isinstance(waiting, dict) and waiting:
+            view = dict(view)
+            facts = dict(facts)
+            view.setdefault("waiting", waiting)
+            facts.setdefault("waiting", waiting)
+        expected_id = waiting.get("id") if isinstance(waiting, dict) and isinstance(waiting.get("id"), int) else None
+        attempts = 1 if error is not None else 2
+        attempt_error: str | None = error
+        for _attempt in range(attempts):
+            reply: Reply | None = None
+            try:
+                messages = [
+                    {"role": "system", "content": instructions(self.settings, self.personality)},
+                    {"role": "user", "content": request(view, facts, kind, self.diary, error=attempt_error)},
+                ]
+                self.last_attempts += 1
+                reply = self.model.ask(messages, self.time_limit, on_text, on_thinking)
+                self.last_reply = reply
+                self.last_thinking = reply.thinking
+                actions, diary_line = parse(reply.text, kind)
+            except BadAnswer as exc:
+                attempt_error = exc.reason
+                self.last_diary = _extract_diary(reply.text) if reply is not None else ""
+                continue
+            except Offline:
+                raise
+            except (TooSlow, Refused) as exc:
+                attempt_error = f"{type(exc).__name__}: {exc}" if str(exc).strip() else type(exc).__name__
+                continue
+            if expected_id is not None and kind in ("reply", "answer"):
+                if not actions or actions[0].get("id") != expected_id:
+                    got = actions[0].get("id") if actions else None
+                    attempt_error = f"id must be {expected_id}, got {got!r}"
+                    continue
+            if not actions:
+                attempt_error = "no actions returned"
+                continue
+            self.last_diary = diary_line
+            self.diary.append(diary_line)
+            return actions
+        return None

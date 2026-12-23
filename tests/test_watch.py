@@ -54,10 +54,10 @@ def test_a_whole_game_reaches_the_page_in_pieces_and_is_saved(tmp_path, served):
             break
         time.sleep(0.01)
     seen.update({r["no"]: r for r in _get(f"{url}/data?after={after}")["records"]})
-    assert [seen[n]["event"] for n in sorted(seen)] == show.game.events
+    assert [seen[n]["event"] for n in sorted(seen)] == json.loads(json.dumps(show.game.events))
     again = _get(served(watch.Replay(tmp_path / "game.json")) + "/data?after=-1")
     assert again["replay"] is True and again["board"]["labels"] == ["Model A", "bot: greedy", "bot: opportunist"]
-    assert [r["event"] for r in again["records"]] == show.game.events
+    assert [r["event"] for r in again["records"]] == json.loads(json.dumps(show.game.events))
 
 
 def test_pieces_of_a_thought_become_one_record_until_something_happens():
