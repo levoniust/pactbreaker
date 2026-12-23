@@ -400,7 +400,9 @@ game is the request limit all its cloud models share.
 
 Numbers never give away hidden things: while minds are closed every caller gets the events numbered 1, 2, 3, ... for them alone, in
 the view, the stream (`after` counts the same way) and the answer to an action. Public pacts are numbered 0, 2, 4, ..., secret ones get
-odd numbers counted per pair, and a wrong pact number always gets the same refusal. When minds open, load the view again.
+odd numbers counted per pair, and a wrong pact number always gets the same refusal. When minds open, load the view again:
+from then on events, `number` and `after` are the real ones. The reason in a `fallback` event is public, so it is a fixed text; what was
+wrong is a note among the thoughts.
 
 Tokens: 32 random bytes, header `Authorization: Bearer`, compared in constant time. Thoughts and secrets of others: only in games
 without people, with open minds, after a cheat, or when the game is over. Bodies over 1 MB, bad JSON, unknown paths and wrong

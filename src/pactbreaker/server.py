@@ -1000,8 +1000,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 def shown(game: Any) -> dict:
                     return views.view(game, caller.seat)
-            # "number" goes back with the next action; it stays the seat's own count when minds open
-            self._json(200, read(lambda game: {**shown(game), "number": len(views.events_for(game.events, caller.seat))}))
+            def numbered(game: Any) -> dict:
+                view = shown(game)
+                return {**view, "number": len(view["events"])}  # goes back with the next action, and as `after`
+
+            self._json(200, read(numbered))
         elif caller.role == "host":
             if record.minds_open():
                 self._json(200, read(views.spectator))
@@ -1076,6 +1079,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         action = body.get("action")
         self._need(isinstance(action, dict), "action must be an object")
         number = self._int(body, "number", minimum=0)
+        if record.minds_open():  # the view had every event; the runner counts what this seat may see
+            seen = record.game.events
+            number = len(views.events_for(seen[:number], caller.seat)) if number <= len(seen) else -1
         events = record.runner.submit(caller.seat, action, number)  # stale number -> RuleError -> 409
         if not record.minds_open():
             before = len(views.events_for(record.game.events[:events[0]["no"] - 1], caller.seat)) if events else 0
@@ -1275,6 +1281,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if shown is not None and (after is None or shown["no"] > after):
                     send({"kind": "event", "data": shown})
             for rec in backlog:  # text pieces only: events never enter the buffer
+                if after is not None and rec["kind"] == "text" and rec["data"].get("no", after + 1) <= after:
+                    continue  # the words of an event this reader has already
                 if not conn.dead and self._allowed(rec, record, caller):
                     send(rec)
             while not conn.dead:

@@ -940,6 +940,7 @@ class Store:
             raise SaveError("bad_state", f"cannot rebuild fork source: {exc}") from exc
         new_meta = dict(meta)
         new_meta["counted"] = False
+        new_meta.pop("cheat", None)  # the copy starts with minds closed, also when it is opened again later
         round_ = src_state.get("round", 1)
         turn_no = src_state.get("turn_no", 0)
         seat = src_state.get("turn", {}).get("seat", 0)

@@ -314,13 +314,20 @@ def find(state: Any, pact_id: Any) -> Pact | None:
 def _new_id(state: Any, a: int, b: int, secret: bool) -> int:
     """Public pacts count 0, 2, 4, ...; secret ones have odd numbers, counted for each pair on its own.
     With one count for all, the number of the next pact would tell how many secret ones others have signed."""
+    taken = {p.id for p in state.pacts}  # games saved by an older version have other numbers
     if not secret:
-        return 2 * sum(not p.terms.get("secret", False) for p in state.pacts)
+        number = 2 * sum(not p.terms.get("secret", False) for p in state.pacts)
+        while number in taken:
+            number += 2
+        return number
     low, high = sorted((a, b))
     pair = high * (high - 1) // 2 + low
     pairs = len(state.players) * (len(state.players) - 1) // 2
     earlier = sum(p.terms.get("secret", False) and {p.a, p.b} == {a, b} for p in state.pacts)
-    return 2 * (pair + pairs * earlier) + 1
+    number = 2 * (pair + pairs * earlier) + 1
+    while number in taken:
+        number += 2 * pairs
+    return number
 
 
 def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:

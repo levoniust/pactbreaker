@@ -148,7 +148,7 @@ class Runner:
             if self._spec(seat).get("kind", "person") != "person":
                 raise RuleError("not_a_person", f"seat {seat} is not played by a person")
             current = len(views.events_for(self.game.events, seat))
-            if number != current:
+            if isinstance(number, bool) or not isinstance(number, int) or number != current:
                 raise RuleError("stale", f"the game has moved on: {current} events now, this answer said {number}")
             try:
                 events = self._commit(lambda: self.game.act(seat, action))
@@ -272,7 +272,8 @@ class Runner:
         try:
             action = self._bot_action(seat)
         except Exception as exc:
-            self._fallback(seat, f"bot error: {exc!r}", gen, epoch)
+            self.last_error = self.last_error or repr(exc)
+            self._fallback(seat, "bot error", gen, epoch)
             return
         self._apply(seat, action, gen, epoch)
 
@@ -374,7 +375,8 @@ class Runner:
                     if not was_retry:
                         retry_error = outcome[1]
                         break  # nothing of this answer was played: ask once more with the error
-                    self._fallback(seat, outcome[1], gen, epoch)  # a second refusal: fallback
+                    # a second refusal. The fallback is public and the reason may name reserved armies or stakes: noted above
+                    self._fallback(seat, "illegal action", gen, epoch)
                     return
                 played += 1
 
@@ -513,7 +515,8 @@ class Runner:
             try:
                 events = self._commit(lambda: self.game.act(seat, action))
             except RuleError as exc:
-                events = self._commit(lambda: self.game.fallback(seat, f"illegal action: {exc.message}"))
+                self._note_mistake(seat, f"rules: {exc.message}")  # not in the public event: it may name reserved armies
+                events = self._commit(lambda: self.game.fallback(seat, "illegal action"))
             self._report(events)
             self._poke = True
             self._cv.notify_all()

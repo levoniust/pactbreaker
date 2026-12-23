@@ -361,7 +361,8 @@ def test_second_refusal_uses_fallback():
     r.start()
     assert wait_for(lambda: r.status()["state"] == "over")
     assert StubbornSeat.calls == 2  # one retry, then fallback
-    assert game.fallbacks == [(0, "forbidden action")]
+    assert game.fallbacks == [(0, "illegal action")]  # public, so without details
+    assert any(t["kind"] == "mistake" and "forbidden action" in t["text"] for t in r.thoughts)
     r.stop()
 
 
@@ -538,7 +539,7 @@ def test_llm_refuses_twice_to_answer_then_fallback():
     r.start()
     assert wait_for(lambda: game.fallbacks)
     assert WrongSeat.calls == 3  # two refusals of the answer, then a clean turn
-    assert game.fallbacks == [(1, "no such open talk for this seat")]
+    assert game.fallbacks == [(1, "illegal action")]
     r.stop()
 
 

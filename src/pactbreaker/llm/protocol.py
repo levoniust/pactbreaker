@@ -1134,7 +1134,7 @@ def _event_line(event: dict) -> str:
     else:
         bits = []
         for key, value in list(data.items())[:4]:
-            if key != "text" and (isinstance(value, (int, float, str, bool)) or key in ("from", "to", "seat")):
+            if key not in ("text", "key") and (isinstance(value, (int, float, str, bool)) or key in ("from", "to", "seat")):
                 bits.append(f"{key}={value}")
         detail = " ".join(bits)
     return f"{prefix} {detail}".strip()[:160]
