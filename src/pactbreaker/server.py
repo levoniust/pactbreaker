@@ -38,7 +38,7 @@ import threading
 import time
 import urllib.parse
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import views
@@ -48,6 +48,7 @@ from .elo import Scoreboard, setup_key
 from .engine import Game
 from .estimate import duration
 from .llm.connect import Budget
+from .maps import MapBook, check_map, world_from_map
 from .model import Phase, RuleError, Settings
 from .models import ModelBook
 from .odds import capture_chance, expected_losses
@@ -596,6 +597,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "games" and not tail:
                 if self._admin():
                     self._get_games(tail, query)
+            elif target == "maps" and not tail:
+                if self._admin():
+                    self._get_maps(tail, query)
             elif target == "games" and _ID_RE.fullmatch(tail[0]):
                 self._get_game(tail, query)
             elif target == "rooms" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
@@ -612,6 +616,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "models" and not tail:
                 if self._admin():
                     self._post_models(tail, query)
+            elif target == "maps" and not tail:
+                if self._admin():
+                    self._post_maps(tail, query)
             elif target == "models" and len(tail) == 2 and _ID_RE.fullmatch(tail[0]) and tail[1] == "test":
                 if self._admin():
                     self._post_model_test(tail, query)
@@ -642,6 +649,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if target == "models" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
                 if self._admin():
                     self._delete_model(tail, query)
+            elif target == "maps" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
+                if self._admin():
+                    self._delete_map(tail, query)
             else:
                 self._fail(404, "not_found", "no such call")
         else:
@@ -870,6 +880,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._fail(502, "speech_failed", "the speech server did not answer")
             return
         self._bytes(200, sound, ctype, {"Cache-Control": "no-store"})
+    # -- /api/maps (admin only) --------------------------------------------------------------
+
+    def _get_maps(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        maps = []
+        for entry in self.server.map_book.list():
+            data = self.server.map_book.get(entry["id"])
+            if data is not None:
+                maps.append({"id": entry["id"], **data})
+        self._json(200, {"maps": maps})
+
+    def _post_maps(self, tail: list[str], query: str) -> None:
+        self._need(not tail, "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        problems = check_map(body)
+        self._need(not problems, "the map has problems: " + "; ".join(problems))
+        try:
+            map_id = self.server.map_book.save(body)
+        except ValueError as exc:
+            self._fail(400, "bad_map", str(exc))  # the book's own words: safe to say
+            return
+        self._json(201, {"id": map_id})
+
+    def _delete_map(self, tail: list[str], query: str) -> None:
+        self._need(len(tail) == 1 and _ID_RE.fullmatch(tail[0]), "no such call")
+        try:
+            self.server.map_book.remove(tail[0])
+        except KeyError:
+            self._fail(404, "no_map", "no such map")
+            return
+        self._json(200, {"ok": True})
 
     # -- /api/games: list, create, open (admin) ----------------------------------------------
 
@@ -921,7 +964,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return spec
 
     def _post_games(self, tail: list[str], query: str) -> None:
-        """POST /api/games (admin): create {settings, seats, world_code?, open_minds?, cloud_requests?, open_seats?}."""
+        """POST /api/games (admin): create {settings, seats, world_code? or map, open_minds?, cloud_requests?, open_seats?}."""
         self._need(not tail, "no such call")
         body = self._read_json()
         if body is None:
@@ -949,9 +992,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # a cloud seat without a limit, a model or effort that does not exist: a clean 400 before anything is saved
         budget = self._budget_for(seats, cloud_requests)
         runner_seats = self._resolve_models(seats, budget)  # resolved once, passed to _register
-        world_code = self._opt_str(body, "world_code", maximum=2000)  # all settings changed: about 600
+        world_code = None
+        map_data = self._own_map(body)
+        if map_data is not None:
+            # an own map decides the world size: the settings take territories and regions from it
+            settings = replace(settings, territories=len(map_data["lands"]), regions=len(map_data["regions"]))
+            world = world_from_map(map_data)
+        else:
+            world_code = self._opt_str(body, "world_code", maximum=2000)  # all settings changed: about 600
+            world = generate_world(settings, world_code)
         open_minds = self._opt_bool(body, "open_minds")
-        world = generate_world(settings, world_code)
         dice = SecretDice.fresh()
         names = [str(seat["name"]) for seat in seats]
         game = Game.new(settings, world, dice, names)
@@ -960,6 +1010,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "open_minds": open_minds, "counted": not open_minds, "created": time.time(),
                 "cloud_requests": cloud_requests, "recorded": False,
                 "room": room, "title": str(world.name), "free_seats": sorted(open_seats)}
+        if map_data is not None:
+            meta["map"] = map_data  # the drawn map itself, so the game shows where it came from
         game_id = self.server.store.create(game, dice, meta)
         record = self._register(game_id, game, seats, open_minds, counted=meta["counted"],
                                 cloud_requests=cloud_requests, runner_seats=runner_seats, budget=budget,
@@ -1588,8 +1640,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                          **dict(zip(("lose_attackers", "lose_defenders"),
                                     expected_losses(attackers, defenders, max_loss)))})
 
+    def _own_map(self, body: dict) -> dict | None:
+        """The drawn map in a create or preview body, checked, or None for a world code."""
+        map_data = body.get("map")
+        if map_data is None:
+            return None
+        self._need(isinstance(map_data, dict), "map must be an object")
+        problems = check_map(map_data)
+        self._need(not problems, "the map has problems: " + "; ".join(problems))
+        return map_data
+
     def _post_world(self, tail: list[str], query: str) -> None:
-        """POST /api/world (admin): {settings, world_code?} -> the world for the preview."""
+        """POST /api/world (admin): {settings, world_code? or map} -> the world for the preview."""
         body = self._read_json()
         if body is None:
             return
@@ -1598,8 +1660,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         settings = Settings.from_dict(raw_settings)  # unknown keys raise RuleError -> 400
         problems = check_settings(settings)
         self._need(not problems, "the settings have problems: " + "; ".join(str(p) for p in problems))
-        world_code = self._opt_str(body, "world_code", maximum=2000)
-        world = generate_world(settings, world_code)
+        map_data = self._own_map(body)
+        if map_data is not None:
+            world = world_from_map(map_data)
+        else:
+            world_code = self._opt_str(body, "world_code", maximum=2000)
+            world = generate_world(settings, world_code)
         self._json(200, {"world": world.to_dict(), "code": world.code})
 
     # -- the event stream --------------------------------------------------------------------
@@ -1798,6 +1864,7 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.store = store if store is not None else Store(os.path.join(self.data_dir, "games.db"))
         self.book = ModelBook(os.path.join(self.data_dir, "models.json"))
         self.speaker = Speaker(self.data_dir)
+        self.map_book = MapBook(os.path.join(self.data_dir, "maps"))
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
         self.lock = threading.RLock()
