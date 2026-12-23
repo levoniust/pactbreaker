@@ -1,0 +1,214 @@
+/* chat.css — the reading window. Loaded by chat.js once.
+   Class names start with c-. Colours come from the theme variables with
+   safe fallbacks; colour is never the only sign (each seat also has a mark). */
+
+.c-chat [hidden] { display: none !important; }
+
+.c-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: min(76vh, 760px);
+  min-height: 360px;
+  color: var(--text, #eef6f4);
+  overflow-wrap: break-word;
+}
+
+.c-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line, #2e8f86);
+  scrollbar-width: thin;
+}
+
+.c-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  clip-path: none;
+  color: var(--dim, #aec6c0);
+  padding: 10px 12px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.c-tab:hover { color: var(--text, #eef6f4); box-shadow: none; }
+
+.c-tab[aria-selected="true"] {
+  color: var(--text, #eef6f4);
+  border-bottom-color: var(--accent, #2dd4bf);
+}
+
+.c-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.c-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 4px 12px;
+  scrollbar-width: thin;
+}
+
+.c-list { display: flex; flex-direction: column; gap: 10px; }
+
+.c-entry {
+  border: 1px solid var(--line, #2e8f86);
+  border-left: 3px solid var(--dim, #aec6c0);
+  border-radius: var(--radius, 6px);
+  background: var(--panel, #0b1214);
+  padding: 10px 12px;
+  /* Only what is near the window costs paint: thousands of old entries
+     stay cheap, and the browser keeps a height estimate for them. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.c-entry[data-seat="0"] { border-left-color: var(--seat0, #2dd4bf); }
+.c-entry[data-seat="1"] { border-left-color: var(--seat1, #ffa94d); }
+.c-entry[data-seat="2"] { border-left-color: var(--seat2, #ff7a8a); }
+.c-entry[data-seat="3"] { border-left-color: var(--seat3, #ffd166); }
+.c-entry[data-seat="4"] { border-left-color: var(--seat4, #b197fc); }
+.c-entry[data-seat="5"] { border-left-color: var(--seat5, #6cb4ff); }
+
+.c-entry.c-summary { background: transparent; border-style: dashed; }
+.c-entry.c-thought, .c-entry.c-diary { background: var(--panel-2, #0e181a); border-style: dashed; }
+
+.c-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+}
+
+.c-mark { font-weight: 700; }
+.c-mark.c-seat-0 { color: var(--seat0, #2dd4bf); }
+.c-mark.c-seat-1 { color: var(--seat1, #ffa94d); }
+.c-mark.c-seat-2 { color: var(--seat2, #ff7a8a); }
+.c-mark.c-seat-3 { color: var(--seat3, #ffd166); }
+.c-mark.c-seat-4 { color: var(--seat4, #b197fc); }
+.c-mark.c-seat-5 { color: var(--seat5, #6cb4ff); }
+
+.c-name { font-weight: 700; }
+.c-meta { color: var(--dim, #aec6c0); font-size: 0.9rem; }
+.c-text { margin: 0; }
+.c-summary-text { margin: 0; }
+.c-thought-label { margin: 0 0 4px; color: var(--dim, #aec6c0); font-size: 0.9rem; font-weight: 700; }
+.c-live-note { margin: 6px 0 0; color: var(--dim, #aec6c0); font-size: 0.9rem; }
+.c-empty { color: var(--dim, #aec6c0); margin: 8px 0; }
+
+.c-offer-card {
+  border: 1px solid var(--line, #2e8f86);
+  border-radius: var(--radius, 6px);
+  padding: 10px 12px;
+  background: var(--panel-2, #0e181a);
+}
+
+.c-offer-meta { margin: 0 0 6px; font-weight: 700; }
+.c-offer-promise { margin: 0 0 10px; }
+.c-offer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.c-offer-side { border-top: 1px solid var(--line, #2e8f86); padding-top: 6px; }
+.c-side-head { margin: 0 0 4px; font-weight: 700; }
+.c-offer-side p { margin: 0 0 2px; }
+.c-offer-break { margin: 10px 0 0; color: var(--dim, #aec6c0); }
+.c-offer-note { margin: 10px 0 0; }
+
+.c-pacts-head { margin: 12px 0 8px; }
+.c-pacts-head:first-child { margin-top: 0; }
+.c-pact {
+  border: 1px solid var(--line, #2e8f86);
+  border-left: 3px solid var(--accent, #2dd4bf);
+  border-radius: var(--radius, 6px);
+  background: var(--panel, #0b1214);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+.c-pact p { margin: 0 0 4px; }
+.c-pact-title { font-weight: 700; }
+
+.c-to-bottom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.c-composer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line, #2e8f86);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 46%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.c-status, .c-waiting-head { margin: 0; color: var(--dim, #aec6c0); }
+.c-waiting-head { font-weight: 700; color: var(--text, #eef6f4); }
+
+.c-form, .c-waiting-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--line, #2e8f86);
+  border-radius: var(--radius, 6px);
+  padding: 12px;
+  background: var(--panel, #0b1214);
+}
+
+.c-form-head { margin: 0; font-size: 1rem; }
+.c-field { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.c-field-label { font-weight: 700; }
+.c-help { color: var(--dim, #aec6c0); font-size: 0.92rem; margin: 0; }
+.c-form-error { color: var(--danger, #ff7a8a); margin: 0; }
+.c-waiting-text { margin: 0; }
+.c-offer-summary {
+  border-left: 3px solid var(--accent, #2dd4bf);
+  padding: 6px 10px;
+  margin: 0;
+  background: rgba(45, 212, 191, 0.07);
+}
+.c-btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Keep the decision buttons reachable while a tall card scrolls. */
+.c-waiting-card .c-btn-row,
+.c-form > button.primary:last-child {
+  position: sticky;
+  bottom: 8px;
+  background: var(--panel, #0b1214);
+  padding-top: 8px;
+  z-index: 1;
+}
+.c-small-btn { min-height: 40px; padding: 6px 12px; }
+.c-borders { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.c-border-label { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; }
+.c-border-label input { width: auto; min-height: 0; }
+.c-sources { display: flex; flex-direction: column; gap: 8px; }
+.c-source-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.c-source-row > * { flex: 1 1 120px; }
+.c-source-row > button { flex: 0 0 auto; }
+.c-counter-box { display: flex; flex-direction: column; gap: 10px; }
+
+@media (max-width: 700px) {
+  .c-chat { height: 92dvh; min-height: 340px; }
+  .c-offer-grid { grid-template-columns: minmax(0, 1fr); }
+  .c-composer { max-height: 58%; }
+  .c-btn-row button { flex: 1 1 120px; }
+  .c-source-row > * { flex-basis: calc(50% - 8px); }
+  .c-source-row > button { flex-basis: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .c-live-note { animation: none; }
+}
