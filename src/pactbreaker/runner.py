@@ -245,6 +245,7 @@ class Runner:
                     if self._spin_guard(seat, w, gen):
                         self._fallback(seat, "no progress", gen, epoch)
                         continue
+                    self._running(seat)
                 self._take_turn(seat, w, skind, gen, epoch)
             except SaveFailed:
                 # the save failed and the game was put back: retry the turn like an offline model,
@@ -343,6 +344,10 @@ class Runner:
                     return
                 retry_error = None
                 self._spin_tries = 0  # waiting out the retry is not spinning
+                with self._cv:
+                    if self._stale(seat, gen, epoch):
+                        return
+                    self._running(seat)  # it is asked again: not offline until it fails again
                 continue
             except Exception as exc:
                 self.last_error = repr(exc)
@@ -565,6 +570,11 @@ class Runner:
         if self._publish is not None:
             with suppress(Exception):
                 self._publish(kind, data)
+
+    def _running(self, seat: int) -> None:
+        """Inside the lock: this seat is being asked now; whatever the status said before is past."""
+        if self._shown[:2] != ("running", seat):
+            self._set_state("running", seat, "")
 
     def _set_state(self, state: str, seat: int | None, message: str) -> None:
         """Inside the lock: change the status and tell the listener about it."""

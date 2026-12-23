@@ -862,6 +862,54 @@ def test_offline_model_is_saved_waited_and_retried(monkeypatch):
     r.stop()
 
 
+def test_a_model_that_is_asked_again_is_not_offline_any_more(monkeypatch):
+    """A slow model may think for minutes after it came back: until its answer the status said "offline"."""
+    monkeypatch.setattr(rmod, "OFFLINE_RETRY_SECONDS", 0.05)
+    seen, runner = [], []
+
+    class FlakySeat:
+        def __init__(self, model, settings, personality=None, time_limit=600):
+            pass
+
+        def decide(self, game, seat, waiting, on_text=None, on_thinking=None, error=None):
+            seen.append(runner[0].status()["state"])
+            if len(seen) == 1:
+                raise Offline("connection refused")
+            return [{"type": "end_turn"}]
+
+    _llm_seat_mod.LlmSeat = FlakySeat
+    _bots_mod.BOTS["quick"] = QuickBot
+    QuickBot.queue = []
+    runner.append(make_runner(FakeGame(seats=2, max_rounds=1), [{"kind": "llm", "model": object()}, {"kind": "bot", "bot": "quick"}]))
+    runner[0].start()
+    assert wait_for(lambda: runner[0].status()["state"] == "over")
+    assert seen == ["running", "running"]
+    runner[0].stop()
+
+
+def test_the_status_stops_waiting_for_a_person_who_has_played(monkeypatch):
+    seen, runner = [], []
+
+    class Seat:
+        def __init__(self, model, settings, personality=None, time_limit=600):
+            pass
+
+        def decide(self, game, seat, waiting, on_text=None, on_thinking=None, error=None):
+            status = runner[0].status()
+            seen.append((status["state"], status["seat"]))
+            return [{"type": "end_turn"}]
+
+    _llm_seat_mod.LlmSeat = Seat
+    game = FakeGame(seats=2, max_rounds=1)
+    runner.append(make_runner(game, [{"kind": "person", "name": "Pia"}, {"kind": "llm", "model": object()}]))
+    runner[0].start()
+    assert wait_for(lambda: runner[0].status()["state"] == "waiting")
+    runner[0].submit(0, {"type": "end_turn"}, len(game.events))
+    assert wait_for(lambda: runner[0].status()["state"] == "over")
+    assert seen == [("running", 1)]
+    runner[0].stop()
+
+
 # -- person limits ------------------------------------------------------------------------
 
 

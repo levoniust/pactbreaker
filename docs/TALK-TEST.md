@@ -17,3 +17,12 @@ pairs, both directions count), **and** in 3 the rate with a ceasefire is at most
 must be recorded correctly: `tests/gate_talk.py` works out from the attacks alone which ceasefires were broken and compares.
 
 Otherwise the talking is decoration and has to be redesigned.
+
+## What happened during the test
+
+2026-12-23 11:08, before any result was judged: one of the three models was needed elsewhere. Pairs 0 to 7 were complete by then and stay.
+Pairs 8 to 23 are played with another local model on its seats, both games of a pair with the same one; three halves of pairs 8, 9
+and 10 that were already finished do not count. Rules, maps, number of pairs and the version of the program stay as they were.
+
+Same day 12:10: the other model had to stop too, its computer ran out of memory. With it only pair 9 was finished; pairs 8 and 10 to 23 are
+still to be played.
