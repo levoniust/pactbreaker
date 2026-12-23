@@ -7,7 +7,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from pactbreaker.settings import Settings
 from pactbreaker.worldgen import encode, generate
@@ -79,14 +78,6 @@ def board_for(world, owners=None, armies=None, reserved=None):
         "phase": "attack",
         "world": world,
     }
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as playwright:
-        launched = playwright.chromium.launch(headless=True)
-        yield launched
-        launched.close()
 
 
 @pytest.fixture
@@ -192,7 +183,7 @@ def test_renders_small_map_with_labels_and_viewbox(open_map):
     assert page.locator("text.pb-region-label").count() == 3
     assert page.locator("path.pb-sea-route").count() == 0
     label = page.locator('g.pb-land[data-id="0"]').get_attribute("aria-label")
-    assert label == "Northwatch, cyan, 2 armies"
+    assert label == "Northwatch, Seat 0, 2 armies"
     army = page.locator('g.pb-land[data-id="1"] .pb-land-army').text_content()
     assert army == "● 3"
     assert page.locator("svg.pb-map-svg").get_attribute("viewBox")

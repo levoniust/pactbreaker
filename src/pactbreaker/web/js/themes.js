@@ -10,8 +10,8 @@ export const THEMES = {
     css: {
       "--bg": "#000000",
       "--panel": "#05070d",
-      "--fg": "#e8f6ff",
-      "--muted": "#7fb6cc",
+      "--text": "#e8f6ff",
+      "--dim": "#7fb6cc",
       "--line": "#22d3ee",
       "--accent": "#22d3ee",
       "--accent-2": "#fb923c",
@@ -36,8 +36,8 @@ export const THEMES = {
     css: {
       "--bg": "#030711",
       "--panel": "#08101f",
-      "--fg": "#eef2ff",
-      "--muted": "#93a5c9",
+      "--text": "#eef2ff",
+      "--dim": "#93a5c9",
       "--line": "#818cf8",
       "--accent": "#818cf8",
       "--accent-2": "#f0abfc",
@@ -62,8 +62,8 @@ export const THEMES = {
     css: {
       "--bg": "#120d08",
       "--panel": "#1d150c",
-      "--fg": "#f3e9d2",
-      "--muted": "#c2a97e",
+      "--text": "#f3e9d2",
+      "--dim": "#c2a97e",
       "--line": "#d4af37",
       "--accent": "#d4af37",
       "--accent-2": "#e07a3f",
@@ -88,8 +88,8 @@ export const THEMES = {
     css: {
       "--bg": "#101418",
       "--panel": "#171d23",
-      "--fg": "#f2f5f7",
-      "--muted": "#aab6bf",
+      "--text": "#f2f5f7",
+      "--dim": "#aab6bf",
       "--line": "#9fb3c8",
       "--accent": "#4da3ff",
       "--accent-2": "#ffa64d",
@@ -114,8 +114,8 @@ export const THEMES = {
     css: {
       "--bg": "#f7f4ec",
       "--panel": "#ffffff",
-      "--fg": "#1c2430",
-      "--muted": "#4a5568",
+      "--text": "#1c2430",
+      "--dim": "#4a5568",
       "--line": "#2f6f8f",
       "--accent": "#0e7490",
       "--accent-2": "#c2410c",
@@ -135,6 +135,9 @@ export const THEMES = {
     line: { width: 2.2, glow: 0, dash: "6 4", corner: "round" },
   },
 };
+
+// the same meaning in every look; darker on a light page so that they stay readable
+const SIGNALS = { "--good": ["#8be28b", "#2f6b12"], "--warn": ["#ffa94d", "#9a4a00"], "--danger": ["#ff7a8a", "#b0122b"] };
 
 export const DEFAULT_THEME = "grid";
 
@@ -179,6 +182,10 @@ export function applyTheme(id) {
       for (const [key, value] of Object.entries(theme.css)) {
         root.style.setProperty(key, value);
       }
+      theme.seatColours.forEach((colour, seat) => root.style.setProperty("--seat" + seat, colour));
+      for (const [key, [dark, light]] of Object.entries(SIGNALS)) root.style.setProperty(key, theme.id === "light" ? light : dark);
+      root.style.setProperty("--panel-2", `color-mix(in srgb, ${theme.css["--panel"]} 88%, ${theme.css["--accent"]})`);
+      root.style.setProperty("--glow", theme.line.glow ? `0 0 8px color-mix(in srgb, ${theme.css["--accent"]} 55%, transparent)` : "none");
       root.dataset.theme = theme.id;
     }
     globalThis.localStorage?.setItem(KEY, theme.id);

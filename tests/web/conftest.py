@@ -21,7 +21,7 @@ _VIEWPORTS = ((1280, 800), (820, 1180), (390, 844))
 class Web:
     """Page helpers over one server and one browser."""
 
-    def __init__(self, base_url, httpd, playwright, browser, tmp_path):
+    def __init__(self, base_url, httpd, browser, tmp_path):
         self.base_url = base_url
         self.httpd = httpd
         self.admin_token = httpd.admin_token
@@ -31,7 +31,6 @@ class Web:
         self.page_errors = []
         self.pages = []
         self._contexts = []
-        self._playwright = playwright
         self._browser = browser
         self.last_game = None
 
@@ -144,24 +143,23 @@ class Web:
                 context.close()
             except Exception:
                 pass
-        try:
-            self._browser.close()
-        except Exception:
-            pass
-        try:
-            self._playwright.stop()
-        except Exception:
-            pass
+
+
+@pytest.fixture(scope="session")
+def browser():
+    """One browser for all tests of a process: two at once is what Playwright refuses."""
+    with sync_playwright() as playwright:
+        launched = playwright.chromium.launch(headless=True)
+        yield launched
+        launched.close()
 
 
 @pytest.fixture
-def web(tmp_path):
+def web(tmp_path, browser):
     httpd = GameServer(("127.0.0.1", 0), str(tmp_path / "data"), web_dir=str(WEB_DIR))
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
-    playwright = sync_playwright().start()
-    browser = playwright.chromium.launch(headless=True)
-    fixture = Web(f"http://127.0.0.1:{httpd.server_address[1]}", httpd, playwright, browser, tmp_path)
+    fixture = Web(f"http://127.0.0.1:{httpd.server_address[1]}", httpd, browser, tmp_path)
     fixture.page = fixture.new_page()
     try:
         yield fixture

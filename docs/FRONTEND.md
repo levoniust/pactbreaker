@@ -100,7 +100,8 @@ export function important(event)                  // conquered, pact_signed, pac
 
 ## js/map.js
 ```js
-export function createMap(container, world, theme) // -> {update(board, {animate}), select({from, to, choices: Set, hint}), onPick(fn(territoryId)), showAttack(rolls) -> Promise, zoomTo(ids), destroy()}
+export function createMap(container, world, theme) // -> {update(board, {animate}), select({from, to, choices: Set, hint}), onPick(fn(territoryId)), showAttack(rolls) -> Promise, zoomTo(ids), destroy(), setTheme(id), showPlague(ids), animatePlace(ids)}
+// `showAttack` takes one or more `rolled` events (at most four are shown); `hint` is a sentence shown on the map; also exports MARKS (the six seat marks)
 ```
 SVG, `viewBox` from the polygons with a margin; wheel and pinch zoom, drag, double click = whole map. A land is its polygon: thin outline in the
 region's tint, a glowing edge in the owner's colour, the army number in the middle with the seat's mark. Lands that may be picked glow and are
@@ -111,8 +112,9 @@ when there is room.
 ```js
 export const THEMES = {grid: {...}, space, medieval, plain, light}  // {id, title, css: {"--bg": ...}, seatColours: [6], seatNames: [6], armiesWord, landWord, pactWord, line: {width, glow, dash, corner}}
 export function applyTheme(id)                     // sets the css variables on <html>, remembers it
-export function current()
+export function current()                           // the id
 ```
+The variables a theme sets: --bg --panel --panel-2 --text --dim --line --accent --accent-2 --good --warn --danger --seat0..5 --region-0..5 --font --glow. No other colours in any css.
 Grid (inside a computer, glowing cyan and orange lines on black) is the default. Names and films of others are not used anywhere.
 
 ## js/chat.js

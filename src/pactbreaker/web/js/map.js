@@ -50,6 +50,38 @@ function centroidOf(polygon, fallback) {
   return fallback || { x: 0, y: 0 };
 }
 
+// The point of the land farthest from its border: there is room for the numbers, also in a crooked land.
+function roomiestPoint(polygon) {
+  const xs = polygon.map((p) => p[0]);
+  const ys = polygon.map((p) => p[1]);
+  let [x1, x2, y1, y2] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  let best = null;
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let i = 1; i < 12; i += 1) {
+      for (let j = 1; j < 12; j += 1) {
+        const x = x1 + ((x2 - x1) * i) / 12;
+        const y = y1 + ((y2 - y1) * j) / 12;
+        if (!pointInPolygon(x, y, polygon)) continue;
+        let room = Infinity;
+        for (let k = 0, m = polygon.length - 1; k < polygon.length; m = k, k += 1) {
+          const [ax, ay] = polygon[m];
+          const dx = polygon[k][0] - ax;
+          const dy = polygon[k][1] - ay;
+          const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+          // a number is wider than high: room to the sides counts less
+          room = Math.min(room, Math.hypot((ax + t * dx - x) / 1.4, ay + t * dy - y));
+        }
+        if (!best || room > best.room) best = { x, y, room };
+      }
+    }
+    if (!best) return null;
+    const w = (x2 - x1) / 6;
+    const h = (y2 - y1) / 6;
+    [x1, x2, y1, y2] = [best.x - w, best.x + w, best.y - h, best.y + h];
+  }
+  return best;
+}
+
 function fallbackPolygon(cx, cy, radius = 42) {
   const points = [];
   for (let i = 0; i < 6; i += 1) {
@@ -99,7 +131,8 @@ function normalizeWorld(raw) {
           .filter((point) => Array.isArray(point) && point.length >= 2 && isNum(point[0]) && isNum(point[1]))
           .map((point) => [point[0], point[1]])
       : [];
-    const centre = centroidOf(polygon, { x: isNum(entry.x) ? entry.x : 0, y: isNum(entry.y) ? entry.y : 0 });
+    const centre = (polygon.length >= 3 && roomiestPoint(polygon))
+      || centroidOf(polygon, { x: isNum(entry.x) ? entry.x : 0, y: isNum(entry.y) ? entry.y : 0 });
     territories.push({
       id,
       name: typeof entry.name === "string" && entry.name.trim() ? entry.name : "Land " + (id + 1),
@@ -211,6 +244,8 @@ function normalizeAttack(rollsInput) {
   return entry.from === null || entry.to === null ? [] : [entry];
 }
 
+let mapCounter = 0;
+
 export function createMap(container, worldInput, themeInput) {
   if (!container || typeof container.setAttribute !== "function") {
     throw new TypeError("createMap needs a container element");
@@ -223,6 +258,7 @@ export function createMap(container, worldInput, themeInput) {
   let view = { k: 1, tx: 0, ty: 0 };
   const pickHandlers = [];
   const timers = new Set();
+  const attackTimers = new Set();
   let attackToken = 0;
   let pendingAttackResolve = null;
   let resizeObserver = null;
@@ -238,15 +274,12 @@ export function createMap(container, worldInput, themeInput) {
   status.hidden = true;
   container.appendChild(status);
 
-  let xs = world.territories.map((t) => t.polygon.flatMap((p) => [p[0], p[1]]));
-  const allPoints = xs.flat();
-  if (!allPoints.length) {
-    xs = [];
-  }
-  let minX = Math.min(...allPoints, 0);
-  let minY = Math.min(...allPoints, 0);
-  let maxX = Math.max(...allPoints, 1000);
-  let maxY = Math.max(...allPoints, 1000);
+  const pointsX = world.territories.flatMap((t) => t.polygon.map((p) => p[0]));
+  const pointsY = world.territories.flatMap((t) => t.polygon.map((p) => p[1]));
+  const minX = pointsX.length ? Math.min(...pointsX) : 0;
+  const minY = pointsY.length ? Math.min(...pointsY) : 0;
+  const maxX = pointsX.length ? Math.max(...pointsX) : 1000;
+  const maxY = pointsY.length ? Math.max(...pointsY) : 1000;
   const pad = Math.max(24, Math.max(maxX - minX, maxY - minY) * 0.04);
   const vb = { x: minX - pad, y: minY - pad, width: maxX - minX + pad * 2, height: maxY - minY + pad * 2 };
 
@@ -263,10 +296,13 @@ export function createMap(container, worldInput, themeInput) {
   const gridLayer = svgEl("g", { class: "pb-gridlines" });
   const seaLayer = svgEl("g", { class: "pb-sea" });
   const landsLayer = svgEl("g", { class: "pb-lands" });
+  const regionBorderLayer = svgEl("g", { class: "pb-region-borders" });
   const regionLabelLayer = svgEl("g", { class: "pb-region-labels" });
+  const defs = svgEl("defs");
+  const clipBase = "pb-clip-" + (mapCounter += 1) + "-";
   const effectsLayer = svgEl("g", { class: "pb-effects" });
   const diceLayer = svgEl("g", { class: "pb-dice" });
-  svg.append(gridLayer, seaLayer, landsLayer, regionLabelLayer, effectsLayer, diceLayer);
+  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, regionLabelLayer, effectsLayer, diceLayer);
 
   const territoryById = new Map(world.territories.map((t) => [t.id, t]));
   const landById = new Map();
@@ -311,7 +347,9 @@ export function createMap(container, worldInput, themeInput) {
     });
     const hit = svgEl("circle", { class: "pb-hit", cx: centre.x, cy: centre.y, r: 18 });
     const glow = svgEl("polygon", { class: "pb-land-glow", points: pointsString(territory.polygon) });
-    const shape = svgEl("polygon", { class: "pb-land-shape", points: pointsString(territory.polygon) });
+    // the line is drawn inside the own land only, so two neighbours show both colours side by side
+    defs.appendChild(svgEl("clipPath", { id: clipBase + territory.id }, svgEl("polygon", { points: pointsString(territory.polygon) })));
+    const shape = svgEl("polygon", { class: "pb-land-shape", points: pointsString(territory.polygon), "clip-path": "url(#" + clipBase + territory.id + ")" });
     const inner = svgEl("polygon", { class: "pb-land-inner", points: pointsString(insetPoints(territory.polygon, centre, 0.86)) });
     const nameText = svgEl("text", { class: "pb-land-name", x: centre.x, y: centre.y - 22 }, territory.name);
     const armyText = svgEl("text", { class: "pb-land-army", x: centre.x, y: centre.y + 8 }, "0");
@@ -323,13 +361,39 @@ export function createMap(container, worldInput, themeInput) {
     landById.set(territory.id, { group, hit, glow, shape, inner, nameText, armyText, ownerText, reservedText, territory });
   }
 
+  // the border between two regions: a bright line, because a whole region gives a bonus
+  const sides = new Map();
+  const spotKey = (p) => Math.round(p[0] * 10) + "," + Math.round(p[1] * 10);
+  for (const territory of world.territories) {
+    territory.polygon.forEach((point, i) => {
+      const next = territory.polygon[(i + 1) % territory.polygon.length];
+      const key = [spotKey(point), spotKey(next)].sort().join("|");
+      const other = sides.get(key);
+      if (other === undefined) sides.set(key, territory.region);
+      else if (other !== territory.region) {
+        regionBorderLayer.appendChild(svgEl("line", { class: "pb-region-border", x1: point[0], y1: point[1], x2: next[0], y2: next[1] }));
+      }
+    });
+  }
+
   const regionLabelById = new Map();
   for (const region of world.regions) {
     const members = world.territories.filter((t) => t.region === region.id);
     if (!members.length) continue;
     const cx = members.reduce((sum, t) => sum + t.x, 0) / members.length;
     const cy = members.reduce((sum, t) => sum + t.y, 0) / members.length;
-    const label = svgEl("text", { class: "pb-region-label", x: cx, y: cy - 34, "data-region": region.id }, region.name);
+    // where the name is farthest from every number, near the middle of its region
+    let spot = { x: cx, y: cy - 34, free: -Infinity };
+    for (const t of members) {
+      for (const [dx, dy] of [[0, -34], [0, 34], [0, -46], [0, 46], [(cx - t.x) / 2, (cy - t.y) / 2 - 20], [(cx - t.x) / 2, (cy - t.y) / 2 + 20]]) {
+        const [x, y] = [t.x + dx, t.y + dy];
+        const nearest = Math.min(...world.territories.map((o) => Math.hypot((o.x - x) / 2.4, o.y - y)));
+        const free = Math.min(nearest, 26) - Math.hypot(x - cx, y - cy) / 12;
+        if (free > spot.free) spot = { x, y, free };
+      }
+    }
+    const label = svgEl("text", { class: "pb-region-label", x: spot.x, y: spot.y, "data-region": region.id },
+      region.name + (region.bonus ? " +" + region.bonus : ""));
     regionLabelLayer.appendChild(label);
     regionLabelById.set(region.id, label);
   }
@@ -350,13 +414,15 @@ export function createMap(container, worldInput, themeInput) {
   }
 
   function seatColour(seat) {
-    if (seat === null || seat === undefined) return theme.css["--muted"] || "#7fb6cc";
+    if (seat === null || seat === undefined) return theme.css["--dim"] || "#7fb6cc";
     const colours = theme.seatColours && theme.seatColours.length ? theme.seatColours : ["#9fb3c8"];
     return colours[seat % colours.length];
   }
 
   function seatName(seat) {
     if (seat === null || seat === undefined) return "Unclaimed";
+    const player = prevBoard && prevBoard.seatsById.get(seat);
+    if (player && player.name) return player.name;
     const names = theme.seatNames && theme.seatNames.length ? theme.seatNames : [];
     return names[seat % names.length] || "Seat " + (seat + 1);
   }
@@ -379,28 +445,28 @@ export function createMap(container, worldInput, themeInput) {
     return theme.armiesWord || "armies";
   }
 
-  function later(ms, fn) {
+  function later(ms, fn, set = timers) {
     const id = setTimeout(() => {
-      timers.delete(id);
+      set.delete(id);
       fn();
     }, ms);
-    timers.add(id);
+    set.add(id);
     return id;
   }
 
-  function cancelTimers() {
-    for (const id of timers) clearTimeout(id);
-    timers.clear();
+  function cancelTimers(set) {
+    for (const id of set) clearTimeout(id);
+    set.clear();
   }
 
   function clearEffects() {
-    while (effectsLayer.firstChild) effectsLayer.removeChild(effectsLayer.firstChild);
+    for (const node of [...effectsLayer.querySelectorAll(".pb-beam")]) node.remove();
     while (diceLayer.firstChild) diceLayer.removeChild(diceLayer.firstChild);
   }
 
   function cancelAttack() {
     attackToken += 1;
-    cancelTimers();
+    cancelTimers(attackTimers); // only those of the dice: a land that flashes ends its flash itself
     clearEffects();
     if (pendingAttackResolve) {
       const resolve = pendingAttackResolve;
@@ -448,6 +514,7 @@ export function createMap(container, worldInput, themeInput) {
     landsLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
     seaLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
     gridLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
+    regionBorderLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
     regionLabelLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
     effectsLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
     diceLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
@@ -500,7 +567,7 @@ export function createMap(container, worldInput, themeInput) {
       const colour = seatColour(owner);
       const tint = regionColour(territory.region);
       entry.shape.setAttribute("stroke", colour);
-      entry.shape.setAttribute("stroke-width", String(theme.line.width || 2));
+      entry.shape.setAttribute("stroke-width", String((theme.line.width || 2) * 2)); // half of it is clipped away
       entry.shape.setAttribute("stroke-linejoin", theme.line.corner || "round");
       entry.shape.setAttribute("fill", owner === null ? tint : colour);
       entry.shape.setAttribute("fill-opacity", owner === null ? "0.07" : "0.12");
@@ -514,12 +581,12 @@ export function createMap(container, worldInput, themeInput) {
       entry.inner.setAttribute("stroke-width", "1");
       entry.inner.setAttribute("fill", "none");
       entry.armyText.textContent = owner === null ? String(armies) : seatMark(board, owner) + " " + armies;
-      entry.armyText.setAttribute("fill", owner === null ? theme.css["--fg"] || "#e8f6ff" : colour);
+      entry.armyText.setAttribute("fill", owner === null ? theme.css["--text"] || "#e8f6ff" : colour);
       entry.ownerText.textContent = seatName(owner);
-      entry.ownerText.setAttribute("fill", owner === null ? theme.css["--muted"] || "#7fb6cc" : colour);
+      entry.ownerText.setAttribute("fill", owner === null ? theme.css["--dim"] || "#7fb6cc" : colour);
       entry.reservedText.textContent = reserved > 0 ? reserved + " kept" : "";
       entry.reservedText.style.display = reserved > 0 ? "" : "none";
-      const parts = [territory.name, seatName(owner).toLowerCase(), armies + " " + armyWord(armies)];
+      const parts = [territory.name, seatName(owner), armies + " " + armyWord(armies)];
       if (reserved > 0) parts.push(reserved + " reserved");
       entry.group.setAttribute("aria-label", parts.join(", "));
       entry.group.dataset.owner = owner === null ? "" : String(owner);
@@ -694,7 +761,8 @@ export function createMap(container, worldInput, themeInput) {
 
   svg.addEventListener("dblclick", (event) => {
     event.preventDefault();
-    resetView();
+    // on a land it is two quick picks, for example two armies: the view must not jump then
+    if (hitTest(viewBoxToWorld(screenToViewBox(event.clientX, event.clientY))) === null) resetView();
   });
 
   svg.addEventListener("keydown", (event) => {
@@ -776,8 +844,9 @@ export function createMap(container, worldInput, themeInput) {
     if (destroyed) return;
     const next = normalizeBoard(boardInput, world);
     const shouldAnimate = Boolean(options && options.animate) && Boolean(prevBoard) && !reducedMotion();
-    if (shouldAnimate) animateChange(prevBoard, next);
+    const before = prevBoard;
     prevBoard = next;
+    if (shouldAnimate) animateChange(before, next);
     render(next);
   }
 
@@ -838,7 +907,7 @@ export function createMap(container, worldInput, themeInput) {
         later(560, () => {
           cleanup?.();
           step();
-        });
+        }, attackTimers);
       };
       step();
     });
@@ -908,6 +977,7 @@ export function createMap(container, worldInput, themeInput) {
     if (destroyed) return;
     destroyed = true;
     cancelAttack();
+    cancelTimers(timers);
     resizeObserver?.disconnect();
     pickHandlers.length = 0;
     if (status.parentNode) status.parentNode.removeChild(status);

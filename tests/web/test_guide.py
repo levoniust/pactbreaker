@@ -12,7 +12,6 @@ import shutil
 import threading
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from pactbreaker import server as srv
 
@@ -84,14 +83,6 @@ INDEX_HTML = """<!doctype html>
 </body>
 </html>
 """
-
-
-@pytest.fixture(scope="session")
-def browser():
-    with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
-        yield b
-        b.close()
 
 
 @pytest.fixture

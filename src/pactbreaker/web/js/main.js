@@ -1,5 +1,8 @@
 import { admin } from "./api.js";
+import { applyTheme, current as currentTheme } from "./themes.js";
 import { clear, el } from "./ui.js";
+
+applyTheme(currentTheme());
 
 function routeFor(params) {
   if (params.length === 0) return "start";

@@ -5,7 +5,7 @@
   min-height: 420px;
   overflow: hidden;
   background: var(--bg, #000);
-  color: var(--fg, #e8f6ff);
+  color: var(--text, #e8f6ff);
   font-family: var(--font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   border: 1px solid var(--line, #22d3ee);
   touch-action: none;
@@ -21,7 +21,7 @@
   max-width: calc(100% - 20px);
   padding: 6px 10px;
   background: var(--panel, #05070d);
-  color: var(--fg, #e8f6ff);
+  color: var(--text, #e8f6ff);
   border: 1px solid var(--line, #22d3ee);
   font-size: 14px;
   line-height: 1.3;
@@ -80,21 +80,28 @@
 .pb-land-glow {
   fill: none;
   pointer-events: none;
-  filter: drop-shadow(0 0 var(--pb-line-glow, 9) currentColor);
+  filter: drop-shadow(0 0 calc(var(--pb-line-glow, 9) * 1px) currentColor);
 }
 
 .pb-land-shape {
-  pointer-events: none;
+  pointer-events: fill;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 calc(var(--pb-line-glow, 9) * 0.55) currentColor);
 }
 
-.pb-theme-light .pb-land-glow,
-.pb-theme-light .pb-land-shape {
+.pb-region-border {
+  stroke: var(--text, #e8f6ff);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.pb-theme-light .pb-land-glow {
   filter: none;
 }
 
 .pb-land-inner {
+  display: none;
   pointer-events: none;
   stroke-dasharray: var(--pb-dash, 7 5);
   opacity: 0.55;
@@ -142,25 +149,25 @@
 }
 
 .pb-land:focus-visible .pb-land-shape {
-  stroke-width: 4.5;
+  stroke-width: 8;
 }
 
 .pb-land.pb-pickable .pb-land-shape {
-  stroke-width: 3.4;
+  stroke-width: 8;
   animation: pb-pick-glow 0.9s ease-in-out infinite alternate;
 }
 
 .pb-land.pb-from .pb-land-shape {
-  stroke-width: 4;
+  stroke-width: 11;
 }
 
 .pb-land.pb-to .pb-land-shape {
-  stroke-width: 4;
+  stroke-width: 11;
   stroke-dasharray: 5 3;
 }
 
 .pb-land.pb-hint .pb-land-shape {
-  stroke-width: 3.6;
+  stroke-width: 8;
 }
 
 .pb-region-label {
@@ -170,7 +177,7 @@
   letter-spacing: 0.08em;
   text-anchor: middle;
   text-transform: uppercase;
-  fill: var(--muted, #7fb6cc);
+  fill: var(--dim, #7fb6cc);
   paint-order: stroke;
   stroke: var(--bg, #000);
   stroke-width: 4;
@@ -193,7 +200,7 @@
   font-size: 13px;
   font-weight: 700;
   text-anchor: middle;
-  fill: var(--fg, #e8f6ff);
+  fill: var(--text, #e8f6ff);
   paint-order: stroke;
   stroke: var(--bg, #000);
   stroke-width: 3.5;
