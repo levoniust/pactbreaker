@@ -1021,3 +1021,43 @@ def test_thinking_time_and_retries_are_counted_and_mistakes_stay_private():
     assert runner.stats[0]["retries"] == runner.stats[0]["questions"]  # every question was asked twice
     assert runner.stats[1] == {"questions": 0, "retries": 0, "seconds": 0.0}
     assert "secret-server" in runner.last_error and "secret-server" not in repr(game.events)
+
+
+def test_ending_the_attacks_after_a_deal_is_progress():
+    """Happened in the first real game: offer, answer, no attack; ending a phase makes no event and cost the move."""
+    from pactbreaker import settings as settings_module, worldmap
+    from pactbreaker.dice import ScriptedDice
+    from pactbreaker.engine import Game
+
+    terms = {"kind": "ceasefire", "rounds": 2, "secret": True, "stakes": {}, "sweeteners": {}}
+
+    class Dealer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def decide(self, game, seat, waiting, **kwargs):
+            phase = str(game.state.phase)
+            if waiting["kind"] == "answer":
+                return [{"type": "answer", "id": waiting["id"], "answer": "accept", "sources": []}]
+            if phase == "reinforce":
+                due = game.state.turn.armies_due
+                return [{"type": "place", "placements": [{"territory": game.state.owned(seat)[0], "armies": due}]}]
+            if phase == "attack":
+                if not game.state.turn.messages:
+                    return [{"type": "offer", "to": 1 - seat, "terms": terms, "sources": []}, {"type": "end_attacks"}]
+                return [{"type": "end_attacks"}]
+            return [{"type": "end_turn"}]
+
+    before, _llm_seat_mod.LlmSeat = _llm_seat_mod.LlmSeat, Dealer
+    try:
+        settings = settings_module.make("standard", players=2, start_pool=0, win_mode="round_limit", round_limit=3)
+        world = worldmap.small_map()
+        game = Game.new(settings, world, ScriptedDice((), [0] * 50), ["Ann", "Bob"], order=[0, 1],
+                        owner=[t % 2 for t in range(len(world.territories))])
+        runner = Runner(game, [{"kind": "llm", "model": object()}] * 2, None, None)
+        runner.start()
+        assert wait_for(lambda: runner.status()["state"] in ("over", "error"))
+    finally:
+        _llm_seat_mod.LlmSeat = before
+    assert runner.status()["state"] == "over"
+    assert [e for e in game.events if e["type"] == "fallback"] == []

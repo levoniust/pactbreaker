@@ -295,7 +295,7 @@ class Runner:
     def _spin_guard(self, seat: int, w: dict[str, Any], gen: int) -> bool:
         """The same awaiting entry came back 3 times without a new event: the loop must not spin, the seat
         gets a fallback. A new generation (replace) starts the count again. Inside the lock."""
-        key = (seat, w.get("kind", "turn"), w.get("id"), gen)
+        key = (seat, w.get("kind", "turn"), w.get("id"), gen, self.game.state.phase)  # a new phase is progress
         if key == self._spin_key and len(self.game.events) == self._spin_events:
             self._spin_tries += 1
         else:
