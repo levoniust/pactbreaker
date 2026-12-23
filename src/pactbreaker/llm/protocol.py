@@ -435,8 +435,14 @@ def _validate_candidate(data: Any, kind: str) -> tuple[list[dict], str]:
     if "type" in data:
         return _from_direct(data, kind, diary)
     if kind == "talk":
+        data = {k: v for k, v in data.items() if v is not None}
+        if {"to", "text"} <= set(data) and not {"message", "offer"} & set(data):  # the message without its wrapping
+            data = {"diary": data.pop("diary"), "message": data}
+        said = data.get("message")
+        if isinstance(said, dict) and "terms" in said and "offer" not in data:  # terms make it an offer
+            data["offer"] = data.pop("message")
         _check_keys(data, {"diary", "message", "offer"}, {"diary"}, "answer")
-        return _optional_talk({k: v for k, v in data.items() if v is not None}), diary  # [] = nothing to say
+        return _optional_talk(data), diary  # [] = nothing to say
     if kind == "placement":
         _check_keys(data, {"diary", "placements"}, {"diary", "placements"}, "answer")
         return [{"type": "place", "placements": _placements(data["placements"])}], diary
@@ -598,6 +604,8 @@ def parse(text: str, kind: str) -> tuple[list[dict], str]:
     if not text.strip():
         raise BadAnswer("no complete JSON object found in answer")
     candidates = _candidates(text)
+    if not candidates and text.rstrip().endswith("}"):  # only the very last bracket was forgotten
+        candidates = _candidates(text.rstrip() + "}")
     if not candidates:
         raise BadAnswer("no complete JSON object found in answer")
     last_reason: str | None = None
@@ -802,7 +810,7 @@ def _pact_format(settings: dict, table: dict) -> list[str]:
     else:
         given = "nothing"
     lines.append(f'"sources" names the own territories from which {given} come and must add up to '
-                 'exactly that, leaving at least one army in each; use "sources": [] when I give nothing.')
+                 'exactly that, never including anything the other player gives, and leaving at least one army in each; use "sources": [] when I give nothing.')
     if _setting(settings, "secret_pacts", True):
         lines.append('Add "secret": true or false to the terms.')
     lines.append('Pact terms have "kind" and "rounds"; shared_border also needs "max_armies" and '
@@ -843,7 +851,7 @@ def _offer_examples(settings: dict, table: dict) -> list[str]:
 
     other = table["other"]
     if stakes_on and sweeteners_on:
-        first_caption = "You stake 1 and give 1, the partner stakes 1: "
+        first_caption = "You stake 1 and also give 1, so your sources hold 2: "
     elif stakes_on:
         first_caption = "You stake 1, the partner stakes 1: "
     elif sweeteners_on:
@@ -852,6 +860,8 @@ def _offer_examples(settings: dict, table: dict) -> list[str]:
         first_caption = "A ceasefire offer with no payments: "
     lines = [
         "Offer examples (full offers with invented numbers, not advice):",
+        *(["You stake 1, the partner stakes 1, so your sources hold 1: "  # small models copy the sum of the first example
+           + offer(other, terms("ceasefire", stakes=amounts(1, 1)), from_mine(1))] if stakes_on and sweeteners_on else []),
         first_caption
         + offer(other, terms("ceasefire", stakes=amounts(1, 1), sweeteners=amounts(1, 0)),
                 from_mine(int(stakes_on) + int(sweeteners_on))),
@@ -884,9 +894,14 @@ def _kind_prompt(kind: str, settings: dict, table: dict) -> tuple[str, list[str]
                 "everybody" + (", or offer a pact?" if pacts_on else "?"),
                 [f'Use {talk}. Or use "message": null when you do not want to talk now. You place armies, attack and '
                  "move afterwards in any case, and can still talk then."]
+                + (['Words in a message bind nobody. A pact exists only when you send it as an "offer" and the other '
+                    'player accepts it: if you want a ceasefire, a shared border or a joint target, send the "offer".']
+                   if pacts_on else [])
                 + _pact_format(settings, table) + _offer_examples(settings, table),
                 '{"diary": "What I want from the others and why.", "message": {"to": <seat or "all">, "text": "..."}}\n'
-                'or, to say nothing now: {"diary": "Why not.", "message": null}')
+                + ('or, to propose a pact: {"diary": "What the pact is for.", "offer": <like the examples above>}\n'
+                   if pacts_on else "")
+                + 'or, to say nothing now: {"diary": "Why not.", "message": null}')
     if kind == "turn":
         desc = [f'Use "placements" as in placement, and/or {talk}. You may send a message or offer '
                 'without "placements" to negotiate before placing. After a message or offer the game '
@@ -1273,7 +1288,16 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     ids = ", ".join(str(t["id"]) for t in own)
     if kind == "attack":
         return [f"You own these territories, attack only from them and never into them: {ids}."]
-    if kind in ("move", "talk"):
+    if kind == "talk":
+        settings = _view_settings(view)
+        lines = [f"You own these territories: {ids}."]
+        if _setting(settings, "pacts", True) and (_setting(settings, "stakes", True) or _setting(settings, "sweeteners", True)):
+            spare = [(t["id"], t["armies"] - (t.get("reserved") or 0) - 1) for t in own if _is_int(t.get("armies"))]
+            can = ", ".join(f"{tid} (up to {n})" for tid, n in spare if n > 0)
+            lines.append(f"Armies for a pact can come only from these: {can}." if can
+                         else "No territory of yours can spare an army for a pact now.")
+        return lines
+    if kind == "move":
         return [f"You own these territories: {ids}."]
     due = _dict(facts).get("armies_due")
     lines = [f"You own these territories and can place armies only there: {ids}."]

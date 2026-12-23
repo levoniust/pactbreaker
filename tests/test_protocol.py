@@ -576,8 +576,8 @@ def test_the_real_engine_accepts_every_offer_example_from_every_seat(seat):
     offers = [json.loads(line[line.index('{"to"'):]) for line in text.splitlines()
               if '{"to":' in line and '"terms":{' in line]
     kinds = [o["terms"]["kind"] for o in offers]
-    assert kinds == ["ceasefire", "shared_border", "joint_target", "end_pact"]
-    for offer in offers[:3]:  # there is no pact yet that could be ended
+    assert kinds == ["ceasefire", "ceasefire", "shared_border", "joint_target", "end_pact"]
+    for offer in offers[:4]:  # there is no pact yet that could be ended
         assert game().act(seat, {"type": "offer", **offer})
 
 

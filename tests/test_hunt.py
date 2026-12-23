@@ -342,3 +342,41 @@ def test_ending_twice_in_one_answer_is_understood(kind, answer, expected):
     """All four models answered like this in a marathon game; it can only mean one thing."""
     actions, _ = parse(json.dumps({"diary": "d", **answer}), kind)
     assert [a["type"] for a in actions] == expected
+
+
+def test_only_the_very_last_bracket_may_be_missing():
+    """A small model forgot it in every fourth offer; anything else that is unfinished stays refused."""
+    offer = {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2}, "sources": [{"territory": 0, "armies": 1}]}
+    whole = json.dumps({"diary": "d", "offer": offer})
+    assert parse(whole[:-1], "talk") == parse(whole, "talk")
+    for cut in range(2, len(whole)):
+        with pytest.raises(BadAnswer):
+            parse(whole[:-cut], "talk")
+    placements = json.dumps({"diary": "d", "placements": [{"territory": 0, "armies": 1}, {"territory": 1, "armies": 1}]})
+    for cut in range(2, len(placements)):
+        with pytest.raises(BadAnswer):
+            parse(placements[:-cut], "placement")
+
+
+@pytest.mark.parametrize("answer, kind", [
+    ({"message": {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2}, "sources": [], "text": "Peace?"}}, "offer"),
+    ({"message": None, "offer": {"to": 1, "terms": {"kind": "ceasefire", "rounds": 2}, "sources": []}}, "offer"),
+    ({"to": 1, "text": "Hello"}, "message"),
+])
+def test_talk_answers_with_one_possible_meaning_are_understood(answer, kind):
+    actions, _ = parse(json.dumps({"diary": "d", **answer}), "talk")
+    assert [a["type"] for a in actions] == [kind] and actions[0]["to"] == 1
+
+
+def test_the_talk_question_names_the_lands_that_can_pay_for_a_pact():
+    from pactbreaker.llm.protocol import request
+
+    game = simulate._build_game(3, 2, 2, "mixed", {})
+    seat = game.awaiting()[0]["seat"]
+    own = game.state.owned(seat)
+    for t in own:
+        game.state.armies[t] = 1
+    ask = lambda: request(views.view(game, seat), views.facts(game, seat), "talk", [])
+    assert "No territory of yours can spare an army" in ask()
+    game.state.armies[own[0]] = 4
+    assert f"can come only from these: {own[0]} (up to 3)." in ask()

@@ -249,7 +249,8 @@ def check_sources(state, seat, terms, sources) -> tuple[list, list]:
     if sum(n for _t, n in merged) != stake_due + sweet_due:
         raise RuleError(
             "invalid_sources",
-            f"sources total {sum(n for _t, n in merged)} does not match stake {stake_due} plus sweetener {sweet_due}",
+            f"sources hold only your own armies: your stake {stake_due} plus your sweetener {sweet_due} is "
+            f"{stake_due + sweet_due}, but the sources add up to {sum(n for _t, n in merged)}",
         )
     reserved_fn = getattr(state, "reserved", None)
     for tid, amount in merged:
