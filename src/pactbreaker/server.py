@@ -17,6 +17,10 @@ ThreadingHTTPServer, JSON bodies, live updates as Server-Sent Events. Rules kept
 - slow or disconnected stream readers never block the game: publishers only put into a bounded
   queue and drop a reader that falls behind; replay comes from the game's own events, bounded by
   the newest published event number, so no event is missed or duplicated.
+- static files come from the `web_dir` folder and nothing else: a path that leaves the folder
+  (dot-dot, backslash, link, absolute path, NUL) is refused; room codes come from `secrets` and
+  are compared in constant time, and the wrong-code limit never locks out the holder of the
+  right code; a seat given away (freed) keeps its freedom across a restart.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ from .estimate import duration
 from .llm.connect import Budget
 from .model import Phase, RuleError, Settings
 from .models import ModelBook
+from .odds import capture_chance, expected_losses
 from .report import html as report_html
 from .runner import Runner
 from .settings import PRESETS, check as check_settings, describe, make
@@ -73,6 +78,12 @@ _FIXED_STATUS_MESSAGES = {
 }
 
 _CHEAT_NOTE = "cheat used: thoughts opened, not counted"  # everybody is told
+_ROOM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ"  # 8 letters without look-alikes: no I, L or O
+_ROOM_LEN = 8
+_ROOM_FAILS = 20  # wrong room codes per minute for the whole server, then 429
+_ROOM_FAIL_WINDOW = 60.0  # seconds the wrong-code limit looks back
+_CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+_CSP = "default-src 'self'"  # the strict policy every page is sent with
 
 
 class BadRequest(Exception):
@@ -82,6 +93,11 @@ class BadRequest(Exception):
 def _new_token() -> str:
     """A fresh token: 32 random bytes as hex."""
     return secrets.token_hex(TOKEN_BYTES)
+
+
+def _new_room_code() -> str:
+    """A fresh room code: 8 random letters without look-alikes."""
+    return "".join(secrets.choice(_ROOM_ALPHABET) for _ in range(_ROOM_LEN))
 
 
 def _same_token(given: str, wanted: str) -> bool:
@@ -154,6 +170,9 @@ class GameRecord:
     budget: Budget | None = None  # the one Budget of this game: continue and replace go on with it
     hub: Hub = field(default_factory=lambda: Hub())
     lock: threading.RLock = field(default_factory=threading.RLock)  # guards the record, short
+    room: str | None = None  # the room code of this game, if it has one
+    title: str = ""  # the world's name, shown with the room
+    freed: set[int] = field(default_factory=set)  # seats given away by the host; saved, so they survive a restart
     # Order of the locks: switch, then the runner's lock, then lock / hub.lock / the store's lock. The runner publishes
     # while holding its own lock and publishing takes the last three, so nobody may hold those and wait for the runner.
     switch: threading.Lock = field(default_factory=threading.Lock)  # stop, continue and replace: one after another
@@ -529,6 +548,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._fail(400, "bad_path", "the path is not allowed")
             return
         segments = path.split("/")
+        if path == "/" and method == "GET":
+            self._serve_static(())  # the page itself; every other method stays a 404 below
+            return
         # strict segments: empty, "." and ".." anywhere (also from %2e tricks) are refused
         if any(seg in ("", ".", "..") for seg in segments[1:]):
             self._fail(404, "not_found", "no such call")
@@ -554,7 +576,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Strict routing: only the calls in the contract exist, ids are matched literally."""
         head = segments[0] if segments else ""
         if head != "api":
-            self._fail(404, "not_found", "no such call")
+            if method == "GET":
+                self._serve_static(tuple(segments))  # files of web/ only, never outside it
+            else:
+                self._fail(404, "not_found", "no such call")
             return
         rest = segments[1:]
         if not rest:
@@ -572,6 +597,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._get_games(tail, query)
             elif target == "games" and _ID_RE.fullmatch(tail[0]):
                 self._get_game(tail, query)
+            elif target == "rooms" and len(tail) == 1 and _ID_RE.fullmatch(tail[0]):
+                self._get_room(tail, query)
             elif target == "scoreboard" and not tail:
                 self._get_scoreboard(tail, query)
             else:
@@ -593,6 +620,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._open_saved(tail[0])
             elif target == "games" and _ID_RE.fullmatch(tail[0]):
                 self._post_game(tail, query)
+            elif target == "rooms" and len(tail) == 2 and _ID_RE.fullmatch(tail[0]) and tail[1] == "join":
+                self._post_room_join(tail, query)
+            elif target == "odds" and not tail:
+                self._post_odds(tail, query)
+            elif target == "world" and not tail:
+                if self._admin():
+                    self._post_world(tail, query)
             elif target == "import" and not tail:
                 if self._admin():
                     self._post_import(tail, query)
@@ -628,6 +662,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_OPTIONS(self) -> None:
         # no CORS headers are ever sent, not even for a preflight
         self._fail(405, "bad_method", "this call needs another method")
+
+    # -- the static files of web/ ----------------------------------------------------------
+
+    def _serve_static(self, parts: tuple[str, ...]) -> None:
+        """One file of web/ and nothing else: never outside the folder, never a link, never a
+        directory, only the types the page needs. `parts` already passed the strict segment
+        checks (no empty, dot, dotdot, backslash or NUL), so the realpath check is the last wall."""
+        root = self.server.web_dir
+        if not root:
+            self._fail(404, "not_found", "no such call")
+            return
+        if not parts:
+            parts = ("index.html",)
+        target = os.path.realpath(os.path.join(root, *parts))
+        real_root = os.path.realpath(root)
+        if target != real_root and not target.startswith(real_root + os.sep):
+            self._fail(404, "not_found", "no such call")  # a link out of web/ is refused
+            return
+        ctype = _CONTENT_TYPES.get(os.path.splitext(target)[1].lower())
+        if ctype is None or not os.path.isfile(target):
+            self._fail(404, "not_found", "no such call")
+            return
+        try:
+            with open(target, "rb") as handle:
+                data = handle.read()
+        except OSError:
+            self._fail(404, "not_found", "no such call")
+            return
+        headers = {"Cache-Control": "no-cache"}
+        if ctype == "text/html":
+            headers["Content-Security-Policy"] = _CSP
+        self._bytes(200, data, ctype + "; charset=utf-8", headers)
 
     # -- helpers for bodies ----------------------------------------------------------------
 
@@ -815,12 +881,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         dice = SecretDice.fresh()
         names = [str(seat["name"]) for seat in seats]
         game = Game.new(settings, world, dice, names)
+        # a room code of its own: 8 letters without look-alikes, never one already in use
+        with self.server.rooms_lock:
+            room = _new_room_code()
+            while room in self.server.rooms:
+                room = _new_room_code()
         meta = {"settings": settings.to_dict(), "seats": seats, "names": names, "world_code": world.code,
                 "open_minds": open_minds, "counted": not open_minds, "created": time.time(),
-                "cloud_requests": cloud_requests, "recorded": False}
+                "cloud_requests": cloud_requests, "recorded": False,
+                "room": room, "title": str(world.name)}
         game_id = self.server.store.create(game, dice, meta)
         record = self._register(game_id, game, seats, open_minds, counted=meta["counted"],
                                 cloud_requests=cloud_requests, runner_seats=runner_seats, budget=budget)
+        record.room, record.title = room, meta["title"]
+        with self.server.rooms_lock:
+            self.server.rooms[room] = {"game": game_id, "title": record.title}
         self._json(201, self._tokens(record))
 
     def _open_saved(self, game_id: str) -> None:
@@ -846,11 +921,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
             known_models = {m["id"] for m in self.server.book.list()}
             seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
+            # seats given away before a restart stay free: they are not tokened again here
             record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
                                     counted=bool(meta.get("counted", True)), paused=True,
                                     cloud_requests=cloud_requests,
                                     recorded=bool(meta.get("recorded", False)),
-                                    cheat=bool(meta.get("cheat", False)))
+                                    cheat=bool(meta.get("cheat", False)),
+                                    freed=self._freed_seats(meta, len(seats)))
+            self._room_info(record, meta)
         self._record_if_over(record)
         self._json(201, self._tokens(record))
 
@@ -879,7 +957,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _tokens(record: GameRecord) -> dict:
         """The answer of create and open: id and the tokens, seat keys as strings."""
         return {"id": record.id, "host_token": record.host_token,
-                "seat_tokens": {str(seat): token for seat, token in list(record.seat_tokens.items())}}
+                "seat_tokens": {str(seat): token for seat, token in list(record.seat_tokens.items())},
+                "room": record.room}
+
+    @staticmethod
+    def _freed_seats(meta: dict, seat_count: int) -> set[int]:
+        """Seats given away, as stored: only whole numbers in range of the seats."""
+        raw = meta.get("free_seats") if isinstance(meta, dict) else None
+        if not isinstance(raw, list):
+            return set()
+        return {i for i in raw if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < seat_count}
+
+    def _room_info(self, record: GameRecord, meta: dict) -> None:
+        """Attach the save's room code and title to a record and put the room in the registry."""
+        code = meta.get("room") if isinstance(meta, dict) else None
+        if isinstance(code, str) and code:
+            record.room = code
+            record.title = str(meta.get("title") or "")
+            with self.server.rooms_lock:
+                self.server.rooms.setdefault(code, {"game": record.id, "title": record.title})
 
     def _budget_for(self, seats: list[dict], cloud_requests: int | None) -> Budget | None:
         """One Budget shared by all cloud seats of the game; a cloud seat without a limit is a 400."""
@@ -919,8 +1015,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _register(self, game_id: str, game: Game, seats: list[dict], open_minds: bool, counted: bool = True,
                   paused: bool = False, cloud_requests: int | None = None,
                   recorded: bool = False, cheat: bool = False,
-                  runner_seats: list[dict] | None = None, budget: Budget | None = None) -> GameRecord:
-        """Build the record and the runner; seat tokens only for people.
+                  runner_seats: list[dict] | None = None, budget: Budget | None = None,
+                  freed: set[int] | None = None) -> GameRecord:
+        """Build the record and the runner; seat tokens only for people, and none for the seats
+        given away (`freed`): those stay free in the room, also after a restart.
 
         A game that starts paused gets pause(True) BEFORE start(), so no model is asked in between;
         the hub watermark covers the events the game already has, so a reader gets the whole replay.
@@ -929,11 +1027,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if runner_seats is None:
             budget = self._budget_for(seats, cloud_requests)
             runner_seats = self._resolve_models(seats, budget)
+        freed_set = {i for i in (freed or set())
+                     if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(seats)
+                     and seats[i].get("kind") == "person"}
         record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
                             seat_tokens={i: _new_token() for i, seat in enumerate(seats)
-                                         if seat.get("kind") == "person"},
+                                         if seat.get("kind") == "person" and i not in freed_set},
                             seats=seats, open_minds=open_minds, counted=counted, budget=budget,
                             cloud_requests=cloud_requests, recorded=recorded, cheat=cheat)
+        record.freed = freed_set
         record.hub.last_event_no = len(game.events)  # the events the game has are published
         record.runner = Runner(game, runner_seats, self.server.store, game_id,
                                publish=self._publish_hook(record), sleep=time.sleep)
@@ -961,6 +1063,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._fail(403, "no_access", "the stream needs a seat or host token of this game")
                 return
             self._stream(record, caller, query)
+        elif len(tail) == 2 and what == "thoughts":
+            caller = self._caller_of(record)
+            if caller.role == "none":
+                self._fail(403, "no_access", "a seat or host token is needed")
+                return
+            if not record.minds_open():
+                self._fail(403, "no_access", "thoughts need open minds")
+                return
+            after: int | None = None
+            if query:
+                params = urllib.parse.parse_qs(query, keep_blank_values=True)
+                if "after" in params:
+                    try:
+                        after = int(params["after"][0])
+                    except ValueError:
+                        self._fail(400, "bad_query", "after must be a whole number")
+                        return
+                    if after < 0:
+                        self._fail(400, "bad_query", "after must be a whole number")
+                        return
+            thoughts = list(record.runner.thoughts)  # a copy: the runner goes on while it is sent
+            if after is not None:
+                thoughts = [t for t in thoughts if isinstance(t, dict)
+                            and isinstance(t.get("no"), int) and not isinstance(t.get("no"), bool)
+                            and t["no"] > after]
+            self._json(200, {"thoughts": thoughts})
         elif len(tail) == 2 and what in ("report", "export"):
             caller = self._caller_of(record)
             if what == "report":
@@ -1004,15 +1132,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 view = shown(game)
                 return {**view, "number": len(view["events"])}  # goes back with the next action, and as `after`
 
-            self._json(200, read(numbered))
+            self._json(200, read(lambda game: self._decorate(record, caller, numbered(game), game)))
         elif caller.role == "host":
             if record.minds_open():
-                self._json(200, read(views.spectator))
+                base = views.spectator
             else:
                 # a watching host sees the public game only while minds are closed
-                self._json(200, read(lambda game: views.view(game, len(game.state.players))))
+                base = lambda game: views.view(game, len(game.state.players))
+            self._json(200, read(lambda game: self._decorate(record, caller, base(game), game)))
         else:
             self._fail(403, "no_access", "a seat or host token is needed")
+
+    def _decorate(self, record: GameRecord, caller: _Caller, view: dict, game: Any) -> dict:
+        """The view plus what the front end needs about the caller: you, seats, status, room."""
+        if caller.role == "seat":
+            seat = caller.seat
+            you: dict[str, Any] = {
+                "seat": seat,
+                "role": "seat",
+                "allowed": list(game.allowed(seat)) if callable(getattr(game, "allowed", None)) else [],
+                "waiting": [entry for entry in (game.awaiting() if callable(getattr(game, "awaiting", None)) else [])
+                            if isinstance(entry, dict) and entry.get("seat") == seat],
+                "minds_open": record.minds_open(),
+                "facts": views.facts(game, seat),
+            }
+        else:
+            you = {"seat": None, "role": "host", "allowed": [], "waiting": [],
+                   "minds_open": record.minds_open(), "facts": None}
+        show_models = record.minds_open()  # model names only when minds are open (or no person plays)
+        seats_info: list[dict[str, Any]] = []
+        for index, spec in enumerate(record.seats):
+            info: dict[str, Any] = {"seat": index, "name": str(spec.get("name", "")),
+                                    "kind": spec.get("kind"), "model": None,
+                                    "personality": spec.get("personality"), "effort": spec.get("effort")}
+            if show_models and spec.get("kind") == "llm":
+                info["model"] = self._model_name(spec.get("model_id"))
+            seats_info.append(info)
+        out = {**view, "you": you, "seats": seats_info,
+               "status": self._filter_status(record.status(), caller.role == "host")}
+        if caller.role == "host":
+            out["room"] = record.room  # the host shares the code; seat views never carry it
+        return out
+
+    def _model_name(self, model_id: Any) -> str | None:
+        """The display name of a model in the book, for the seats list; None when unknown."""
+        if not isinstance(model_id, str):
+            return None
+        for entry in self.server.book.list():
+            if entry.get("id") == model_id:
+                return str(entry.get("name") or entry.get("model") or "") or None
+        return None
 
     def _report(self, record: GameRecord) -> None:
         thoughts = record.runner.thoughts
@@ -1063,6 +1232,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._fail(403, "no_access", "only the host may do this")
                 return
             getattr(self, f"_host_{what}")(record)
+        elif what == "free":
+            if caller.role != "host":
+                self._fail(403, "no_access", "only the host may do this")
+                return
+            self._host_free(record)
         elif what == "cheat":
             if caller.role not in ("seat", "host"):
                 self._fail(403, "no_access", "a seat or host token is needed")
@@ -1145,7 +1319,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         game, meta = self.server.store.load(new_id)
         new_record = self._register(new_id, game, seats, bool(meta.get("open_minds", False)), counted=False,
                                     paused=True, cloud_requests=cloud_requests,
-                                    runner_seats=runner_seats, budget=budget)
+                                    runner_seats=runner_seats, budget=budget,
+                                    freed=self._freed_seats(meta, len(seats)))
+        # a copy has no room of its own: the code belongs to the game it was copied from
+        try:
+            self.server.store.set_meta(new_id, room=None)
+        except SaveError:
+            self.server.log_lines.append("fork room strip failed")
         self._json(201, self._tokens(new_record))
 
     def _host_replace(self, record: GameRecord) -> None:
@@ -1177,6 +1357,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
         record.counted = False
         self._json(200, {"status": record.status(), "counted": False})
 
+    def _host_free(self, record: GameRecord) -> None:
+        """Give a seat away: its old token stops working, its streams end, and the seat is free
+        in the room again. The freed list is saved, so the seat stays free after a restart."""
+        body = self._read_json()
+        if body is None:
+            return
+        seat = self._int(body, "seat", minimum=0, maximum=len(record.seats) - 1)
+        with record.lock:  # check and give in one step: two joins at once leave the seat with one person
+            if record.seats[seat].get("kind") != "person":
+                problem = (400, "bad_seat", "only a person seat can be freed")
+            elif seat not in record.seat_tokens:
+                problem = (409, "already_free", "this seat is already free")
+            else:
+                problem = None
+            if problem is None:
+                record.seat_tokens.pop(seat)
+                record.freed.add(seat)
+                freed_left = sorted(record.freed)
+        if problem is not None:
+            self._fail(*problem)
+            return
+        record.hub.close_seat(seat)
+        try:
+            self.server.store.set_meta(record.id, free_seats=freed_left)
+        except SaveError:
+            self.server.log_lines.append("free seat meta failed")  # the seat is free in memory anyway
+        self._json(200, {"ok": True, "seat": seat})
+
     def _cheat(self, record: GameRecord) -> None:
         """Open all thoughts for all people, mark the game not counted, tell everyone."""
         self.server.store.set_meta(record.id, cheat=True, counted=False)  # written the moment it changes
@@ -1184,6 +1392,132 @@ class Handler(http.server.BaseHTTPRequestHandler):
         record.counted = False
         record.hub.publish("status", dict(record.status(), message=_CHEAT_NOTE))
         self._json(200, {"ok": True, "counted": False})
+
+    # -- rooms: the join page -----------------------------------------------------------------
+
+    def _room_lookup(self, code: str) -> dict | None:
+        """The room with this code, compared in constant time over all codes; None when wrong."""
+        with self.server.rooms_lock:
+            items = list(self.server.rooms.items())
+        found = None
+        for known, entry in items:
+            if hmac.compare_digest(code, known):
+                found = entry  # keep looking: the time depends on the number of rooms, not on position
+        return found
+
+    def _room_wrong(self) -> None:
+        """A wrong code: counted for the whole server; at most 20 a minute, then 429. The right
+        code never touches this limit, so its holder is never locked out."""
+        now = time.monotonic()
+        with self.server.rooms_lock:
+            fails = self.server._room_fails
+            while fails and now - fails[0] > _ROOM_FAIL_WINDOW:
+                fails.popleft()
+            if len(fails) >= _ROOM_FAILS:
+                too_many = True
+            else:
+                fails.append(now)
+                too_many = False
+        if too_many:
+            self._fail(429, "too_many_rooms", "too many wrong room codes: wait a minute")
+        else:
+            self._fail(404, "not_found", "no such room")
+
+    def _meta_of(self, game_id: Any) -> dict | None:
+        """The meta of a save that is not open, or None."""
+        for entry in self.server.store.list():
+            if entry.get("id") == game_id:
+                return entry.get("meta") if isinstance(entry.get("meta"), dict) else {}
+        return None
+
+    def _get_room(self, tail: list[str], query: str) -> None:
+        """GET /api/rooms/CODE: the game behind the code, its title and the seats still free."""
+        entry = self._room_lookup(tail[0])
+        if entry is None:
+            self._room_wrong()
+            return
+        game_id = entry.get("game")
+        record = self.server.find(game_id) if isinstance(game_id, str) else None
+        if record is not None:
+            seats, taken, title = record.seats, set(record.seat_tokens), record.title or entry.get("title", "")
+        else:
+            meta = self._meta_of(game_id)
+            if meta is None or not isinstance(meta.get("seats"), list):
+                self._fail(404, "not_found", "no such room")  # registered, but the save is gone
+                return
+            seats = meta["seats"]
+            taken = set()  # a closed game: every person seat is free again, tokens die with the restart
+            title = str(meta.get("title") or entry.get("title", ""))
+        free = [{"seat": i, "name": str(s.get("name", ""))} for i, s in enumerate(seats)
+                if isinstance(s, dict) and s.get("kind") == "person" and i not in taken]
+        self._json(200, {"game": game_id, "title": title, "free": free})
+
+    def _post_room_join(self, tail: list[str], query: str) -> None:
+        """POST /api/rooms/CODE/join {seat, name}: the seat is given away once, to one person."""
+        entry = self._room_lookup(tail[0])
+        if entry is None:
+            self._room_wrong()
+            return
+        game_id = entry.get("game")
+        record = self.server.find(game_id) if isinstance(game_id, str) else None
+        if record is None:
+            self._fail(409, "game_closed", "the game is not open: the host has to open it first")
+            return
+        body = self._read_json()
+        if body is None:
+            return
+        seat = self._int(body, "seat", minimum=0, maximum=len(record.seats) - 1)
+        self._str(body, "name", maximum=100)  # the joiner's name for the seat; the seat keeps its own
+        with record.lock:  # check and give in one step: two joins at once leave the seat with one person
+            if record.seats[seat].get("kind") != "person":
+                problem = (400, "bad_seat", "only a person seat can be joined")
+            elif seat in record.seat_tokens:
+                problem = (409, "seat_taken", "this seat is taken")
+            else:
+                problem = None
+            if problem is None:
+                token = _new_token()
+                record.seat_tokens[seat] = token
+                record.freed.discard(seat)
+                freed_left = sorted(record.freed)
+        if problem is not None:
+            self._fail(*problem)
+            return
+        try:
+            self.server.store.set_meta(game_id, free_seats=freed_left)
+        except SaveError:
+            self.server.log_lines.append("join free meta failed")  # the seat is joined in memory anyway
+        self._json(200, {"game": game_id, "seat": seat, "token": token})
+
+    # -- odds and world preview --------------------------------------------------------------
+
+    def _post_odds(self, tail: list[str], query: str) -> None:
+        """POST /api/odds {attackers, defenders, max_loss?}: pure mathematics, no token."""
+        body = self._read_json()
+        if body is None:
+            return
+        attackers = self._int(body, "attackers", minimum=0)
+        defenders = self._int(body, "defenders", minimum=0)
+        max_loss = body.get("max_loss")
+        self._need(max_loss is None or (isinstance(max_loss, int) and not isinstance(max_loss, bool)
+                                        and max_loss >= 0), "max_loss must be a whole number >= 0 or null")
+        self._json(200, {"chance": capture_chance(attackers, defenders, max_loss),
+                         **dict(zip(("lose_attackers", "lose_defenders"),
+                                    expected_losses(attackers, defenders, max_loss)))})
+
+    def _post_world(self, tail: list[str], query: str) -> None:
+        """POST /api/world (admin): {settings, world_code?} -> the world for the preview."""
+        body = self._read_json()
+        if body is None:
+            return
+        raw_settings = body.get("settings")
+        self._need(isinstance(raw_settings, dict), "settings must be an object")
+        settings = Settings.from_dict(raw_settings)  # unknown keys raise RuleError -> 400
+        problems = check_settings(settings)
+        self._need(not problems, "the settings have problems: " + "; ".join(str(p) for p in problems))
+        world_code = self._opt_str(body, "world_code", maximum=2000)
+        world = generate_world(settings, world_code)
+        self._json(200, {"world": world.to_dict(), "code": world.code})
 
     # -- the event stream --------------------------------------------------------------------
 
@@ -1371,7 +1705,8 @@ class GameServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, addr: tuple[str, int], data_dir: str | os.PathLike[str],
-                 allow_hosts: tuple[str, ...] | list[str] = (), store: Store | None = None):
+                 allow_hosts: tuple[str, ...] | list[str] = (), store: Store | None = None,
+                 web_dir: str | os.PathLike[str] | None = None):
         super().__init__(addr, Handler)
         self.data_dir = os.fspath(data_dir)
         os.makedirs(self.data_dir, exist_ok=True)
@@ -1380,9 +1715,30 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.store = store if store is not None else Store(os.path.join(self.data_dir, "games.db"))
         self.book = ModelBook(os.path.join(self.data_dir, "models.json"))
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
+        self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
         self.lock = threading.RLock()
         self._games: list[GameRecord] = []
         self.log_lines: deque[str] = deque(maxlen=_LOG_MAX)  # method and status only
+        # Rooms live in the saves' meta ("room", "title", "free_seats"): they are rebuilt here at
+        # start, the way saved games are reopened, so a freed seat stays usable after a restart.
+        self.rooms_lock = threading.Lock()
+        self.rooms: dict[str, dict] = {}  # code -> {"game": id, "title": str}
+        self._room_fails: deque[float] = deque()  # times of wrong room codes, for the limit
+        self._load_rooms()
+
+    def _load_rooms(self) -> None:
+        """Every save with a room code is in the registry; a damaged store simply has no rooms."""
+        try:
+            entries = self.store.list()
+        except Exception:
+            entries = []
+        with self.rooms_lock:
+            for entry in entries:
+                meta = entry.get("meta") if isinstance(entry, dict) else None
+                code = meta.get("room") if isinstance(meta, dict) else None
+                if isinstance(code, str) and code and code not in self.rooms:
+                    self.rooms[code] = {"game": entry.get("id"),
+                                        "title": str(meta.get("title") or "")}
 
     def games(self) -> list[GameRecord]:
         with self.lock:
@@ -1423,10 +1779,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not (0 <= args.port <= 65535):
         parser.error("--port must be between 0 and 65535")
-    server = GameServer((args.host, args.port), args.data, allow_hosts=args.allow_host)
+    server = GameServer((args.host, args.port), args.data, allow_hosts=args.allow_host,
+                        web_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "web"))
     bound = server.server_address[1]
-    print(f"pactbreaker server on http://{args.host}:{bound}, data in {args.data}")
-    print(f"admin token: {server.admin_token}")
+    host = args.host
+    if host in ("0.0.0.0", "::", "*"):
+        host = "127.0.0.1"  # a wildcard is not clickable: the page is on localhost
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    print(f"admin token: http://{host}:{bound}/#admin={server.admin_token}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
