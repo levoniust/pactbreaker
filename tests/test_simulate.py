@@ -234,3 +234,12 @@ def test_cli_with_stubbed_engine(monkeypatch, tmp_path):
     assert simulate.main(argv) == 0
     payload = json.loads(out.read_text())
     assert len(payload["results"]) == 2 and sum(payload["wins"].values()) == 2
+
+
+def test_games_on_random_maps_and_changed_settings(capsys):
+    from pactbreaker.simulate import main
+
+    assert main(["--games", "4", "--shape", "mixed", "--set", "territories=18", "--set", "regions=4"]) == 0
+    assert "4 games" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["--games", "1", "--set", "territories=5"])

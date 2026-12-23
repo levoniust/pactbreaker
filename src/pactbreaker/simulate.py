@@ -355,17 +355,21 @@ def play(game: Any, bots: dict[int, Any], max_actions: int = 200_000) -> dict:
     }
 
 
-def _build_game(players: int, seed: int, game_index: int):
+def _build_game(players: int, seed: int, game_index: int, shape: str = "starter", changes: dict | None = None):
+    """One bot game. `shape` "starter" is the fixed map; a map shape or "mixed" gives every game its own random map."""
     from pactbreaker import dice as dice_mod
-    from pactbreaker import engine, settings as settings_mod, worldmap
+    from pactbreaker import engine, settings as settings_mod, worldgen, worldmap
 
-    try:
-        settings = settings_mod.make("standard", players=players)
-    except Exception:
-        from pactbreaker.model import Settings
-
-        settings = Settings(players=players)
-    world = worldmap.small_map()
+    changes = dict(changes or {})
+    if shape == "mixed":
+        shape = settings_mod.SHAPE_CHOICES[game_index % len(settings_mod.SHAPE_CHOICES)]
+    if shape != "starter":
+        changes["shape"] = shape
+    settings = settings_mod.make("standard", players=players, **changes)
+    if shape == "starter":
+        world = worldmap.small_map()
+    else:
+        world = worldgen.generate(settings, worldgen.encode(settings, seed * 1_000_003 + game_index))
     dice = dice_mod.SecretDice(hashlib.sha256(f"{seed}:{game_index}".encode()).digest())  # same seed, same game
     names = [f"Seat {seat}" for seat in range(players)]
     return engine.Game.new(settings, world, dice, names)
@@ -376,6 +380,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--games", type=int, default=1000)
     parser.add_argument("--bots", default="greedy,greedy,opportunist,defender")
     parser.add_argument("--players", type=int, default=4)
+    parser.add_argument("--shape", default="starter", choices=["starter", "mixed", "continent", "islands", "ring", "two_fronts"])
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="change a setting, for example territories=40")
     parser.add_argument("--json", dest="json_out", default=None)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-actions", type=int, default=200_000)
@@ -390,16 +396,22 @@ def main(argv: list[str] | None = None) -> int:
     unknown = [name for name in bot_names if name not in BOTS]
     if unknown:
         parser.error(f"unknown bots: {', '.join(unknown)}")
+    changes: dict[str, Any] = {}
+    for item in args.set:
+        name, _, value = item.partition("=")
+        try:
+            changes[name] = json.loads(value)
+        except ValueError:
+            changes[name] = value
     per_game = [bot_names[i % len(bot_names)] for i in range(args.players)]
     try:
-        _build_game(args.players, args.seed, 0)  # fail fast if the engine is not there yet
-    except ImportError as exc:
-        print(f"pactbreaker engine is not available yet: {exc}", file=sys.stderr)
-        return 2
+        _build_game(args.players, args.seed, 0, args.shape, changes)
+    except ValueError as exc:
+        parser.error(str(exc))
     results: list[dict] = []
     wins: Counter = Counter()
     for index in range(args.games):
-        game = _build_game(args.players, args.seed, index)
+        game = _build_game(args.players, args.seed, index, args.shape, changes)
         bots = {
             seat: BOTS[name](seed=args.seed + index * 1000 + seat * 17) for seat, name in enumerate(per_game)
         }
@@ -415,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{args.games} games, wins: {dict(wins)}")
     if args.json_out:
         payload = {
-            "games": args.games, "players": args.players, "bots": per_game,
+            "games": args.games, "players": args.players, "bots": per_game, "shape": args.shape, "changes": changes,
             "wins": dict(wins), "results": results,
         }
         with open(args.json_out, "w", encoding="utf-8") as handle:
