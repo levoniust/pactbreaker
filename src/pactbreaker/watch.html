@@ -30,7 +30,7 @@ details div{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var
 <script>
 "use strict";
 const COLORS=["#4cc9f0","#ff9f5a","#a78bfa","#7ddf82","#ff7aa8","#ffe066"],$=id=>document.getElementById(id);
-const log=$("log"),shown=new Map();let board=null,after=-1,follow=true,skew=0,status={},replay=false;
+const log=$("log"),shown=new Map();let last={},latest=null,board=null,after=-1,follow=true,skew=0,status={},replay=false;
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
 const color=s=>s==null?"#8595a8":COLORS[s%6],who=s=>s==="all"?"everyone":s==null?"nobody":board.players[s].name;
 const land=t=>board.world.territories[t].name,armies=n=>n+(n===1?" army":" armies"),rounds=n=>n+(n===1?" round":" rounds");
@@ -68,7 +68,9 @@ function event(e){const d=e.data,s=e.seat;switch(e.type){
  case"dice_revealed":return line("The dice key is public now. The rolls can be checked.");
  default:return null}}
 function thought(r){const d=el("details",r.kind);d.style.setProperty("--c",color(r.seat));d.open=!replay;d.append(el("summary"),el("div"));return d}
-function draw(r){if(r.kind==="event"){if(!shown.has(r.no)){const n=event(r.event);shown.set(r.no,n);if(n)log.append(n)}return}
+function draw(r){if(r.kind==="event"){if(!shown.has(r.no)){latest=r;const n=event(r.event);shown.set(r.no,n);if(n)log.append(n)}return}
+ latest=r;if(r.kind==="thinking"&&!shown.has(r.no)){if(last[r.seat]===r.text)return} // the runner repeats a finished thought as a whole
+ if(r.kind==="thinking")last[r.seat]=r.text;
  let d=shown.get(r.no);if(!d){d=thought(r);shown.set(r.no,d);log.append(d)}
  const box=d.lastChild,end=box.scrollTop+box.clientHeight>box.scrollHeight-30;
  d.firstChild.textContent=who(r.seat)+(r.kind==="thinking"?" thinks":" answers")+" · "+time(r.until-r.time);box.textContent=r.text;if(end)box.scrollTop=box.scrollHeight}
@@ -88,7 +90,8 @@ function side(){const boxes=board.players.map(p=>{const own=board.territories.fi
  const live=board.pacts.filter(p=>p.status==="active").map(p=>{const c=el("div","card");c.style.setProperty("--c",color(p.a));c.append(el("b","",who(p.a)+" + "+who(p.b)),el("div","",terms(p.terms)),el("div","dim","until the end of round "+p.last_round));return c});
  $("pacts").replaceChildren(...(live.length?live:[el("div","dim","No pacts at the moment.")]))}
 function head(){if(!board)return;$("round").textContent="Round "+board.round;const s=status;let t=s.message||s.state||"";
- if(board.phase==="over")t="The game is over";else if(replay)t="Saved game";else if(s.state==="offline")t="A model is offline, trying again every minute";else if(s.seat!=null)t=who(s.seat)+" ("+board.labels[s.seat]+"): "+s.message+" · "+time(Date.now()/1000+skew-s.time);
+ const ask=board.turn.open&&board.turn.open[0],now=ask?(ask.to==="all"?null:ask.to):board.turn.seat,busy=latest?time(Date.now()/1000+skew-latest.until):"";
+ if(board.phase==="over")t="The game is over";else if(replay)t="Saved game";else if(s.state==="offline")t="A model is offline, trying again every minute";else if(!s.state||s.state==="running")t=(now==null?"The players answer":who(now)+" ("+board.labels[now]+") "+(ask?"is answering":"is playing"))+" · last sign of life "+busy+" ago";
  $("status").textContent=t}
 async function load(){try{const r=await fetch("/data?after="+after);if(!r.ok)throw 0;const d=await r.json();
  if(d.revision<after){location.reload();return}

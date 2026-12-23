@@ -812,7 +812,9 @@ def _kind_prompt(kind: str, settings: dict) -> tuple[str, list[str], str]:
                 '"attacks": [{"from": 0, "to": 1, "stop_when_armies_left": 1}]}')
     if kind == "move":
         desc = ['Use "move": {"from": <id>, "to": <id>, "armies": <count>}, or "move": null to end your '
-                f'turn without moving. Optionally add {talk} before the move, as in turn.']
+                f'turn without moving. The attacks of this turn are over: a move shifts armies between two '
+                'territories you own, connected through your own land; it never enters land of another player '
+                f'or empty land. Optionally add {talk} before the move, as in turn.']
         return ("Make your one move, or end your turn.", desc + _pact_format(settings)
                 + _offer_examples(settings),
                 '{"diary": "My move and why.", "move": {"from": 0, "to": 1, "armies": 2}}')
