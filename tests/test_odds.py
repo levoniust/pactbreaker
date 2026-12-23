@@ -312,3 +312,13 @@ def test_more_attackers_never_hurts():
     for d in range(1, 6):
         chances = [capture_chance(a, d) for a in range(1, 9)]
         assert all(x <= y + 1e-12 for x, y in zip(chances, chances[1:]))
+
+def test_shared_table_stays_a_rectangle_when_it_grows_both_ways():
+    from pactbreaker.odds import _battle, _EndlessTable
+
+    table = _EndlessTable(3, 2)
+    for a, d in [(5, 10), (10, 5), (5, 12), (11, 3), (12, 12)] * 3:
+        table.ensure(a, d)
+    assert (table.max_a, table.max_d, len(table.cap)) == (12, 12, 13)
+    assert {len(row) for row in table.cap} == {13}
+    assert table.cap == _battle(12, 12, None, 3, 2)[0]

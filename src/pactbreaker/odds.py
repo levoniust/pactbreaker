@@ -150,6 +150,7 @@ class _EndlessTable:
         old_a, old_d = self.max_a, self.max_d
         if a_max <= old_a and d_max <= old_d:
             return
+        a_max, d_max = max(a_max, old_a), max(d_max, old_d)  # never shrink: the table stays a full rectangle
         for table in (self.cap, self.eat, self.edf):
             for row in table:
                 row.extend([0.0] * (d_max - old_d))
