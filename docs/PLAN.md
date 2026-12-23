@@ -1,6 +1,6 @@
 # Pactbreaker: game plan
 
-Draft 5, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
+Draft 6, 2026-12-22. Every number marked *(tune)* is a starting guess that self-play tests will correct.
 Open decisions are in [QUESTIONS.md](QUESTIONS.md).
 
 ## 1. The goal
@@ -51,6 +51,7 @@ anything.** Everyone else can only react to that player.
 
 **Talking** is possible at any moment of your own turn: before an attack, as a threat, or afterwards to calm things down.
 - The active player writes to one player (private) or to everyone (public), and can offer a pact.
+- Everyone sees that two players talked privately, but not what they said.
 - A player who is addressed may answer, accept, refuse or make a counter-offer. They cannot start a new subject with
   someone else, attack or move.
 - People and LLMs follow the same rules. People type freely and have buttons for pact offers.
@@ -129,11 +130,17 @@ Every break is announced and goes on the breaker's public record, also when the 
 facts ("pacts kept 3, broken 1") and no judgement, so each player decides what it means. Promises made only
 in chat are not tracked, so read the wording carefully.
 
+**Ending a pact without betrayal:** it runs out on its agreed date, or both sides agree to end it early. Then all stakes
+are returned. Leaving on your own is a break.
+
 ### Winning *(tune)*
 - **One winner only.** Allies cannot share a victory, so every alliance has to end.
-- **Conquest:** hold 60 % of the map at the end of a round, or be the last one standing.
-- **Round limit:** after round 15, the highest score wins (territories plus region bonuses).
-  A tie is decided by most armies, then by extra rounds.
+- The way to win is picked before the game:
+  - **Last one standing** (default): play until one player is left.
+  - **Domination:** hold a chosen share of the map at the end of a round (60 % suggested).
+  - **Round limit:** after a chosen number of rounds, the highest score wins (territories plus region bonuses). A tie is
+    decided by most armies, then by extra rounds.
+- The order of elimination gives the final ranking, which the Elo rating uses.
 - An eliminated person chooses: keep watching, fast-forward to the result, or leave. Secrets are revealed only if no other person is still playing.
 
 ### Watching the AIs talk and think
@@ -167,6 +174,23 @@ in chat are not tracked, so read the wording carefully.
 - Games with the cheat code, Open minds or handicaps are listed but do not change the rating.
 - A rating means little after a few games, so the number of games is always shown next to it.
 - LLMs remember nothing from earlier games and are not told anyone's rating, model name or whether a seat is a person.
+
+### How long will it take?
+Before the start, the setup screen shows an estimate that changes with every setting:
+
+> *About 5 hours (between 3 and 9). Slowest part: Red, about 70 seconds per decision.*
+
+- It multiplies the expected number of decisions (map size, players, way to win, messages) by the time each LLM needs at
+  its chosen thinking level. LLMs that share one server also wait for each other.
+- The number of decisions comes from bot games at first, the time per decision from the model test. Both are replaced by
+  measurements from real finished games as soon as there are any.
+- It is always a range, because last one standing varies a lot. During the game it is updated.
+- The three settings with the most effect stand together at the top: **map size, number of players, thinking level**.
+
+### Waiting for people
+Set before the start. Default: no limit when one person plays; on the local network 5 minutes per turn and 1 minute per
+reply. No reply counts as silence. When a turn runs out of time, reinforcements are placed automatically and nobody is
+attacked.
 
 ### Test series
 The game can play many LLM v LLM games by itself, with rotating seats and new maps, and add the results to the scoreboard.
@@ -297,7 +321,8 @@ ring, two fronts), symmetry.
 | Politics | Messages per turn, message length, pact types, secret pacts, stakes and sweeteners (on/off, maximum), public record |
 | Information | Full view (default) or fog of war, Open minds |
 | Look | Theme |
-| Ending | Victory share, round limit, scoring |
+| Ending | Way to win (default last one standing), domination share, round limit, scoring |
+| Time | Time per turn and reply for people, estimate of the length |
 | AI | Time limit, thinking level per LLM (default xhigh), diary size, personality strength, handicap |
 | Cost | Spending or request limit per game |
 
@@ -318,6 +343,7 @@ A phase is finished only when everything under **Done when** has passed.
 
 **A2. Worlds and balance**
 - [ ] Random map maker, presets, world codes
+- [ ] Expected number of decisions per setting, for the time estimate
 - [ ] Balance report: game length, wins per seat, comebacks, stalemates
 - **Done when:** 10,000 generated maps pass the fairness checks, and with equal bots no seat in a 4-player game wins
   more than 30 % or less than 20 % over 10,000 games.
@@ -325,8 +351,10 @@ A phase is finished only when everything under **Done when** has passed.
 **A3. LLM seats**
 - [ ] Connectors, model test, add and remove models through the server
 - [ ] Private views, answer checking, retry, safe bot, time limits, diary, saved thinking text
+- [ ] Time estimate from measured model speed
 - **Done when:** three different local models finish a full game together with no human help, and we have measured the
-  time per turn and how often the safe bot had to step in (target: under 2 % of decisions).
+  time per turn and how often the safe bot had to step in (target: under 2 % of decisions). The real length falls inside
+  the estimated range in at least 8 of 10 games.
 
 **A4. Politics**
 - [ ] A readable game report (talk, thoughts, moves) as a simple web page, so games can be judged before the front end
@@ -406,7 +434,7 @@ Large test runs use the simple bots because they are fast and free. LLM games ar
 | **AIs are too nice** and never betray | By default that is a result worth seeing, not a fault. Players who want more drama choose personalities |
 | **AIs play badly** on the map | Give them calculated facts (odds, threats, regions nearly completed). If needed, a bot suggests 3 plans and the LLM chooses |
 | **Everyone gangs up on the human** | The AIs are not told which seat is human, and we measure who gets attacked |
-| **Games never end** | Escalation and round limit |
+| **Games never end**, mainly with last one standing and LLMs that prefer peace | Escalation alone cannot force anyone to attack. An extra rule is needed, see QUESTIONS.md. A2 tests it with bots that never attack |
 | **Scope grows** | New ideas go to C3 first and never into the current phase |
 
 ## 11. Earlier work and licences
