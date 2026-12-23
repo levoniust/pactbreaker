@@ -37,6 +37,7 @@ KNOWN_EVENT_TYPES = {
     "turn_ended",
     "round_ended",
     "game_over",
+    "dice_revealed",
 }
 
 
@@ -133,7 +134,7 @@ def _check_structure(state: Any, label: str) -> tuple[list, list]:
         for player in players:
             seat = _get(player, "seat")
             held = sum(1 for o in owner if o == seat)
-            if _get(player, "alive", True) and held == 0:
+            if _get(player, "alive", True) and held == 0 and _phase_of(state) != "over":  # a tie in the Final Plague
                 raise AssertionError(f"{label}: alive seat {seat} owns no territory")
             if not _get(player, "alive", True) and held:
                 raise AssertionError(f"{label}: eliminated seat {seat} still owns {held} territories")

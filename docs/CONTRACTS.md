@@ -25,7 +25,7 @@ PLAN.md wins and you report it. Signatures here are fixed: other people build ag
 | `place` | `placements: [{"territory": t, "armies": n}, ...]`, sum must equal what is due | PLACEMENT, REINFORCE |
 | `attack` | `from`, `to`, `stop_when_armies_left` (default 1), `advance` (optional) | ATTACK |
 | `end_attacks` | | ATTACK, goes to MOVE |
-| `move` | `from`, `to`, `armies` | MOVE, once, path through own territories |
+| `move` | `from`, `to`, `armies` | MOVE, path through own territories; ends the turn |
 | `end_turn` | | ATTACK or MOVE |
 | `message` | `to`: seat or `"all"`, `text` | own turn, REINFORCE/ATTACK/MOVE |
 | `offer` | `to`: seat, `terms`, `sources`, `text` (optional) | as `message` |
@@ -37,7 +37,8 @@ While `state.turn.open` is not empty, only `reply` and `answer` are allowed.
 **Attack.** The engine rolls until the target is taken, or `armies[from] <= stop_when_armies_left`, or no free army is
 left. Attack dice = min(attack_dice, free armies), defence dice = min(defend_dice, defenders). After a conquest `advance`
 armies move in: at least the dice of the last roll (or all free armies if fewer), at most all free armies; default all free
-armies. Empty land (owner None) is taken without dice, with at least 1 army.
+armies. An `advance` outside that range is moved into it, never refused: a refusal after the rolls would reveal the dice.
+Empty land (owner None) is taken without dice, with at least 1 army. A player who loses the last territory is out at once.
 
 ## Pact terms
 ```json
@@ -57,11 +58,11 @@ armies. Empty land (owner None) is taken without dice, with at least 1 army.
 
 | type | data |
 |---|---|
-| `game_started` | `order`, `owner`, `armies`, `names` |
+| `game_started` | `order`, `owner`, `armies`, `names`, `fingerprint` (of the dice key) |
 | `turn_started` | `armies_due`, `best_chance` |
 | `placed` | `placements` |
 | `attack_started` | `from`, `to`, `attacker`, `defender`, `armies`, `defenders` |
-| `roll` | `from`, `to`, `attack`: [6,4,1], `defend`: [5,3], `attack_loss`, `defend_loss` |
+| `roll` | `from`, `to`, `attack`: [6,4,1], `defend`: [5,3], `attack_loss`, `defend_loss`, `position` in the dice stream |
 | `conquered` | `from`, `to`, `armies`, `previous_owner` |
 | `attack_ended` | `from`, `to`, `lost`, `killed`, `captured`, `chance` (risk taken by this attack), `turn_chance`, `needed`, `real_try` |
 | `moved` | `from`, `to`, `armies` |
@@ -82,6 +83,7 @@ armies. Empty land (owner None) is taken without dice, with at least 1 army.
 | `turn_ended` | `idle`, `idle_streak`, `next_loss` |
 | `round_ended` | `round` |
 | `game_over` | `winner`, `ranking`: seats, best first, `reason` |
+| `dice_revealed` | `key`, `fingerprint`: last event of every game |
 
 ## Modules
 All rule functions change `state` in place and report through `emit(type, data, visible_to)`.
@@ -395,3 +397,14 @@ python -m pactbreaker.tune --players 4 --territories 42 --bots greedy,greedy,gre
 ```
 Bots change places from game to game, so a strong bot does not look like a strong seat. The same seeds give the same result with any
 number of processes.
+
+Events are numbered from 1. Who has no starting armies to place is skipped in PLACEMENT.
+
+### verify.py
+```python
+def verify(events: list[dict], settings: Settings, world: WorldMap) -> list[str]   # problems, empty = honest
+python -m pactbreaker.verify EXPORT_FILE
+```
+Proof that nobody touched the dice: the revealed key fits the fingerprint in the first event; `SecretDice(key, position)` gives exactly
+the dice of every `roll` event; the positions only go forward, no part of the stream is used twice, and a gap appears only where
+the plague picked armies (or at the start: turn order and dealing); losses follow from the dice.
