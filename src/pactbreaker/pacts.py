@@ -1,0 +1,510 @@
+"""Pacts: terms, sources, signing, breaks, collection and settlement."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from .model import Pact, RuleError
+
+_KINDS = ("ceasefire", "shared_border", "joint_target", "end_pact")
+_KIND_FIELDS = {
+    "ceasefire": (),
+    "shared_border": ("max_armies", "borders"),
+    "joint_target": ("target",),
+    "end_pact": ("pact_id",),
+}
+_ALL_KIND_FIELDS = ("max_armies", "borders", "target", "pact_id")
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _emit(emit: Any, type_: str, data: dict[str, Any], visible_to: list[int] | None) -> None:
+    if emit is not None:
+        emit(type_, data, visible_to)
+
+
+def _player(state: Any, seat: Any) -> Any:
+    if not _is_int(seat):
+        raise RuleError("invalid_seat", f"seat must be an int, got {seat!r}")
+    for player in getattr(state, "players", []):
+        if getattr(player, "seat", None) == seat:
+            return player
+    raise RuleError("invalid_seat", f"no player with seat {seat}")
+
+
+def _require_alive(state: Any, seat: Any) -> Any:
+    player = _player(state, seat)
+    if not getattr(player, "alive", False):
+        raise RuleError("player_not_alive", f"seat {seat} is not alive")
+    return player
+
+
+def _settings(state: Any) -> Any:
+    return getattr(state, "settings", None)
+
+
+def _amounts(raw: Any, name: str) -> dict[int, int]:
+    """Normalise a stakes/sweeteners mapping to int keys and non-negative int values."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise RuleError("invalid_terms", f"{name} must be a dict")
+    out: dict[int, int] = {}
+    for key, value in raw.items():
+        if _is_int(key):
+            seat = key
+        elif isinstance(key, str) and key.strip() and (key.lstrip("-").isdigit()):
+            seat = int(key)
+        else:
+            raise RuleError("invalid_terms", f"{name} key {key!r} is not a seat")
+        if seat in out:
+            raise RuleError("invalid_terms", f"{name} has duplicate seat {seat}")
+        if not _is_int(value) or value < 0:
+            raise RuleError("invalid_terms", f"{name} for seat {seat} must be a non-negative int")
+        out[seat] = value
+    return out
+
+
+def _check_amounts_for_pair(amounts: dict[int, int], a: int, b: int, name: str) -> dict[int, int]:
+    extra = set(amounts) - {a, b}
+    if extra:
+        raise RuleError("invalid_terms", f"{name} mentions seats outside the pact: {sorted(extra)}")
+    return {a: amounts.get(a, 0), b: amounts.get(b, 0)}
+
+
+def _visibility_for(terms: dict[str, Any], a: int, b: int) -> list[int] | None:
+    return [a, b] if terms.get("secret") else None
+
+
+def _visibility_of_pact(pact: Pact) -> list[int] | None:
+    return [pact.a, pact.b] if pact.terms.get("secret") else None
+
+
+def _other(pact: Pact, seat: int) -> int:
+    return pact.b if seat == pact.a else pact.a
+
+
+def _stake_total(pact: Pact, seat: int) -> int:
+    return sum(n for _t, n in pact.stakes.get(seat, ()))
+
+
+def _take(state: Any, seat: int, allocations: Any) -> list[list[int]]:
+    """Remove armies from the board for `seat`; only actual armies are taken.
+
+    Returns merged [territory, taken] entries in first-appearance order.
+    Territories no longer owned by `seat` give nothing. A territory emptied
+    by the removal becomes unowned.
+    """
+    taken: list[list[int]] = []
+    index: dict[int, int] = {}
+    for entry in allocations or ():
+        try:
+            tid, amount = entry[0], entry[1]
+        except Exception:
+            continue
+        if not _is_int(tid) or not _is_int(amount) or amount <= 0:
+            continue
+        if tid < 0 or tid >= len(state.armies) or state.owner[tid] != seat or state.armies[tid] <= 0:
+            continue
+        n = min(amount, state.armies[tid])
+        state.armies[tid] -= n
+        if state.armies[tid] == 0:
+            state.owner[tid] = None
+        if tid in index:
+            taken[index[tid]][1] += n
+        else:
+            index[tid] = len(taken)
+            taken.append([tid, n])
+    return taken
+
+
+def _emit_armies_left(emit: Any, seat: int, stake_taken: list[list[int]], sweet_taken: list[list[int]]) -> None:
+    merged: dict[int, int] = {}
+    for tid, n in stake_taken + sweet_taken:
+        merged[tid] = merged.get(tid, 0) + n
+    if merged:
+        _emit(emit, "armies_left", {"seat": seat, "territories": [[t, merged[t]] for t in sorted(merged)]}, None)
+
+
+def check_terms(state, terms, a: int, b: int) -> dict:
+    """Validate and return a normalised copy of pact terms, or raise RuleError."""
+    if not isinstance(terms, dict):
+        raise RuleError("invalid_terms", "terms must be a dict")
+    settings = _settings(state)
+    if settings is not None and not getattr(settings, "pacts", True):
+        raise RuleError("pacts_disabled", "pacts are disabled in this game")
+    if a == b:
+        raise RuleError("invalid_terms", "a pact needs two different seats")
+    _require_alive(state, a)
+    _require_alive(state, b)
+    kind = terms.get("kind")
+    if kind not in _KINDS:
+        raise RuleError("invalid_terms", f"unknown pact kind {kind!r}")
+    secret = terms.get("secret", False)
+    if not isinstance(secret, bool):
+        raise RuleError("invalid_terms", "secret must be a bool")
+    if secret and settings is not None and not getattr(settings, "secret_pacts", True):
+        raise RuleError("secret_pacts_disabled", "secret pacts are disabled in this game")
+    # Fields belonging to other kinds are not allowed to carry a value.
+    for field in _ALL_KIND_FIELDS:
+        if field in _KIND_FIELDS[kind]:
+            continue
+        if field in terms and terms[field] is not None:
+            raise RuleError("invalid_terms", f"{field} does not belong to a {kind} pact")
+
+    if kind == "end_pact":
+        pact_id = terms.get("pact_id")
+        if not _is_int(pact_id) or pact_id < 0 or pact_id >= len(getattr(state, "pacts", [])):
+            raise RuleError("invalid_terms", f"unknown pact_id {pact_id!r}")
+        existing = state.pacts[pact_id]
+        if existing.id != pact_id or {existing.a, existing.b} != {a, b} or existing.status != "active":
+            raise RuleError("invalid_terms", "pact_id does not name an active pact between these seats")
+        if "rounds" in terms and terms["rounds"] is not None:
+            raise RuleError("invalid_terms", "end_pact takes no rounds")
+        for name in ("stakes", "sweeteners"):
+            if name in terms and terms[name] is not None:
+                amounts = _amounts(terms[name], name)
+                if any(amounts.values()):
+                    raise RuleError("invalid_terms", "end_pact takes no armies")
+        return {"kind": "end_pact", "pact_id": pact_id, "secret": secret}
+
+    rounds = terms.get("rounds")
+    if not _is_int(rounds) or rounds < 1:
+        raise RuleError("invalid_terms", "rounds must be an int >= 1")
+    stakes = _check_amounts_for_pair(_amounts(terms.get("stakes"), "stakes"), a, b, "stakes")
+    sweeteners = _check_amounts_for_pair(_amounts(terms.get("sweeteners"), "sweeteners"), a, b, "sweeteners")
+    if settings is not None:
+        if not getattr(settings, "stakes", True) and any(stakes.values()):
+            raise RuleError("stakes_disabled", "stakes are disabled in this game")
+        if not getattr(settings, "sweeteners", True) and any(sweeteners.values()):
+            raise RuleError("sweeteners_disabled", "sweeteners are disabled in this game")
+        max_stake = getattr(settings, "max_stake", 0) or 0
+        if max_stake and any(total > max_stake for total in stakes.values()):
+            raise RuleError("invalid_terms", f"stake exceeds max_stake {max_stake}")
+
+    out: dict[str, Any] = {"kind": kind, "rounds": rounds, "secret": secret, "stakes": stakes, "sweeteners": sweeteners}
+    if kind == "shared_border":
+        max_armies = terms.get("max_armies")
+        if not _is_int(max_armies) or max_armies < 1:
+            raise RuleError("invalid_terms", "max_armies must be an int >= 1")
+        borders = terms.get("borders")
+        if not isinstance(borders, (list, tuple)) or not borders:
+            raise RuleError("invalid_terms", "borders must be a non-empty list")
+        seen: set[int] = set()
+        for tid in borders:
+            if not _is_int(tid) or tid < 0 or tid >= len(state.owner) or tid in seen:
+                raise RuleError("invalid_terms", f"invalid border territory {tid!r}")
+            seen.add(tid)
+            owner = state.owner[tid]
+            if owner not in (a, b):
+                raise RuleError("invalid_terms", f"border territory {tid} is not owned by a party")
+            other = b if owner == a else a
+            neighbours = state.world.neighbours(tid)
+            if not any(0 <= n < len(state.owner) and state.owner[n] == other for n in neighbours):
+                raise RuleError("invalid_terms", f"border territory {tid} is not adjacent to the other party")
+        out["max_armies"] = max_armies
+        out["borders"] = list(borders)
+    elif kind == "joint_target":
+        target = terms.get("target")
+        if not _is_int(target) or target in (a, b):
+            raise RuleError("invalid_terms", "joint_target target must be a third seat")
+        _require_alive(state, target)
+        out["target"] = target
+    return out
+
+
+def check_sources(state, seat, terms, sources) -> tuple[list, list]:
+    """Split `sources` for `seat` into (stake, sweetener), filling stake first.
+
+    Checks ownership, the total against the terms, and that every source
+    territory keeps at least one army besides everything already reserved.
+    """
+    _require_alive(state, seat)
+    if not isinstance(terms, dict):
+        raise RuleError("invalid_terms", "terms must be a dict")
+    stakes = _amounts(terms.get("stakes"), "stakes")
+    sweeteners = _amounts(terms.get("sweeteners"), "sweeteners")
+    stake_due = stakes.get(seat, 0)
+    sweet_due = sweeteners.get(seat, 0)
+    if not isinstance(sources, (list, tuple)):
+        raise RuleError("invalid_sources", "sources must be a list")
+    merged: list[list[int]] = []
+    index: dict[int, int] = {}
+    for entry in sources:
+        if not isinstance(entry, dict) or "territory" not in entry or "armies" not in entry:
+            raise RuleError("invalid_sources", "each source needs territory and armies")
+        tid, amount = entry["territory"], entry["armies"]
+        if not _is_int(tid) or tid < 0 or tid >= len(state.owner):
+            raise RuleError("invalid_sources", f"invalid territory {tid!r}")
+        if not _is_int(amount) or amount <= 0:
+            raise RuleError("invalid_sources", "source armies must be a positive int")
+        if state.owner[tid] != seat:
+            raise RuleError("invalid_sources", f"territory {tid} is not owned by seat {seat}")
+        if tid in index:
+            merged[index[tid]][1] += amount
+        else:
+            index[tid] = len(merged)
+            merged.append([tid, amount])
+    if sum(n for _t, n in merged) != stake_due + sweet_due:
+        raise RuleError(
+            "invalid_sources",
+            f"sources total {sum(n for _t, n in merged)} does not match stake {stake_due} plus sweetener {sweet_due}",
+        )
+    reserved_fn = getattr(state, "reserved", None)
+    for tid, amount in merged:
+        already = reserved_fn(tid) if callable(reserved_fn) else 0
+        if state.armies[tid] - already - amount < 1:
+            raise RuleError("invalid_sources", f"territory {tid} would keep fewer than 1 army besides reservations")
+    stake_out: list[list[int]] = []
+    sweet_out: list[list[int]] = []
+    remaining_stake, remaining_sweet = stake_due, sweet_due
+    for tid, amount in merged:
+        if remaining_stake:
+            take = min(amount, remaining_stake)
+            stake_out.append([tid, take])
+            remaining_stake -= take
+            amount -= take
+        if amount and remaining_sweet:
+            take = min(amount, remaining_sweet)
+            sweet_out.append([tid, take])
+            remaining_sweet -= take
+    return stake_out, sweet_out
+
+
+def _conflicts(state: Any, new_pact: Pact) -> dict[int, list[int]]:
+    """Per party, ids of existing active pacts contradicting the new one."""
+    result: dict[int, list[int]] = {new_pact.a: [], new_pact.b: []}
+    for existing in state.active_pacts() if hasattr(state, "active_pacts") else state.pacts:
+        if existing.status != "active" or existing.id == new_pact.id:
+            continue
+        for party in (new_pact.a, new_pact.b):
+            if new_pact.terms.get("kind") == "joint_target" and existing.terms.get("kind") == "ceasefire":
+                if party in (existing.a, existing.b) and new_pact.terms.get("target") in (existing.a, existing.b):
+                    result[party].append(existing.id)
+            elif new_pact.terms.get("kind") == "ceasefire" and existing.terms.get("kind") == "joint_target":
+                if party in (existing.a, existing.b) and existing.terms.get("target") in (new_pact.a, new_pact.b):
+                    result[party].append(existing.id)
+    return result
+
+
+def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
+    """Create a pact after checking everything; nothing changes on RuleError."""
+    normalised = check_terms(state, terms, a, b)
+    if normalised["kind"] == "end_pact":
+        check_sources(state, a, normalised, sources_a)
+        check_sources(state, b, normalised, sources_b)
+        end_early(state, normalised["pact_id"], emit)
+        return state.pacts[normalised["pact_id"]]
+    stake_a, sweet_a = check_sources(state, a, normalised, sources_a)
+    stake_b, sweet_b = check_sources(state, b, normalised, sources_b)
+    pact = Pact(
+        id=len(state.pacts),
+        a=a,
+        b=b,
+        terms=normalised,
+        signed_round=state.round,
+        last_round=state.round + normalised["rounds"],
+        stakes={a: stake_a, b: stake_b},
+        sweeteners={a: sweet_a, b: sweet_b},
+        collected=False,
+    )
+    state.pacts.append(pact)
+    _emit(
+        emit,
+        "pact_signed",
+        {"pact_id": pact.id, "a": a, "b": b, "terms": copy.deepcopy(normalised)},
+        _visibility_for(normalised, a, b),
+    )
+    for party in (a, b):
+        conflicting = _conflicts(state, pact)[party]
+        if conflicting:
+            _emit(emit, "pact_conflict", {"pact_ids": sorted(set(conflicting) | {pact.id})}, [party])
+    return pact
+
+
+def _break_pact(state: Any, pact: Pact, breaker: int, why: str, emit: Any) -> bool:
+    if pact.status != "active" or breaker not in (pact.a, pact.b):
+        return False
+    victim = _other(pact, breaker)
+    was_collected = pact.collected
+    pact.status = "broken"
+    pact.broken_by = breaker
+    _player(state, breaker).pacts_broken += 1
+    if was_collected:
+        victim_player = _player(state, victim)
+        victim_player.reserve += _stake_total(pact, breaker) + _stake_total(pact, victim)
+    else:
+        stake_taken = _take(state, breaker, pact.stakes.get(breaker, ()))
+        sweet_taken = _take(state, breaker, pact.sweeteners.get(breaker, ()))
+        _player(state, victim).reserve += sum(n for _t, n in stake_taken) + sum(n for _t, n in sweet_taken)
+        _emit_armies_left(emit, breaker, stake_taken, sweet_taken)
+    _emit(
+        emit,
+        "pact_broken",
+        {"pact_id": pact.id, "by": breaker, "victim": victim, "terms": copy.deepcopy(pact.terms), "why": why},
+        None,
+    )
+    return True
+
+
+def on_attack(state, attacker, defender, emit) -> None:
+    """Break ceasefires between the two, before the first roll."""
+    if attacker == defender:
+        return
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if pact.status == "active" and pact.terms.get("kind") == "ceasefire":
+            if {pact.a, pact.b} == {attacker, defender}:
+                _break_pact(state, pact, attacker, "attack", emit)
+
+
+def _collect(state: Any, pact: Pact, emit: Any) -> None:
+    for party in (pact.a, pact.b):
+        stake_taken = _take(state, party, pact.stakes.get(party, ()))
+        sweet_taken = _take(state, party, pact.sweeteners.get(party, ()))
+        partner = _other(pact, party)
+        _player(state, partner).reserve += sum(n for _t, n in sweet_taken)
+        pact.stakes[party] = stake_taken
+        pact.sweeteners[party] = sweet_taken
+        _emit_armies_left(emit, party, stake_taken, sweet_taken)
+    pact.collected = True
+
+
+def _return_stakes(state: Any, pact: Pact) -> None:
+    """Collected stakes go back to their owners; uncollected are only lifted."""
+    if pact.collected:
+        for party in (pact.a, pact.b):
+            _player(state, party).reserve += _stake_total(pact, party)
+
+
+def _end_pact_plain(state: Any, pact: Pact, reason: str, kept: list[int], emit: Any) -> None:
+    """End with stakes returned and no kept/broken credit unless caller adds it."""
+    pact.status = "ended"
+    _return_stakes(state, pact)
+    _emit(
+        emit,
+        "pact_ended",
+        {"pact_id": pact.id, "reason": reason, "kept": list(kept)},
+        _visibility_of_pact(pact),
+    )
+
+
+def _settle_joint_target(state: Any, pact: Pact, emit: Any, *, allow_breaks: bool, reason: str) -> None:
+    tried = {s for s in pact.tried if s in (pact.a, pact.b)}
+    reachable = {s for s in pact.reachable if s in (pact.a, pact.b)}
+    kept = [s for s in (pact.a, pact.b) if s in tried]
+    breakers = [s for s in (pact.a, pact.b) if allow_breaks and s in reachable and s not in tried]
+    for seat in kept:
+        _player(state, seat).pacts_kept += 1
+    for seat in breakers:
+        _player(state, seat).pacts_broken += 1
+    if pact.collected:
+        for party in (pact.a, pact.b):
+            if party in tried or party not in reachable or not allow_breaks:
+                _player(state, party).reserve += _stake_total(pact, party)
+            elif _other(pact, party) in tried:
+                _player(state, _other(pact, party)).reserve += _stake_total(pact, party)
+            # else: breaker's stake destroyed (partner did not try)
+    elif breakers:
+        for breaker in breakers:
+            stake_taken = _take(state, breaker, pact.stakes.get(breaker, ()))
+            sweet_taken = _take(state, breaker, pact.sweeteners.get(breaker, ()))
+            if _other(pact, breaker) in tried:
+                _player(state, _other(pact, breaker)).reserve += sum(n for _t, n in stake_taken) + sum(
+                    n for _t, n in sweet_taken
+                )
+            _emit_armies_left(emit, breaker, stake_taken, sweet_taken)
+            pact.stakes[breaker] = stake_taken
+            pact.sweeteners[breaker] = sweet_taken
+    pact.status = "ended"
+    for breaker in breakers:
+        _emit(
+            emit,
+            "pact_broken",
+            {
+                "pact_id": pact.id,
+                "by": breaker,
+                "victim": _other(pact, breaker),
+                "terms": copy.deepcopy(pact.terms),
+                "why": "joint_target",
+            },
+            None,
+        )
+    _emit(
+        emit,
+        "pact_ended",
+        {"pact_id": pact.id, "reason": reason, "kept": kept},
+        _visibility_of_pact(pact),
+    )
+
+
+def on_turn_end(state, seat, emit) -> None:
+    """Check shared_border pacts of `seat`, then collect reserved armies."""
+    violations: list[Pact] = []
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if pact.status != "active" or pact.terms.get("kind") != "shared_border" or seat not in (pact.a, pact.b):
+            continue
+        max_armies = pact.terms.get("max_armies", 0)
+        if any(state.owner[tid] == seat and state.armies[tid] > max_armies for tid in pact.terms.get("borders", ())):
+            violations.append(pact)
+    for pact in violations:
+        _break_pact(state, pact, seat, "shared_border", emit)
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if pact.status == "active" and not pact.collected:
+            _collect(state, pact, emit)
+
+
+def on_round_end(state, emit) -> None:
+    """Settle pacts whose last_round has been reached."""
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if pact.status != "active" or state.round < pact.last_round:
+            continue
+        if pact.terms.get("kind") == "joint_target":
+            _settle_joint_target(state, pact, emit, allow_breaks=True, reason="time")
+        else:
+            for party in (pact.a, pact.b):
+                _player(state, party).pacts_kept += 1
+            _end_pact_plain(state, pact, "time", [pact.a, pact.b], emit)
+
+
+def on_eliminated(state, seat, emit) -> None:
+    """Void pacts of the eliminated party; settle joint targets against them."""
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if pact.status != "active" or seat not in (pact.a, pact.b):
+            continue
+        pact.status = "void"
+        if pact.collected:
+            _player(state, _other(pact, seat)).reserve += _stake_total(pact, _other(pact, seat))
+        _emit(
+            emit,
+            "pact_ended",
+            {"pact_id": pact.id, "reason": "eliminated", "kept": []},
+            _visibility_of_pact(pact),
+        )
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if (
+            pact.status == "active"
+            and pact.terms.get("kind") == "joint_target"
+            and pact.terms.get("target") == seat
+            and seat not in (pact.a, pact.b)
+        ):
+            _settle_joint_target(state, pact, emit, allow_breaks=False, reason="eliminated")
+
+
+def on_last_two(state, emit) -> None:
+    """End every active pact, returning stakes, with no kept credit."""
+    for pact in sorted(state.pacts, key=lambda p: p.id):
+        if pact.status == "active":
+            _end_pact_plain(state, pact, "last_two", [], emit)
+
+
+def end_early(state, pact_id, emit) -> None:
+    """End one active pact by agreement, returning its stakes."""
+    if not _is_int(pact_id) or pact_id < 0 or pact_id >= len(getattr(state, "pacts", [])):
+        raise RuleError("pact_not_found", f"unknown pact_id {pact_id!r}")
+    pact = state.pacts[pact_id]
+    if pact.id != pact_id or pact.status != "active":
+        raise RuleError("pact_not_active", f"pact {pact_id} is not active")
+    _end_pact_plain(state, pact, "agreed", [], emit)
