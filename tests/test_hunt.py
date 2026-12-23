@@ -1,0 +1,247 @@
+"""Mistakes found by the first bug hunt, one test each. All failed before the fix."""
+
+import hashlib
+import http.client
+import json
+import os
+import threading
+import time
+
+import pytest
+
+from pactbreaker import engine, settings as settings_module, simulate, views, victory, worldmap
+from pactbreaker.bots import BOTS
+from pactbreaker.dice import ScriptedDice, SecretDice
+from pactbreaker.elo import Scoreboard
+from pactbreaker.llm.protocol import BadAnswer, parse
+from pactbreaker.model import GameState, Pact, Phase, Player, RuleError, Turn
+from pactbreaker.odds import capture_chance
+from pactbreaker.store import SaveError, Store
+
+
+def _game(**changes):
+    return engine.Game.new(
+        settings_module.make("standard", **changes),
+        worldmap.small_map(),
+        SecretDice(bytes(range(32))),
+        ["Ann", "Bob", "Cleo", "Dee"],
+        order=[0, 1, 2, 3],
+        owner=[0, 0, 1, 1, 2, 2, 3, 3, 0, 1, 2, 3],
+    )
+
+
+# --- odds.py: the endless DP table grows to a full rectangle ----------------
+
+def test_capture_chance_asymmetric_battles_do_not_rebuild_the_table():
+    first = capture_chance(2000, 500)
+    started = time.monotonic()
+    second = capture_chance(500, 2000)
+    elapsed = time.monotonic() - started
+    assert first > second
+    assert second < 1e-10
+    assert elapsed < 1.0
+
+
+# --- bots.py: Traitor offers when pacts are off ------------------------------
+
+def test_traitor_bot_does_not_offer_when_pacts_are_off():
+    game = _game(pacts=False)
+    bots = {i: BOTS[name](seed=i) for i, name in enumerate(["traitor", "greedy", "opportunist", "defender"])}
+    result = simulate.play(game, bots, max_actions=3000)
+    assert result["phase"] == "over"
+
+
+# --- views.py: returned structures are live references -----------------------
+
+def test_view_returns_copies_not_live_state():
+    game = _game()
+    game.state.pacts.append(Pact(
+        id=0, a=0, b=1,
+        terms={"kind": "ceasefire", "rounds": 2, "secret": True, "stakes": {0: 2, 1: 1}, "sweeteners": {}},
+        signed_round=1, last_round=3, stakes={0: [[0, 2]], 1: [[2, 1]]},
+    ))
+    shown = views.view(game, 0)
+    shown["pacts"][0]["terms"]["kind"] = "HACKED"
+    shown["pacts"][0]["stakes"][0][0][1] = 999
+    shown["order"].append(99)
+    shown["events"].append({"type": "fake"})
+    assert game.state.pacts[0].terms["kind"] == "ceasefire"
+    assert game.state.pacts[0].stakes == {0: [[0, 2]], 1: [[2, 1]]}
+    assert game.state.order == [0, 1, 2, 3]
+    assert all(event["type"] != "fake" for event in game.events)
+
+
+def test_facts_returns_copies_not_live_state():
+    game = _game()
+    game.state.pacts.append(Pact(
+        id=0, a=0, b=1,
+        terms={"kind": "ceasefire", "rounds": 2, "secret": True, "stakes": {0: 1, 1: 1}, "sweeteners": {}},
+        signed_round=1, last_round=3, stakes={0: [[0, 1]], 1: [[2, 1]]},
+    ))
+    shown = views.facts(game, 0)
+    shown["pacts"][0]["stakes"][0][1] = 888
+    assert game.state.pacts[0].stakes[0] == [[0, 1]]
+
+
+def test_facts_rejects_out_of_range_seats():
+    game = _game()
+    game.state.players[3].reserve = 424242
+    with pytest.raises((ValueError, RuleError)):
+        views.facts(game, -1)
+    with pytest.raises((ValueError, RuleError)):
+        views.facts(game, 99)
+
+
+# --- victory.py: no winner means ranks start at 2 ----------------------------
+
+def test_check_end_with_no_alive_player_uses_ranks_from_one():
+    state = GameState(
+        settings=settings_module.make("standard"),
+        world=worldmap.small_map(),
+        players=[Player(0, "Ann"), Player(1, "Bob")],
+        order=[0, 1],
+        owner=[None] * 12,
+        armies=[0] * 12,
+        turn=Turn(seat=0),
+        phase=Phase.REINFORCE,
+    )
+    state.players[0].alive = False
+    state.players[1].alive = False
+    events = []
+    assert victory.check_end(state, lambda kind, data, visible_to=None: events.append((kind, data)), False) is True
+    assert state.winner is None
+    assert {state.players[0].rank, state.players[1].rank} == {1, 2}
+
+
+# --- elo.py: ties with a duplicated setup are undercounted --------------------
+
+def test_scoreboard_ties_count_every_duel_for_duplicated_setups(tmp_path):
+    board = Scoreboard(tmp_path / "board.json")
+    board.record({"ranking": [["Ann|xhigh|", "Ann|xhigh|", "Bob|xhigh|"]]})
+    by_setup = {row["setup"]: row for row in board.table()}
+    assert by_setup["Ann|xhigh|"]["ties"] == 2  # a duel against itself is no tie
+    assert by_setup["Bob|xhigh|"]["ties"] == 2
+
+
+# --- protocol.py: parse accepts a stop value the engine rejects --------------
+
+def test_parse_rejects_stop_when_armies_left_zero():
+    with pytest.raises(BadAnswer):
+        parse('{"diary": "x", "attacks": [{"from": 0, "to": 1, "stop_when_armies_left": 0}]}', "attack")
+
+
+# --- dice.py: ScriptedDice stores bools instead of die faces -----------------
+
+def test_scripted_dice_normalises_bool_values_to_ints():
+    rolls = ScriptedDice(rolls=[True, 3]).roll(2)
+    assert rolls == [1, 3]
+    assert all(type(value) is int for value in rolls)
+    pick = ScriptedDice(picks=[True]).below(2)
+    assert pick == 1 and type(pick) is int
+
+
+# --- store.py: import_ accepts a save load() then refuses --------------------
+
+def test_import_rejects_save_without_world_and_settings(tmp_path):
+    game = engine.Game.new(
+        settings_module.make("standard"),
+        worldmap.small_map(),
+        SecretDice(bytes(range(32))),
+        ["Ann", "Bob", "Cleo", "Dee"],
+        order=[0, 1, 2, 3],
+        owner=[0, 0, 1, 1, 2, 2, 3, 3, 0, 1, 2, 3],
+    )
+    store = Store(tmp_path / "s.db")
+    game_id = store.create(game, game.dice, {})
+    doc = json.loads(store.export(game_id))
+    doc["snapshots"][0]["state"].pop("world")
+    doc["snapshots"][0]["state"].pop("settings")
+    with pytest.raises(SaveError):
+        store.import_(json.dumps(doc).encode())
+
+
+# --- server.py: seat validation and refused creates ---------------------------
+
+class _Server:
+    def __init__(self, httpd, port, admin):
+        self.httpd = httpd
+        self.port = port
+        self.admin = admin
+
+    def request(self, method, path, body=None, token=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        headers = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        data = json.dumps(body).encode() if body is not None else None
+        if data:
+            headers["Content-Type"] = "application/json"
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        payload = response.read()
+        connection.close()
+        try:
+            return response.status, json.loads(payload)
+        except ValueError:
+            return response.status, payload
+
+
+@pytest.fixture()
+def server(tmp_path):
+    from pactbreaker.server import GameServer
+
+    httpd = GameServer(("127.0.0.1", 0), str(tmp_path / "data"))
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    try:
+        admin = open(os.path.join(str(tmp_path / "data"), "admin-token"), encoding="utf-8").read().strip()
+        yield _Server(httpd, httpd.server_address[1], admin)
+    finally:
+        httpd.stop_games()
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+_BOT_SEATS = [{"kind": "bot", "name": name, "bot": "greedy"} for name in ("Ann", "Bob", "Cleo", "Dee")]
+
+
+def test_create_rejects_unknown_or_missing_bot(server):
+    seats = [{"kind": "bot", "name": "Ann", "bot": "nosuchbot"},
+             {"kind": "bot", "name": "Bob", "bot": "greedy"},
+             {"kind": "bot", "name": "Cleo", "bot": "greedy"},
+             {"kind": "bot", "name": "Dee", "bot": "greedy"}]
+    status, _ = server.request("POST", "/api/games", {"settings": {}, "seats": seats}, token=server.admin)
+    assert status == 400
+    seats = [{"kind": "bot", "name": "Ann"},
+             {"kind": "bot", "name": "Bob", "bot": "greedy"},
+             {"kind": "bot", "name": "Cleo", "bot": "greedy"},
+             {"kind": "bot", "name": "Dee", "bot": "greedy"}]
+    status, _ = server.request("POST", "/api/games", {"settings": {}, "seats": seats}, token=server.admin)
+    assert status == 400
+
+
+def test_refused_create_with_bad_effort_stores_nothing(server):
+    status, created = server.request(
+        "POST", "/api/models",
+        {"name": "M", "url": "http://127.0.0.1:9/v1", "model": "m1"}, token=server.admin)
+    assert status == 201
+    model_id = created["id"]
+    seats = [{"kind": "llm", "name": "Ann", "model_id": model_id, "effort": "banana"},
+             {"kind": "bot", "name": "Bob", "bot": "greedy"},
+             {"kind": "bot", "name": "Cleo", "bot": "greedy"},
+             {"kind": "bot", "name": "Dee", "bot": "greedy"}]
+    status, _ = server.request("POST", "/api/games", {"settings": {}, "seats": seats}, token=server.admin)
+    assert status == 400
+    status, listing = server.request("GET", "/api/games", token=server.admin)
+    assert status == 200
+    assert listing["games"] == []
+
+
+def test_replace_to_person_is_refused(server):
+    status, game = server.request("POST", "/api/games", {"settings": {}, "seats": _BOT_SEATS}, token=server.admin)
+    assert status == 201
+    status, _ = server.request(
+        "POST", f"/api/games/{game['id']}/replace",
+        {"seat": 3, "spec": {"kind": "person", "name": "Dee"}}, token=game["host_token"])
+    assert status == 400

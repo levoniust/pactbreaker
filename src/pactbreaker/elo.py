@@ -102,9 +102,8 @@ class Scoreboard:
                     for key_b in ranking[j]:
                         if key_b not in ranking[i]:
                             stats[key_b]["losses"] += 1
-                unique = set(ranking[i])
-                for key in unique:
-                    stats[key]["ties"] += len(ranking[i]) - len(unique)  # tied duels within the group
+                for key in ranking[i]:  # every duel with another setup in the same place; none against itself
+                    stats[key]["ties"] += sum(other != key for other in ranking[i])
             entry["after"] = {key: new[key] for key in sorted(setups)}
             self._data["ratings"] = {key: new[key] for key in sorted(new)}
         self._data["log"].append(entry)

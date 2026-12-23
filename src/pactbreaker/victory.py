@@ -196,7 +196,7 @@ def check_end(state: GameState, emit, round_end: bool) -> bool:
     dead_unranked = [player.seat for player in state.players if not player.alive and player.rank is None]
     dead_unranked.sort(key=lambda seat: seat)
     for seat in dead_unranked:
-        rank = 2
+        rank = 1 if winner is None else 2
         while rank in used_ranks:
             rank += 1
         used_ranks.add(rank)

@@ -237,7 +237,7 @@ def _attack_from(item: Any, ctx: str) -> dict:
         raise BadAnswer(f"{ctx}.from and {ctx}.to must be different")
     action = {"type": "attack", "from": frm, "to": to, "stop_when_armies_left": 1}
     if "stop_when_armies_left" in item:
-        action["stop_when_armies_left"] = _int(item["stop_when_armies_left"], f"{ctx}.stop_when_armies_left", 0)
+        action["stop_when_armies_left"] = _int(item["stop_when_armies_left"], f"{ctx}.stop_when_armies_left", 1)
     if "advance" in item:
         action["advance"] = _int(item["advance"], f"{ctx}.advance", 1)
     return action

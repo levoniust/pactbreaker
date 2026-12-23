@@ -313,12 +313,18 @@ def test_more_attackers_never_hurts():
         chances = [capture_chance(a, d) for a in range(1, 9)]
         assert all(x <= y + 1e-12 for x, y in zip(chances, chances[1:]))
 
-def test_shared_table_stays_a_rectangle_when_it_grows_both_ways():
+
+def test_shared_table_grows_in_both_directions_without_the_rectangle_around_them():
     from pactbreaker.odds import _battle, _EndlessTable
 
     table = _EndlessTable(3, 2)
-    for a, d in [(5, 10), (10, 5), (5, 12), (11, 3), (12, 12)] * 3:
+    asked = [(5, 10), (10, 5), (5, 12), (11, 3), (40, 2), (2, 40)]
+    for a, d in asked * 3:
         table.ensure(a, d)
-    assert (table.max_a, table.max_d, len(table.cap)) == (12, 12, 13)
-    assert {len(row) for row in table.cap} == {13}
-    assert table.cap == _battle(12, 12, None, 3, 2)[0]
+        lengths = [len(row) for row in table.cap]
+        assert lengths == sorted(lengths, reverse=True) == [len(r) for r in table.eat] == [len(r) for r in table.edf]
+    assert sum(lengths) < 300  # the rectangle would have 41 x 41
+    for a, d in asked:
+        right = _battle(a, d, None, 3, 2)
+        assert (table.cap[a][d], table.eat[a][d], table.edf[a][d]) == tuple(t[a][d] for t in right)
+

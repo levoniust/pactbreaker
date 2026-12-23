@@ -97,14 +97,12 @@ class ScriptedDice:
     """For tests: fixed results, error when used up."""
 
     def __init__(self, rolls: Iterable[int] = (), picks: Iterable[int] = ()):
-        self._rolls = list(rolls)
-        self._picks = list(picks)
+        self._rolls = [operator.index(r) for r in rolls]
+        self._picks = [operator.index(p) for p in picks]
         for r in self._rolls:
-            r = operator.index(r)
             if not 1 <= r <= 6:
                 raise ValueError(f"scripted roll must be a die face 1..6, got {r}")
         for p in self._picks:
-            p = operator.index(p)
             if p < 0:
                 raise ValueError(f"scripted pick must not be negative, got {p}")
 

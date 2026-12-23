@@ -163,5 +163,5 @@ def test_scoreboard_ties_and_doubles(tmp_path):
     board = Scoreboard(tmp_path / "board.json")
     board.record({"ranking": [[A, A], [B]]})  # identical setup: its own duel counts nowhere
     row_a = next(r for r in board.table() if r["setup"] == A)
-    # the A v A duel counts nowhere; each A copy won one duel against B, and they tied with each other
-    assert row_a["wins"] == 2 and row_a["ties"] == 1 and row_a["games"] == 1
+    # the A v A duel counts nowhere; each A copy won one duel against B
+    assert row_a["wins"] == 2 and row_a["ties"] == 0 and row_a["games"] == 1

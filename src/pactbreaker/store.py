@@ -710,6 +710,13 @@ class Store:
                 "snapshot_mismatch",
                 f"latest snapshot is at event {snapshots[-1][0]} but the events have {len(events)} entries",
             )
+        try:  # what `load` would refuse is refused here, before anything is written
+            state = self._fill_state(snapshots[-1][1], snapshots[0][1])
+            Game.from_dict({"state": state, "events": [data for _, data, _ in events]}, _dice_from_record(snapshots[-1][2]))
+        except SaveError:
+            raise
+        except Exception as exc:
+            raise SaveError("bad_state", f"cannot rebuild the game: {exc}") from exc
         thoughts = []
         for raw in doc.get("thoughts") or []:
             try:

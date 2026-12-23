@@ -131,40 +131,33 @@ def _battle(a_max: int, d_max: int, threshold: int | None, attack_dice: int, def
 
 
 class _EndlessTable:
-    """DP table for battles fought to the end, one dice setting. Grows when a bigger
-    battle is asked for; callers hold the module lock around every use."""
+    """Battles fought to the end, one dice setting. Row a holds the results for a free armies against 0, 1, 2, ...
+    defenders. Rows have different lengths: a big attack and a big defence never cost the rectangle around both.
+    Callers hold the module lock around every use."""
 
-    __slots__ = ("cap", "eat", "edf", "max_a", "max_d", "attack_dice", "defend_dice")
+    __slots__ = ("cap", "eat", "edf", "attack_dice", "defend_dice")
 
     def __init__(self, attack_dice: int, defend_dice: int) -> None:
         self.attack_dice = attack_dice
         self.defend_dice = defend_dice
-        # rows and columns are indexed by army count, with a dummy zero row 0 / column 0
-        self.cap: list[list[float]] = [[0.0]]
+        self.cap: list[list[float]] = [[0.0]]  # row 0 and column 0 are dummies
         self.eat: list[list[float]] = [[0.0]]
         self.edf: list[list[float]] = [[0.0]]
-        self.max_a = 0
-        self.max_d = 0
 
     def ensure(self, a_max: int, d_max: int) -> None:
-        old_a, old_d = self.max_a, self.max_d
-        if a_max <= old_a and d_max <= old_d:
-            return
-        a_max, d_max = max(a_max, old_a), max(d_max, old_d)  # never shrink: the table stays a full rectangle
-        for table in (self.cap, self.eat, self.edf):
-            for row in table:
-                row.extend([0.0] * (d_max - old_d))
-            for _ in range(a_max - old_a):
-                table.append([0.0] * (d_max + 1))
+        if a_max < len(self.cap) and d_max < len(self.cap[a_max]):
+            return  # rows never get longer from top to bottom, so all smaller battles are there too
+        tables = (self.cap, self.eat, self.edf)
         dists = _dists_for(a_max, d_max, self.attack_dice, self.defend_dice)
-        for a in range(1, a_max + 1):
-            for d in range(1, d_max + 1):
-                if a <= old_a and d <= old_d:
-                    continue  # already computed; the smaller cells never change
-                self.cap[a][d], self.eat[a][d], self.edf[a][d] = _cell(
-                    a, d, dists[(min(self.attack_dice, a), min(self.defend_dice, d))],
-                    None, self.cap, self.eat, self.edf)
-        self.max_a, self.max_d = a_max, d_max
+        for a in range(a_max + 1):
+            if a == len(self.cap):
+                for table in tables:
+                    table.append([0.0])
+            for d in range(len(self.cap[a]), d_max + 1):
+                cell = (0.0, 0.0, 0.0) if a == 0 else _cell(
+                    a, d, dists[(min(self.attack_dice, a), min(self.defend_dice, d))], None, *tables)
+                for table, value in zip(tables, cell):
+                    table[a].append(value)
 
 
 _lock = threading.Lock()

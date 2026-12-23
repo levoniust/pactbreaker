@@ -433,6 +433,19 @@ class Env:
         return record.game.dice.key.hex()
 
 
+def _wrong_end(token: str) -> str:
+    """The token with another last character, never by chance the right one."""
+    return token[:-1] + ("1" if token[-1] == "0" else "0")
+
+
+def _no_readers(record) -> bool:
+    """True as soon as every reader is dropped; waits a while, because the computer may be busy."""
+    deadline = time.monotonic() + 5
+    while record.hub.conns and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not record.hub.conns
+
+
 class Stream:
     """A raw SSE connection: reads records as they arrive, never blocks the game."""
 
@@ -741,7 +754,7 @@ def test_view_seat_host_anonymous(env):
 
     status, _, obj = env.json("GET", f"/api/games/{game['id']}")
     assert status == 403  # nobody without a token
-    for bad in ("nonsense", seat0[:-2] + "00"):
+    for bad in ("nonsense", _wrong_end(seat0)):
         status, _, obj = env.json("GET", f"/api/games/{game['id']}", token=bad)
         assert status == 403 and obj["error"]["code"] == "no_access"
 
@@ -1009,7 +1022,7 @@ def test_stream_needs_token(env):
     game = env.create_game()
     other = env.create_game()
     gid = game["id"]
-    for token in (None, "nonsense", other["host_token"], game["seat_tokens"]["0"][:-2] + "00"):
+    for token in (None, "nonsense", other["host_token"], _wrong_end(game["seat_tokens"]["0"])):
         s = Stream(env, f"/api/games/{gid}/live", token=token)
         try:
             assert s.status == 403
@@ -1167,9 +1180,7 @@ def test_slow_reader_never_blocks_the_game(env, monkeypatch):
         time.sleep(0.2)  # one ping cycle: the reader that vanished is noticed and dropped
     finally:
         slow.close()
-        time.sleep(0.2)
-        record = env.record(gid)
-        assert not record.hub.conns  # dropped: a dead reader never stays in the game
+        assert _no_readers(env.record(gid))  # dropped: a dead reader never stays in the game
 
 
 def test_disconnected_reader_is_dropped(env, monkeypatch):
@@ -1178,9 +1189,7 @@ def test_disconnected_reader_is_dropped(env, monkeypatch):
     host = game["host_token"]
     gid = game["id"]
     Stream(env, f"/api/games/{gid}/live", token=host).close()  # connects and vanishes at once
-    time.sleep(0.2)
-    record = env.record(gid)
-    assert not record.hub.conns
+    assert _no_readers(env.record(gid))
 
 
 def test_twenty_readers_at_once(env):
@@ -1671,23 +1680,25 @@ def test_record_failure_is_logged_not_silent(env, monkeypatch):
     gid = game["id"]
     host = game["host_token"]
     record = env.record(gid)
+
     def broken(payload):
         raise RuntimeError("scoreboard down")
 
     monkeypatch.setattr(env.httpd.scoreboard, "record", broken)
     # broken before the game ends: its runner may notice the end at any moment
-    st = record.game.state
-    st.phase = Phase.OVER
-    st.winner = 0
-    st.players[0].rank = 1
-    for rank, seat in enumerate([1, 2, 3], start=2):
-        st.players[seat].rank = rank
-    record.game.events.append({
-        "no": len(record.game.events) + 1, "round": st.round, "turn_no": st.turn_no, "seat": 0,
-        "type": "game_over", "visible_to": None,
-        "data": {"winner": 0, "ranking": [0, 1, 2, 3], "reason": "test"},
-    })
-    env.httpd.store.append(gid, record.game, record.game.events[-1:])
+    with record.runner._cv:  # like every change of the game: the runner may be playing the bot seat
+        st = record.game.state
+        st.phase = Phase.OVER
+        st.winner = 0
+        st.players[0].rank = 1
+        for rank, seat in enumerate([1, 2, 3], start=2):
+            st.players[seat].rank = rank
+        record.game.events.append({
+            "no": len(record.game.events) + 1, "round": st.round, "turn_no": st.turn_no, "seat": 0,
+            "type": "game_over", "visible_to": None,
+            "data": {"winner": 0, "ranking": [0, 1, 2, 3], "reason": "test"},
+        })
+        env.httpd.store.append(gid, record.game, record.game.events[-1:])
 
     env.json("POST", f"/api/games/{gid}/stop", token=host)
     env.json("POST", f"/api/games/{gid}/continue", token=host)

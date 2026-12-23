@@ -486,6 +486,8 @@ class TraitorBot(_BaseBot):
             return None
         turn = getattr(state, "turn", None)
         settings = getattr(state, "settings", None)
+        if not _field(settings, "pacts", True):
+            return None
         limit = _field(settings, "messages_per_turn", None)
         if limit is not None and int(_field(turn, "messages", 0) or 0) >= int(limit):
             return None

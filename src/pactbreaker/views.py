@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
-from .model import GameState, Pact, Phase, Player
+from .model import GameState, Pact, Phase, Player, RuleError
 
 __all__ = ["view", "facts", "spectator", "events_for"]
 
@@ -32,15 +33,15 @@ def _pact_dict(p: Pact, seat: int | None) -> dict[str, Any]:
         "id": p.id,
         "a": p.a,
         "b": p.b,
-        "terms": p.terms,
+        "terms": copy.deepcopy(p.terms),
         "signed_round": p.signed_round,
         "last_round": p.last_round,
         "status": p.status,
         "broken_by": p.broken_by,
     }
     if seat is None or seat in (p.a, p.b):
-        d["stakes"] = p.stakes
-        d["sweeteners"] = p.sweeteners
+        d["stakes"] = copy.deepcopy(p.stakes)
+        d["sweeteners"] = copy.deepcopy(p.sweeteners)
     return d
 
 
@@ -82,9 +83,9 @@ def _turn_dict(state: GameState, seat: int | None) -> dict[str, Any]:
         d["armies_due"] = t.armies_due
         d["messages"] = t.messages
         d["public_messages"] = t.public_messages
-        d["open"] = [e for e in t.open if seat is None or seat == t.seat or seat in (e["from"], e["to"])]
+        d["open"] = [copy.deepcopy(e) for e in t.open if seat is None or seat == t.seat or seat in (e["from"], e["to"])]
     elif any(seat in (e["from"], e["to"]) for e in t.open):
-        d["open"] = [e for e in t.open if seat in (e["from"], e["to"])]
+        d["open"] = [copy.deepcopy(e) for e in t.open if seat in (e["from"], e["to"])]
     return d
 
 
@@ -95,7 +96,7 @@ def _build(game: Any, seat: int | None) -> dict[str, Any]:
         "seat": seat,
         "settings": state.settings.to_dict(),
         "world": state.world.to_dict(),
-        "order": state.order,
+        "order": list(state.order),
         "phase": state.phase,
         "round": state.round,
         "turn_no": state.turn_no,
@@ -107,6 +108,12 @@ def _build(game: Any, seat: int | None) -> dict[str, Any]:
         "events": events_for(game.events, seat),
         "dice": {"fingerprint": game.dice.fingerprint()},
     }
+
+
+def _check_seat(game: Any, seat: Any) -> None:
+    """Without this, -1 would be the last player: their private numbers for whoever asks."""
+    if not isinstance(seat, int) or isinstance(seat, bool) or not 0 <= seat < len(game.state.players):
+        raise RuleError("unknown_seat", f"there is no seat {seat!r}")
 
 
 def view(game: Any, seat: int) -> dict[str, Any]:
@@ -121,6 +128,7 @@ def spectator(game: Any) -> dict[str, Any]:
 
 def facts(game: Any, seat: int) -> dict[str, Any]:
     """The fact block from PLAN.md section 4, built only from what this seat may see."""
+    _check_seat(game, seat)
     state = game.state
     player = state.players[seat]
     settings = state.settings
@@ -203,7 +211,7 @@ def _own_pacts(state: GameState, seat: int) -> list[dict[str, Any]]:
             "kind": p.terms.get("kind"),
             "secret": p.terms.get("secret", False),
             "last_round": p.last_round,
-            "stakes": p.stakes.get(seat, []),
-            "sweeteners": p.sweeteners.get(seat, []),
+            "stakes": copy.deepcopy(p.stakes.get(seat, [])),
+            "sweeteners": copy.deepcopy(p.sweeteners.get(seat, [])),
         })
     return out

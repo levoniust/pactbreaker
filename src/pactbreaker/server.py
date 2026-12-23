@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import views
+from .bots import BOTS
 from .dice import SecretDice
 from .elo import Scoreboard, setup_key
 from .engine import Game
@@ -671,6 +672,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 spec["effort"] = effort
         bot = raw.get("bot")
         self._need(bot is None or isinstance(bot, str), f"seat {index}: bot must be a string or null")
+        self._need(kind != "bot" or bot in BOTS, f"seat {index}: bot must be one of {', '.join(sorted(BOTS))}")
         if bot:
             spec["bot"] = bot
         personality = self._opt_str(raw, "personality", maximum=100)
@@ -704,7 +706,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if cloud_requests is not None:
             self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
                        and cloud_requests >= 1, "cloud_requests must be an integer >= 1")
-        self._budget_for(seats, cloud_requests)  # a cloud seat without a limit: a clean 400
+        # a cloud seat without a limit, a model or effort that does not exist: a clean 400 before anything is saved
+        self._resolve_models(seats, self._budget_for(seats, cloud_requests))
         world_code = self._opt_str(body, "world_code", maximum=200)
         open_minds = self._opt_bool(body, "open_minds")
         world = generate_world(settings, world_code)
@@ -1029,6 +1032,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         seat = self._int(body, "seat", minimum=0, maximum=len(record.seats) - 1)
         known_models = {m["id"] for m in self.server.book.list()}
         spec = self._seat_spec(body.get("spec"), known_models, seat)
+        self._need(spec["kind"] != "person", "only an LLM or a bot can take over a seat")
         resolved = self._resolve_models([spec], record.budget)[0]  # the game's one Budget
         record.runner.replace(seat, resolved)
         record.seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
