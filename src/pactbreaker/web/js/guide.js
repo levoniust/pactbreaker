@@ -2,7 +2,7 @@
 // Exports: show(container, params) for #/rules, and startGuide(container, opts) for the
 // first-game overlay. Plain words, small drawings, no wall of text.
 
-import { el, svg, clear } from "./ui.js";
+import { el, pageHead, svg, clear } from "./ui.js";
 
 const CSS_HREF = new URL("../css/guide.css", import.meta.url).href;
 let cssAdded = false;
@@ -29,6 +29,10 @@ function para(...kids) {
 
 function list(items) {
   return el("ul", { class: "gu-list" }, ...items.map((t) => el("li", {}, t)));
+}
+
+function steps(items) {
+  return el("ol", { class: "gu-list" }, ...items.map((t) => el("li", {}, t)));
 }
 
 function note(text) {
@@ -158,18 +162,18 @@ function rulesBody() {
     section("setup", "Setup",
       list([
         "2 to 6 players, 4 by default. Each seat is a person, an AI, or a simple bot.",
-        "The map is a random set of territories grouped into regions. Default: 24 territories in 5 regions.",
-        "Territories are dealt out evenly. Leftovers stay empty and belong to nobody.",
-        "Every owned territory starts with 2 armies. Each player also places 1 army per territory they own, in turn order — so the last player sees what everyone did.",
+        "The map is a random set of lands grouped into regions. Default: 24 lands in 5 regions.",
+        "Lands are dealt out evenly. Leftovers stay empty and belong to nobody.",
+        "Every owned land starts with 2 armies. Each player also places 1 army per land they own, in turn order — so the last player sees what everyone did.",
         "With two players, whoever goes first places 2 armies fewer, because going first is an advantage.",
       ]),
     ),
     section("turn", "Your turn",
       para("Players take turns in a fixed order, drawn at random at the start. Only the player whose turn it is can act; everyone else can only answer."),
-      list([
-        "1. Place the new armies you are due, anywhere on your own land.",
-        "2. Attack as often as you like — or not at all.",
-        "3. Move armies once between connected lands you own, or end your turn.",
+      steps([
+        "Place the new armies you are due, anywhere on your own land.",
+        "Attack as often as you like — or not at all.",
+        "Move armies once between connected lands you own, or end your turn.",
       ]),
       para("A round is one turn for every living player."),
       para("You can talk at any moment of your own turn: before an attack, as a threat, or afterwards to calm things down."),
@@ -177,12 +181,12 @@ function rulesBody() {
     section("armies", "New armies",
       para("At the start of your turn you receive:"),
       list([
-        "territories owned divided by 3, rounded down, minimum 3;",
+        "lands owned divided by 3, rounded down, minimum 3;",
         "a bonus for each region you hold completely: half the region's size, rounded up (a region of 4 gives 2);",
         "from round 10, 1 extra army; from round 12, 2; and so on — games end instead of stalling;",
         "armies waiting in your reserve (from pacts), at your next reinforcement.",
       ]),
-      note("Example: 7 territories gives 2, the minimum lifts it to 3. Hold a complete region of 4 and that is +2. You are due 5 armies."),
+      note("Example: 7 lands gives 2, the minimum lifts it to 3. Hold a complete region of 4 and that is +2. You are due 5 armies."),
     ),
     section("fight", "Fighting",
       para("Click one of your lands, then a neighbour that is not yours. The attacker rolls up to 3 dice, the defender up to 2. The highest dice are compared in pairs, and the defender wins ties."),
@@ -230,9 +234,9 @@ function rulesBody() {
       ]),
     ),
     section("death", "The Black Death",
-      para("A punishment for players who sit still. A turn is idle when you neither take a territory nor really try."),
+      para("A punishment for players who sit still. A turn is idle when you neither take a land nor really try."),
       list([
-        "A real try: your combined chance of taking at least one territory reached at least half of the best single attack you could have had. Empty land next to you counts as 100 %.",
+        "A real try: your combined chance of taking at least one land reached at least half of the best single attack you could have had. Empty land next to you counts as 100 %.",
         "At the end of the second idle turn in a row you lose 2 armies, picked at random.",
         "Each further idle turn doubles the loss: 4, 8, 16, 32 — no upper limit.",
         "It never takes the last army of a land while you have a land with more than one army.",
@@ -257,7 +261,7 @@ function rulesBody() {
       list([
         "Last one standing (default): play until one player is left.",
         "Domination: hold a chosen share of the map (60 % suggested) at the end of a round.",
-        "Round limit: after a chosen number of rounds, the highest score wins — territories plus region bonuses. A tie is broken by most armies, then by up to ten extra rounds; after that the tied player who moves last wins.",
+        "Round limit: after a chosen number of rounds, the highest score wins — lands plus region bonuses. A tie is broken by most armies, then by up to ten extra rounds; after that the tied player who moves last wins.",
       ]),
       para("Knocking out a player gives you only the land you took, no extra reward. The order of elimination gives the final ranking."),
     ),
@@ -271,8 +275,8 @@ export function show(container, params) {
   clear(container);
   const p = params && typeof params === "object" ? params : {};
   const root = el("div", { class: "gu" });
-  root.appendChild(el("h1", { class: "gu-title" }, "How to play Pactbreaker"));
-  root.appendChild(para("A conquest game for people and AIs. Short sentences, small drawings — click a line below to jump to it."));
+  root.appendChild(pageHead("How to play Pactbreaker", { titleClass: "gu-title" }));
+  root.appendChild(para("A conquest game for people and AIs. Short sentences, small drawings — pick a line below to jump to it."));
   const toc = el(
     "nav",
     { class: "gu-toc", "aria-label": "Contents" },

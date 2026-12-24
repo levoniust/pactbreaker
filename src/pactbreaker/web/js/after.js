@@ -4,7 +4,7 @@ import { api, admin, tokens, ApiError } from "./api.js";
 import { apply, boardAt, describe, important, MARKS } from "./board.js";
 import { createMap } from "./map.js";
 import { current as currentTheme } from "./themes.js";
-import { store, clear, el, loadCss, svg, toast, confirmDialog, dialog } from "./ui.js";
+import { store, clear, el, pageHead, loadCss, svg, toast, confirmDialog, dialog } from "./ui.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { highlights } from "./highlights.js";
 import { withNames } from "./words.js";
@@ -1024,11 +1024,7 @@ function showScores(container) {
     if (destroyed) return;
     const rows = Array.isArray(data?.rows) ? data.rows.filter(isObj) : [];
     const root = el("div", { class: "a" });
-    root.appendChild(el("header", { class: "a-header row" },
-      el("h1", { tabindex: -1 }, "Scores"),
-      el("a", { class: "btn", href: "#/" }, "Start menu"),
-      el("a", { class: "btn", href: "#/scores" }, "Scores"),
-    ));
+    root.appendChild(pageHead("Scores"));
     root.appendChild(el("p", {}, "Ratings with fewer than 10 games mean little. Play more games before trusting the order."));
     if (!rows.length) {
       root.appendChild(el("main", { class: "panel stack a-panel" },

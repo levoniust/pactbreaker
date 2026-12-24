@@ -5,7 +5,7 @@
 // games, Start — everything else sits in one closed "More settings" group.
 
 import { api, tokens, ApiError } from "./api.js";
-import { clear, el, svg, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
+import { clear, el, pageHead, svg, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
 
 const STATE_WORDS = { running: "Running", stopped: "Stopped", done: "Done", error: "Error" };
 // The same bots the server knows (its book refuses any other name).
@@ -74,7 +74,8 @@ function showList(container) {
   let destroyed = false;
 
   const root = el("main", { class: "panel stack t-panel" });
-  const h1 = el("h1", { tabindex: -1, class: "t-title" }, "Tournaments");
+  const head = pageHead("Tournaments", { titleClass: "t-title" });
+  const h1 = head.querySelector("h1");
   const intro = el("p", { class: "t-intro" },
     "A tournament lets AIs and bots play the same worlds in every seating, to find out which one plays best.");
   const newButton = el("button", {
@@ -82,7 +83,7 @@ function showList(container) {
     onclick: () => { if (!destroyed) showNewForm(container); },
   }, "New tournament");
   const listBox = el("div", { class: "t-list", "aria-label": "Tournaments", "aria-busy": "false" });
-  root.appendChild(h1);
+  root.appendChild(head);
   root.appendChild(intro);
   root.appendChild(newButton);
   root.appendChild(listBox);
@@ -263,7 +264,7 @@ function showNewForm(container) {
     },
   });
   const territoriesProblem = el("p", { class: "t-problem", role: "status" });
-  const territoriesField = field({ label: "Map size", help: "How many territories the map has, from 12 to 60.", input: territoriesInput });
+  const territoriesField = field({ label: "Map size", help: "How many lands the map has, from 12 to 60.", input: territoriesInput });
   territoriesField.appendChild(territoriesProblem);
 
   const roundsInput = el("input", {

@@ -1,7 +1,7 @@
 """Tests for the web guide: the rules page (#/rules) and the first-game guide overlay.
 
 Headless Chromium (playwright) against the real server, at 1280x800, 820x1180 and
-390x844: nothing wider than the screen, keyboard works, no console errors. The ui.js,
+390x844: nothing wider than the screen, keyboard works, no console errors. The
 main.js and base.css stand-ins live in the test's temporary web folder, never in src.
 """
 
@@ -16,49 +16,6 @@ import pytest
 from pactbreaker import server as srv
 
 SIZES = [(1280, 800), (820, 1180), (390, 844)]
-
-UI_STANDIN = """
-// tiny stand-in for js/ui.js (contract: docs/FRONTEND.md), for guide tests only
-const NS = "http://www.w3.org/2000/svg";
-export function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v === null || v === undefined) continue;
-    if (k === "onclick") node.addEventListener("click", v);
-    else if (k === "class") node.className = v;
-    else node.setAttribute(k, v);
-  }
-  for (const c of children) {
-    if (c === null || c === undefined) continue;
-    node.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
-  }
-  return node;
-}
-export function svg(tag, attrs = {}, ...children) {
-  const node = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined) continue;
-    node.setAttribute(k, v);
-  }
-  for (const c of children) {
-    if (c === null || c === undefined) continue;
-    node.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
-  }
-  return node;
-}
-export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
-export function toast(text, kind = "info") {
-  const box = document.getElementById("toasts");
-  if (box) box.textContent = text + ":" + kind;
-}
-export function dialog() { return Promise.resolve(null); }
-export function confirmDialog() { return Promise.resolve(false); }
-export function field({ label, input }) { return input; }
-export const store = { get(k, f) { try { const v = localStorage.getItem(k); return v === null ? f : JSON.parse(v); } catch { return f; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
-  remove(k) { try { localStorage.removeItem(k); } catch {} } };
-export function duration(s) { return s + " seconds"; }
-"""
 
 MAIN_STANDIN = """
 // tiny stand-in for js/main.js: the router, for guide tests only
@@ -92,9 +49,9 @@ def site(tmp_path, browser):
     web = tmp_path / "web"
     (web / "js").mkdir(parents=True)
     (web / "css").mkdir()
-    shutil.copy(os.path.join(src_web, "js", "guide.js"), web / "js" / "guide.js")
+    for name in ("guide.js", "ui.js"):
+        shutil.copy(os.path.join(src_web, "js", name), web / "js" / name)
     shutil.copy(os.path.join(src_web, "css", "guide.css"), web / "css" / "guide.css")
-    (web / "js" / "ui.js").write_text(UI_STANDIN, encoding="utf-8")
     (web / "js" / "main.js").write_text(MAIN_STANDIN, encoding="utf-8")
     (web / "index.html").write_text(INDEX_HTML, encoding="utf-8")
     (web / "css" / "base.css").write_text("body { margin: 0; font-family: sans-serif; background: #fff; color: #111; }\n", encoding="utf-8")
@@ -169,6 +126,8 @@ def test_keyboard_toc_and_focus(browser, site):
     ctx, page, errors = open_page(browser, site, 1280, 800)
     try:
         # Tab from the top reaches the table of contents links
+        page.keyboard.press("Tab")
+        assert page.evaluate("document.activeElement.textContent") == "Back"  # the way back comes first
         page.keyboard.press("Tab")
         first = page.evaluate("() => document.activeElement.className")
         assert "gu-toc-link" in first, first

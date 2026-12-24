@@ -78,7 +78,7 @@ def test_web_files_have_no_innerhtml_or_downloads():
 
 def test_an_unknown_address_and_a_broken_screen_say_so(web):
     page = web.goto("#/nowhere/at/all")
-    page.get_by_role("heading", name="Not built yet").wait_for(timeout=5000)
+    page.get_by_role("heading", name="There is no such page").wait_for(timeout=5000)
     page.get_by_role("link", name="Go to the start menu").wait_for(timeout=5000)
     assert_clean_console(web)
     page = web.new_page(path=None)
@@ -526,3 +526,15 @@ def test_every_style_comes_with_the_page(web):
     page = web.new_page()
     linked = page.evaluate("[...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.getAttribute('href').split('/').pop())")
     assert sorted(linked) == sorted(path.name for path in (WEB_DIR / "css").glob("*.css"))
+
+
+def test_every_page_has_the_way_back_first(web):
+    """Four of six had none."""
+    page = web.new_page()
+    page.goto(web.base_url + "#admin=" + web.httpd.admin_token)
+    page.wait_for_timeout(400)
+    for address in ("new", "saves", "models", "scores", "tournaments", "rules", "editor", "join"):
+        page.goto(web.base_url + "#/" + address)
+        back = page.get_by_role("link", name="Back", exact=True)
+        back.first.wait_for(timeout=5000)
+        assert back.count() == 1 and back.get_attribute("href") == "#/", address

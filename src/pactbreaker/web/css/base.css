@@ -393,3 +393,14 @@ dialog .dialog-actions {
     scroll-behavior: auto !important;
   }
 }
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.page-head h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}

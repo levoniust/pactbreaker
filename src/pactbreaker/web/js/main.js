@@ -28,9 +28,8 @@ function takeAdminHash() {
 function showNotBuilt(container, params) {
   clear(container);
   const panel = el("main", { class: "panel stack" },
-    el("h1", { tabindex: -1, class: "not-built-title" }, "Not built yet"),
-    el("p", {}, "This part of Pactbreaker is not built yet."),
-    el("p", {}, params.length ? `You asked for “${params.join(" / ")}”.` : "Please come back later."),
+    el("h1", { tabindex: -1, class: "not-built-title" }, "There is no such page"),
+    el("p", {}, `Pactbreaker does not know “${params.join(" / ")}”. Maybe a letter is missing in the address.`),
     el("div", { class: "row" },
       el("a", { class: "btn primary", href: "#/" }, "Go to the start menu"),
     ),

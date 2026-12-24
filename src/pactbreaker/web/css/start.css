@@ -233,17 +233,6 @@
   padding-bottom: 108px; /* room for the fixed bar */
 }
 
-.s-page-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.s-page-head h1 {
-  margin: 0;
-  font-size: 1.6rem;
-}
-
 .s-top {
   flex-wrap: wrap;
   gap: 10px 20px;

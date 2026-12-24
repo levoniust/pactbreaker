@@ -68,6 +68,12 @@ export function svg(tag, attrs = {}, ...children) {
 const loadedCss = new Set();
 
 // The style of one part, added once: loadCss("map.css").
+/** The same head on every page: the way back on the left, then what this page is. */
+export function pageHead(title, { back = "#/", label = "Back", titleClass = null } = {}) {
+  return el("div", { class: "page-head" }, el("a", { class: "btn small", href: back }, label),
+    el("h1", { tabindex: -1, ...(titleClass ? { class: titleClass } : {}) }, title));
+}
+
 export function loadCss(name) {
   if (loadedCss.has(name) || document.querySelector(`link[href$="css/${name}"]`)) return;
   loadedCss.add(name);

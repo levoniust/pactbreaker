@@ -5,7 +5,7 @@
 
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
-import { clear, confirmDialog, dialog, duration, el, field, loadCss, store, toast } from "./ui.js";
+import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, store, toast } from "./ui.js";
 import * as turnbell from "./turnbell.js";
 
 // --- fixed word lists -------------------------------------------------------
@@ -625,8 +625,7 @@ function newGameScreen(container) {
     cloudEstimate);
   const bottom = el("div", { class: "s-bottom" }, cloudBox, bar);
 
-  root.appendChild(el("div", { class: "s-page-head" }, el("a", { class: "btn small", href: "#/" }, "Back"),
-    el("h1", { tabindex: -1 }, "New game")));
+  root.appendChild(pageHead("New game"));
   root.appendChild(kindsBox);
   root.appendChild(topBox);
   root.appendChild(mainGrid);
@@ -1888,7 +1887,7 @@ function modelsScreen(container) {
       return;
     }
     clear(root);
-    root.appendChild(el("h1", { tabindex: -1 }, "AI models"));
+    root.appendChild(pageHead("AI models"));
     root.appendChild(el("p", { class: "s-help" },
       "AI models are the minds your AI players play with."));
     root.appendChild(el("p", { class: "row" },
@@ -2333,7 +2332,7 @@ function savesScreen(container) {
       return;
     }
     clear(root);
-    root.appendChild(el("h1", { tabindex: -1 }, "Saved games"));
+    root.appendChild(pageHead("Saved games"));
     root.appendChild(el("p", { class: "s-help" },
       "Go on with a game, watch it again, or see how it went."));
 
@@ -2505,7 +2504,7 @@ function joinScreen(container, presetCode) {
   loadCss("start.css");
   const root = el("main", { class: "s-join stack stack--loose" });
   container.appendChild(root);
-  root.appendChild(el("h1", { tabindex: -1 }, "Join a friend"));
+  root.appendChild(pageHead("Join a friend"));
   root.appendChild(el("p", { class: "s-help" },
     "The person who made the game gives you the code. Spaces and small letters do not matter."));
 
