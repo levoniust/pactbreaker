@@ -47,6 +47,7 @@ from .dice import SecretDice
 from .elo import Scoreboard, setup_key
 from .engine import Game
 from .estimate import duration
+from .habits import HabitBook, describe as describe_habits, habits as count_habits
 from .llm.connect import Budget, ConnectError, NeedsKey, NoModelList, find_models
 from .maps import MapBook, check_map, world_from_map
 from .model import Phase, RuleError, Settings
@@ -706,6 +707,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._get_room(tail, query)
             elif target == "scoreboard" and not tail:
                 self._get_scoreboard(tail, query)
+            elif target == "habits" and not tail:
+                self._get_habits(tail, query)
             elif target == "speech" and not tail:
                 self._get_speech(tail, query)
             elif target == "series" and not tail:
@@ -2394,6 +2397,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ranking = self._ranking(record)
                 if not ranking:
                     return
+                # habits first: both books take the game at most once (the book keeps game ids,
+                # the scoreboard the recorded flag), so a retry after a fault cannot double-count
+                self._record_habits(record)
                 self.server.scoreboard.record({"ranking": ranking, "counted": True,
                                                "reason": f"game {record.id}"})
                 record.recorded = True
@@ -2404,6 +2410,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _get_scoreboard(self, tail: list[str], query: str) -> None:
         self._need(not tail, "no such call")
         self._json(200, {"rows": self.server.scoreboard.table()})
+
+    def _get_habits(self, tail: list[str], query: str) -> None:
+        """GET /api/habits: how each model and bot setup plays, with the counts behind every number.
+
+        The same rights as the scoreboard; people never appear here, only model and bot setups.
+        """
+        self._need(not tail, "no such call")
+        entries = []
+        for row in self.server.habits_book.entries():
+            said = describe_habits(row["counts"], games=row["games"])
+            entries.append({"setup": row["setup"], "games": row["games"], **said})
+        self._json(200, {"entries": entries})
+
+    def _record_habits(self, record: GameRecord) -> None:
+        """Add one finished counted game to the HabitBook; a fault here never stops a game."""
+        try:
+            state = record.game.state
+            settings = state.settings
+            seats = count_habits(record.game.events, record.seats,
+                                world=getattr(state, "world", None),
+                                attack_dice=getattr(settings, "attack_dice", 3),
+                                defend_dice=getattr(settings, "defend_dice", 2),
+                                 can_talk=settings.messages_per_turn > 0)
+            entries = []
+            for seat, spec in enumerate(record.seats):
+                if not isinstance(spec, dict) or spec.get("kind") not in ("llm", "bot"):
+                    continue  # never a name of a person
+                if seat < len(seats):
+                    entries.append({"setup": self._setup_key(record, seat), "counts": seats[seat]})
+            self.server.habits_book.add(record.id, entries)
+        except Exception as exc:
+            self.server.log_lines.append(f"habits record failed: {type(exc).__name__}")
 
     # -- /api/series (admin): tournaments ------------------------------------------------------
 
@@ -2567,6 +2605,7 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.speaker = Speaker(self.data_dir)
         self.map_book = MapBook(os.path.join(self.data_dir, "maps"))
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
+        self.habits_book = HabitBook(os.path.join(self.data_dir, "habits.json"))
         self.tournaments = Tournaments(os.path.join(self.data_dir, "series"), self._tournament_runner)
         self.tournament_records: dict[str, GameRecord] = {}  # the running games of the series, by id
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files

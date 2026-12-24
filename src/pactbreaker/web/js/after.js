@@ -9,6 +9,7 @@ import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { highlights } from "./highlights.js";
 import { withNames } from "./words.js";
 import { withNewLimit } from "./game.js";
+import { habitsSection, parseSetup } from "./habits.js";
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
 function isObj(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -985,24 +986,6 @@ const SCORE_HELP = {
   ties: "Ties: counted games where this entry finished level with another setup.",
 };
 
-function parseSetup(setup) {
-  if (typeof setup !== "string" || !setup) return "Player";
-  const parts = [];
-  let current = ""; let escaped = false;
-  for (const ch of setup) {
-    if (escaped) { current += ch; escaped = false; }
-    else if (ch === "\\") escaped = true;
-    else if (ch === "|") { parts.push(current); current = ""; }
-    else current += ch;
-  }
-  parts.push(current);
-  const [model = "", thinking = "", personality = ""] = parts;
-  let name = model.startsWith("bot:") ? `Bot ${model.slice(4)}` : model || "Player";
-  if (thinking && thinking !== "person") name += ` · ${thinking}`;
-  if (personality) name += ` · ${personality}`;
-  return name;
-}
-
 function showScores(container) {
   let destroyed = false;
   clear(container);
@@ -1035,12 +1018,13 @@ function showScores(container) {
         el("h2", {}, "No scores yet"),
         el("p", {}, "No games have been counted yet. Play a game and its result will show up here."),
         el("div", { class: "row" }, el("a", { class: "btn primary", href: "#/" }, "Go to the start menu"))));
+      root.appendChild(habitsSection());
       clear(container); container.appendChild(root);
       return;
     }
     const helpText = el("p", { class: "a-help-text", "aria-live": "polite" }, "Choose a (?) next to a column name for what it means.");
     const helpList = el("ul", { class: "a-score-helps" },
-      ...Object.entries(SCORE_HELP).map(([key, text]) => el("li", {}, el("strong", {}, `${{ rank: "Rank", player: "Player", rating: "Elo", games: "Games", wins: "Wins", losses: "Losses", ties: "Ties" }[key] || key}: `), text)));
+      ...Object.entries(SCORE_HELP).map(([key, text]) => el("li", {}, el("strong", {}, `${{ rank: "Rank", player: "Player", rating: "Elo", games: "Games", wins: "Wins", losses: "Losses", ties: "Ties" }[key] || key}: `), text.slice(text.indexOf(": ") + 2))));
     const columns = [
       { key: "rank", label: "Rank", numeric: false },
       { key: "player", label: "Player", numeric: false },
@@ -1111,7 +1095,7 @@ function showScores(container) {
       renderSortBar();
     }
     renderTable();
-    root.append(helpText, sortBar, helpList, el("div", { class: "a-table-wrap" }, table));
+    root.append(helpText, sortBar, el("div", { class: "a-table-wrap" }, table), helpList, habitsSection());
     clear(container); container.appendChild(root);
   }
 

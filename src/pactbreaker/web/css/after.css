@@ -75,7 +75,7 @@
 .a-result { border-left: 4px solid var(--accent); }
 .a-help-text { min-height: 1.4em; }
 .a-score-helps { display: none; }
-.a-table-wrap { overflow-x: auto; }
+.a-table-wrap { overflow-x: auto; flex-shrink: 0; }
 .a-table { width: 100%; border-collapse: collapse; }
 .a-table th, .a-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .a-table th { background: var(--panel-2); }
@@ -102,6 +102,7 @@
   .a-main { height: calc(100dvh - 32px - 104px); flex: none; }
   .a-tl-row { grid-template-columns: 96px minmax(0, 1fr); }
   .a-side { min-height: 0; height: 75dvh; flex: none; box-sizing: border-box; }
+  .a-help-text { display: none; }
   .a-score-helps { display: block; color: var(--dim); padding-left: 1.2rem; }
   .a-table thead { display: none; }
   .a-table, .a-table tbody, .a-table tr, .a-table td { display: block; width: 100%; }

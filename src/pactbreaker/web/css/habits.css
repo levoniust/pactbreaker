@@ -1,0 +1,27 @@
+/* habits.css — the "How they play" section on the Scores page. Theme colours only. */
+.h-section { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.h-section h2 { margin: 0; font-size: 1.2rem; }
+.h-empty, .h-error { margin: 0; color: var(--dim); max-width: 70ch; }
+.h-error { color: var(--danger); }
+.h-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; grid-auto-flow: dense; }
+.h-compare-host { grid-column: 1 / -1; }
+.h-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.h-card h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.h-games { margin: 0; color: var(--dim); font-size: 0.85rem; }
+.h-words { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.h-word { border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; font-size: 0.8rem; color: var(--accent); }
+.h-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
+.h-bar-name { border: 0; background: transparent; color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 600; padding: 2px 0; min-height: 28px; justify-content: flex-start; text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.h-bar-name:hover { color: var(--accent); }
+.h-bar-name[aria-expanded="true"] { color: var(--accent); }
+.h-num { font-size: 0.9rem; font-weight: 700; white-space: nowrap; }
+.h-track { grid-column: 1 / -1; height: 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+.h-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.h-counts { grid-column: 1 / -1; color: var(--dim); font-size: 0.8rem; }
+.h-hint { grid-column: 1 / -1; color: var(--dim); font-size: 0.75rem; }
+.h-compare { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.h-compare h3 { margin: 0; font-size: 1rem; }
+.h-compare-list { margin: 0; padding-left: 24px; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+@media (max-width: 600px) {
+  .h-cards { grid-template-columns: 1fr; }
+}
