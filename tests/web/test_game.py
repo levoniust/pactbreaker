@@ -7,6 +7,7 @@ offers, at all three sizes.
 
 from __future__ import annotations
 
+import re
 import shutil
 import threading
 import time
@@ -309,7 +310,7 @@ def test_placement_preview_shift_long_press_and_start_over(gweb):
     page.get_by_role("button", name="Start over").click()
     page.wait_for_timeout(200)
     assert int(land.get_attribute("data-armies")) == before
-    assert not page.get_by_role("button", name="Place armies").first.is_enabled()
+    assert not page.get_by_role("button", name=re.compile(r"\d+ still to place")).is_enabled()
     box = land.bounding_box()
     page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     page.mouse.down()
@@ -347,10 +348,12 @@ def _to_attack_phase(page, deadline=12.0):
 
 
 def test_attack_click_changes_from_and_from_again_cancels(gweb):
-    game = gweb.new_game(["person", "bot"], settings=quick_settings())
-    page = open_game(gweb, game)
-    assert _to_attack_phase(page), "never reached the attack step"
-    ids = _pickable_ids(page)
+    for _ in range(4):  # on some worlds the bot leaves me only one land that can attack
+        page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+        assert _to_attack_phase(page), "never reached the attack step"
+        ids = _pickable_ids(page)
+        if len(ids) >= 2:
+            break
     assert len(ids) >= 2, f"need two pickable lands, got {ids}"
     page.locator(f'.pb-land.pb-pickable[data-id="{ids[0]}"]').click()
     page.wait_for_timeout(250)

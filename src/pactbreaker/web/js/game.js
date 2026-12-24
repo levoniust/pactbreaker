@@ -1093,7 +1093,7 @@ export function show(container, params) {
       el("button", { type: "button", class: "btn small", disabled: placing.size === 0, onclick: startOverPlacement }, "Start over"),
       el("button", { type: "button", class: "btn primary g-main-btn", disabled: remaining > 0,
         onclick: () => sendAction({ type: "place", placements: [...placing.entries()].map(([territory, armies]) => ({ territory, armies })) }) },
-        "Place armies"),
+        remaining > 0 ? `${remaining} still to place` : "Place armies"),
     ], details);
     previewPlacing();
     appendWaited(panel);

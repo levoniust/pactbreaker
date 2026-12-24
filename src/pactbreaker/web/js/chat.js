@@ -367,6 +367,11 @@ export function createChat(container, options) {
   function selectTab(key) {
     if (destroyed) return;
     activeTab = key;
+    const to = composerEl.querySelector("#c-msg-to");
+    if (to && (key === "all" || key.startsWith("seat:"))) { // who I read is who I write to; the box below still shows it
+      const value = key === "all" ? "all" : key.slice(5);
+      if ([...to.options].some((option) => option.value === value)) to.value = value;
+    }
     following = true;
     unseen = 0;
     updateToBottom();
@@ -766,9 +771,11 @@ export function createChat(container, options) {
   function buildOfferForm({ fixedTo = null, initialTerms = null, counterId = null, heading, onCancel = null }) {
     const terms0 = isObject(initialTerms) ? initialTerms : {};
     const recipients = fixedTo === null ? livingSeats(mySeat) : [fixedTo];
+    const chosenTab = activeTab.startsWith("seat:") ? Number(activeTab.slice(5)) : null;
+    const firstRecipient = recipients.includes(chosenTab) ? chosenTab : recipients[0]; // the one whose talk is open
     const recipientSelect = fixedTo === null
       ? selectNode("c-offer-to", "Offer to",
-          recipients.map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })), recipients[0] ?? "")
+          recipients.map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })), firstRecipient ?? "")
       : null;
     const kindGroup = radioGroup("c-offer-kind", "2. What kind of pact?", [
       { value: "ceasefire", label: "Ceasefire", desc: KIND_SENTENCES.ceasefire },
@@ -991,7 +998,7 @@ export function createChat(container, options) {
     const recipient = selectNode("c-msg-to", "Send to", [
       { value: "all", label: "Everyone" },
       ...livingSeats(mySeat).map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })),
-    ], "all");
+    ], activeTab.startsWith("seat:") && livingSeats(mySeat).includes(Number(activeTab.slice(5))) ? Number(activeTab.slice(5)) : "all");
     const text = textArea("c-msg-text", "Message", "Write…", 1);
     const errorBox = el("p", { class: "c-form-error", hidden: true }, "");
     const submitBtn = el("button", { type: "button", class: "primary" }, "Send");

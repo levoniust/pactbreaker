@@ -39,3 +39,16 @@ def test_old_advice_does_not_reach_the_next_stage(page_game):
     page.get_by_role("button", name="No more attacks", exact=True).click()
     page.get_by_text("Move armies once").wait_for(timeout=8000)
     assert page.locator(".g-advice").count() == 0
+
+
+def test_who_i_read_is_who_i_write_to(page_game):
+    page, _game = page_game
+    assert to_attack(page)
+    page.locator('.c-tab[data-tab^="seat:"]').nth(1).click()
+    chosen = page.locator('.c-tab[aria-selected="true"]').get_attribute("data-tab").removeprefix("seat:")
+    assert page.locator("#c-msg-to").input_value() == chosen
+    page.locator('.c-tab[data-tab="all"]').click()
+    assert page.locator("#c-msg-to").input_value() == "all"
+    page.locator(f'.c-tab[data-tab="seat:{chosen}"]').click()
+    page.locator(".c-offer-btn").click()
+    assert page.locator("#c-offer-to").input_value() == chosen

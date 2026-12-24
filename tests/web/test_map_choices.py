@@ -87,7 +87,7 @@ def test_placement_suggest_chooses_without_placing(page_game):
     assert page.locator(".g-advice").first.inner_text().count(".") == 1
     # suggestion only chooses: nothing is drafted and Place armies stays off
     assert page.evaluate("document.querySelectorAll('[data-preview]').length") == 0
-    assert not page.get_by_role("button", name="Place armies", exact=True).first.is_enabled()
+    assert not page.get_by_role("button", name=re.compile(r"\d+ still to place")).is_enabled()
     # the suggested land is marked with the hint edge
     assert page.locator(".pb-land.pb-from").count() == 1
     assert_clean(page._web)

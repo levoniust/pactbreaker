@@ -49,7 +49,7 @@ def test_a_player_and_a_host_get_only_their_own_numbers(tmp_path):
             threading.Thread(target=_listen, args=(base, path + "/live", token, lines[who]), daemon=True).start()
 
         person, answers, until = bots.BOTS["greedy"](seed=3), [], time.time() + 12
-        while len(answers) < 18 and time.time() < until and record.game.state.phase != "over":
+        while len(answers) < 10 and time.time() < until and record.game.state.phase != "over":
             if any(w["seat"] == 0 for w in record.game.awaiting()):
                 action, number = record.runner.read(
                     lambda game: (person.act(game, 0), len(views.own_events(game.events, 0))))

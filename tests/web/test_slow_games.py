@@ -104,6 +104,7 @@ def test_show_all_with_eight_games(web):
     tokens_map = {g["id"]: {"seat": 0, "token": g["seat_tokens"]["0"]} for g in games}
     page = open_screen(web, tokens_map=tokens_map)
     page.locator(".s-go-on .s-card").first.wait_for(timeout=8000)
+    page.get_by_role("button", name=re.compile(r"Show all \(8\)")).wait_for(timeout=8000)  # all eight have answered
     assert page.locator(".s-go-on .s-card").count() == 6
     more = page.get_by_role("button", name=re.compile(r"Show all \(8\)"))
     more.wait_for(timeout=5000)
