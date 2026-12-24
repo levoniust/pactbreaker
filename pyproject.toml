@@ -3,6 +3,7 @@ name = "pactbreaker"
 version = "0.1.0"
 description = "Turn-based conquest game for people and LLMs"
 requires-python = ">=3.12"
+license = { file = "LICENSE" }
 dependencies = []
 
 [project.optional-dependencies]

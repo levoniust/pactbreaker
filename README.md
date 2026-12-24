@@ -48,3 +48,5 @@ another one. Expect rough edges.
 
 Tests: `pip install pytest hypothesis pytest-xdist pytest-timeout playwright`, `playwright install chromium`, then
 `python -m pytest`.
+
+Licence: [MIT](LICENSE).

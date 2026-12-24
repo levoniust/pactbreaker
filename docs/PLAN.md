@@ -508,7 +508,7 @@ A phase is finished only when everything under **Done when** has passed.
   models stay on their own server.
 - **C2. Spoken messages:** a text-to-speech plugin that reads the AIs' talk aloud, with a different voice per seat.
 - **C3. Ideas to discuss:** spectator mode, tournaments between models, campaigns, special units, custom map editor,
-  shrinking map, fog of war.
+  shrinking map (wanted, but not now), fog of war.
 
 ## 9. Test and break plan
 
