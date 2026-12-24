@@ -47,7 +47,7 @@ def to_attack(page):
         text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
         if "Attack?" in text or "attacks" in text or text.startswith("From "):
             return True
-        button = _visible_enabled(page, "Place them all here")
+        button = _visible_enabled(page, "Place all")
         if button:
             button.click(); page.wait_for_timeout(120); continue
         button = _visible_enabled(page, "Place armies")
@@ -80,7 +80,7 @@ def test_setting_up_and_new_armies_look_different(page_game):
     page, _ = page_game
     assert wait_turn_text(page, "Your starting armies, only once.")
     page.locator(".pb-land.pb-pickable").first.click()
-    page.get_by_role("button", name="Place them all here", exact=True).click(timeout=5000)
+    page.get_by_role("button", name="Place all").click(timeout=5000)
     page.get_by_role("button", name="Place armies", exact=True).click(timeout=5000)
     page.locator(".g-turn-title", has_text="New armies:").wait_for(timeout=8000)
     assert "Every turn begins with new armies." in page.locator(".g-turn").inner_text()
@@ -309,7 +309,7 @@ def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
         pickable = page.locator(".pb-land.pb-pickable")
         if pickable.count():
             pickable.first.click(); page.wait_for_timeout(150)
-        button = _visible_enabled(page, "Place them all here")
+        button = _visible_enabled(page, "Place all")
         if button:
             button.click(); page.wait_for_timeout(150)
         button = _visible_enabled(page, "Place armies")
@@ -451,3 +451,35 @@ def test_a_click_on_my_own_weak_land_says_that_it_is_mine(page_game):
     assert text.startswith(f"{names[weak[0]]} is already yours, and too weak to attack from. {names[strong[0]]} can attack "), text
     assert page.locator(".g-turn-title").inner_text() == f"From {names[strong[0]]}"
     assert_clean(page._web)
+
+
+def test_the_button_names_the_land_the_armies_go_to(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    button = page.get_by_role("button", name="Place all")
+    button.wait_for(timeout=8000)
+    assert button.is_disabled() and button.inner_text() == "Place all"
+    lands = view_of(gweb, game)["territories"]
+    number, land = next((i, t) for i, t in enumerate(lands) if t["owner"] == 0)
+    page.locator(f'.pb-land[data-id="{number}"]').press("Enter")
+    page.wait_for_timeout(200)
+    assert button.is_enabled() and button.inner_text().startswith("Place all on "), button.inner_text()
+    name = button.inner_text().removeprefix("Place all on ")
+    assert name in page.locator(f'.pb-land[data-id="{number}"]').get_attribute("aria-label")
+
+
+@pytest.mark.parametrize("size", [(844, 390), (740, 340), (667, 375)])
+def test_a_phone_held_sideways_shows_map_and_buttons_together(gweb, size):
+    game = gweb.new_game(["person", "bot", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.get_by_role("button", name="Suggest").wait_for(timeout=8000)
+    page.wait_for_timeout(300)
+    inside = """(names) => names.map((name) => { const box = document.querySelector(name).getBoundingClientRect();
+      return box.width > 0 && box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1; })"""
+    assert page.evaluate(inside, [".g-map", ".g-turn", ".g-main-btn", ".g-tabs", ".g-players"]) == [True] * 5
+    assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
+    page.get_by_role("button", name="Chat").first.click()
+    page.wait_for_timeout(200)
+    assert page.evaluate(inside, [".g-map", ".g-chatwrap", ".c-composer"]) == [True] * 3  # the talk beside the map
+    assert_clean(gweb)

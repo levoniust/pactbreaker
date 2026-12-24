@@ -37,6 +37,8 @@ function safe(fn, fallback) {
   }
 }
 
+// a phone, upright or on its side: map and talk take turns, see the same two sizes in game.css
+const PHONE = "(max-width: 640px), (orientation: landscape) and (min-width: 641px) and (max-width: 1023px) and (max-height: 500px)";
 const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 const CLICK = TOUCH ? "Tap" : "Click";
 
@@ -388,7 +390,7 @@ export function show(container, params) {
   function setPhoneTab(which) {
     root.dataset.phoneTab = which;
     renderMapTab();
-    if (matchMedia("(max-width: 640px)").matches) scrollTo(0, 0); // each side starts at its top
+    if (matchMedia(PHONE).matches) scrollTo(0, 0); // each side starts at its top
     playersTab.setAttribute("aria-selected", String(which === "players"));
     chatTab.setAttribute("aria-selected", String(which === "chat"));
     if (which === "chat") {
@@ -1019,7 +1021,7 @@ export function show(container, params) {
     if (details) panel.append(details);
     // on a phone the chance has to be seen before the button, and nothing below may be missed
     const odds = details?.querySelector(".g-odds");
-    if (odds?.textContent && matchMedia("(max-width: 640px)").matches) top.querySelector(".g-turn-left").append(odds);
+    if (odds?.textContent && matchMedia(PHONE).matches) top.querySelector(".g-turn-left").append(odds);
   }
 
   function nextSeatAfter(seat) {
@@ -1156,7 +1158,7 @@ export function show(container, params) {
           placeHistory.push({ territory: placeSelected, armies: remaining });
           soundPlay("place");
           renderTurn();
-        } }, "Place them all here"),
+        } }, placeSelected === null ? "Place all" : `Place all on ${landName(placeSelected)}`),
       el("button", { type: "button", class: "btn small", disabled: placeHistory.length === 0, onclick: undoPlacement }, "Undo"),
       el("button", { type: "button", class: "btn small", disabled: placing.size === 0, onclick: startOverPlacement }, "Start over"),
       el("button", { type: "button", class: "btn primary g-main-btn", disabled: remaining > 0,
@@ -2321,7 +2323,7 @@ export function show(container, params) {
     mapWrap.addEventListener("pointercancel", clearPress);
     turnEl.addEventListener("click", (event) => {
       if (event.target.closest("button, a, select, input, textarea")) return;
-      if (turnEl.classList.contains("g-turn-urgent") && window.matchMedia("(max-width: 640px)").matches) setPhoneTab("chat");
+      if (turnEl.classList.contains("g-turn-urgent") && window.matchMedia(PHONE).matches) setPhoneTab("chat");
     });
     if (isInt(view?.turn_no)) prevTurnNo = view.turn_no;
     renderHeader();

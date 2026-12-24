@@ -289,6 +289,21 @@
   .c-composer-row button { padding: 10px 8px; font-size: 0.9rem; }
 }
 
+/* a phone held sideways: every line that is not talk is as low as it can be */
+@media (orientation: landscape) and (min-width: 641px) and (max-width: 1023px) and (max-height: 500px) {
+  .c-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .c-tab { padding: 4px 9px; min-height: 36px; flex: 0 0 auto; }
+  .c-player-tab .c-tab-name { display: none; } /* the marks are explained in the line above the map */
+  .c-chat { min-height: 0; }
+  .c-composer { padding-top: 4px; max-height: 70%; }
+  .c-composer-row { gap: 4px; padding: 4px; }
+  .c-composer-row textarea { min-height: 40px; max-height: 64px; padding: 7px 10px; }
+  .c-composer-row select { min-height: 40px; padding: 4px 6px; }
+  .c-composer-row button { min-height: 40px; padding: 4px 10px; }
+  .c-panel-scroll { padding: 8px; gap: 8px; }
+  .c-panel-footer { padding: 6px 8px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .c-live-note { animation: none; }
 }

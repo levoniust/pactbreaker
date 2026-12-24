@@ -647,6 +647,134 @@
   }
 }
 
+/* A phone held sideways: the map on the left, the turn (or the talk) beside it, nothing below the edge. */
+@media (orientation: landscape) and (min-width: 641px) and (max-width: 1023px) and (max-height: 500px) {
+  #app:has(.g-root) {
+    padding: 6px;
+  }
+
+  .g-root {
+    --g-side: clamp(290px, 44vw, 380px);
+    display: grid;
+    grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr) var(--g-side);
+    gap: 6px;
+    height: calc(100dvh - 12px);
+  }
+
+  .g-header {
+    grid-area: 1 / 1;
+    height: 44px;
+    padding: 0 8px;
+  }
+
+  .g-title {
+    display: none;
+  }
+
+  .g-tabs {
+    display: flex;
+    grid-area: 1 / 2;
+  }
+
+  .g-tabs .g-tab {
+    min-height: 44px;
+    padding-block: 4px;
+  }
+
+  .g-options {
+    grid-area: 2 / 1 / auto / span 2;
+  }
+
+  .g-players {
+    grid-area: 3 / 1 / auto / span 2;
+    padding: 3px;
+  }
+
+  .g-strip {
+    gap: 4px;
+  }
+
+  .g-player {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 1px 8px;
+  }
+
+  .g-player-main,
+  .g-player-facts {
+    font-size: 0.75rem;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+
+  .g-player-pacts,
+  .g-player-idle,
+  .g-player-turn,
+  .g-player-you {
+    display: none;
+  }
+
+  .g-main {
+    display: block;
+    grid-area: 4 / 1 / auto / span 2;
+    position: relative;
+  }
+
+  .g-left {
+    flex-direction: row;
+    gap: 6px;
+    height: 100%;
+  }
+
+  .g-mapwrap,
+  .g-map {
+    min-height: 0;
+    height: auto;
+  }
+
+  .g-turn {
+    flex: 0 0 var(--g-side);
+    height: 100%;
+    padding: 6px 8px;
+    overflow: hidden auto;
+  }
+
+  .g-turn-top {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .g-turn-actions {
+    flex-wrap: wrap;
+    margin-left: 0;
+    padding-top: 0;
+    width: 100%;
+  }
+
+  .g-turn-actions .btn {
+    flex: 1 1 calc(50% - 6px);
+    padding-inline: 4px;
+  }
+
+  .g-turn-actions .g-main-btn {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .g-chatwrap {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: var(--g-side);
+    max-height: none;
+    padding: 6px;
+  }
+
+  .g-root[data-phone-tab="players"] .g-chatwrap {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .g-root *,
   .g-root *::before,
