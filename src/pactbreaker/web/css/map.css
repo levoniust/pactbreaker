@@ -200,13 +200,13 @@
 }
 .pb-land-chosen {
   fill: none;
-  stroke: #fff;
+  stroke: var(--text, #fff); /* white on a dark page, dark on a light one */
   stroke-width: 7;
   pointer-events: none;
 }
 .pb-land-chosen-inner {
   fill: none;
-  stroke: #fff;
+  stroke: var(--text, #fff); /* white on a dark page, dark on a light one */
   stroke-width: 2;
   pointer-events: none;
 }

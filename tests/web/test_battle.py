@@ -209,3 +209,29 @@ def test_the_view_by_itself(gweb):
     assert out["counts"] == ["4", "?"] and out["left"] == 0 and out["lost"] == [1, 1]
     assert out["html"] == "" and out["bold"] == 0
     assert out["ms"] == [900, 450, 150, 130, 900]
+
+
+def test_the_chosen_lands_stand_out_on_a_light_page(gweb):
+    page, game, source, target = ready_to_attack(gweb)
+    page.evaluate("async () => (await import('/js/themes.js')).applyTheme('light')")
+    page.wait_for_timeout(400)
+    colours = page.evaluate("""([a, b]) => [a, b].flatMap((id) => [...document.querySelectorAll(`.pb-land[data-id="${id}"] *`)]
+      .map((node) => getComputedStyle(node).stroke))""", [source, target])
+    assert colours and "rgb(255, 255, 255)" not in colours, colours
+    assert_clean(gweb)
+
+
+def test_arrow_and_mountains_follow_the_zoom(gweb):
+    """They stayed where they were while the lands moved."""
+    page, game, source, target = ready_to_attack(gweb)
+    box = page.locator(".g-map svg").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.4)
+    for _ in range(4):
+        page.mouse.wheel(0, -240)
+        page.wait_for_timeout(80)
+    page.wait_for_timeout(400)
+    layers = page.evaluate("""() => Object.fromEntries(['pb-lands', 'pb-arrows', 'pb-mountains', 'pb-region-labels']
+      .map((name) => [name, document.querySelector(`.g-map svg g.${name}`)?.getAttribute('transform')]))""")
+    assert layers["pb-lands"] and "scale(1)" not in layers["pb-lands"], layers
+    assert layers["pb-arrows"] == layers["pb-mountains"] == layers["pb-lands"], layers
+    assert_clean(gweb)

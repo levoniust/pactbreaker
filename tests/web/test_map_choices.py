@@ -146,7 +146,7 @@ def test_attack_initial_choices_badges_and_arrow(page_game):
     assert page.locator(".pb-attack-arrow").count() == 1
     chosen = page.locator(f'.pb-land[data-id="{source}"] .pb-land-chosen')
     assert chosen.evaluate("el => getComputedStyle(el).display !== 'none'")
-    assert chosen.evaluate("el => getComputedStyle(el).stroke") == "rgb(255, 255, 255)"
+    assert chosen.evaluate("el => getComputedStyle(el).stroke") == page.evaluate("() => getComputedStyle(document.body).color")  # the theme's text colour stands out on its page
     assert_clean(page._web)
 
 
@@ -285,7 +285,8 @@ def test_fog_unknown_lands_show_question_mark_and_no_chance(gweb):
     page.locator(".pb-land.pb-unknown").first.wait_for(timeout=10000)
     unknown = page.locator(".pb-land.pb-unknown").first
     assert unknown.locator(".pb-land-army").text_content().endswith("?")
-    assert unknown.locator(".pb-badge").evaluate("el => el.style.display === 'none'")
+    number = unknown.get_attribute("data-id")
+    assert page.locator(f'.pb-badge[data-land="{number}"]').evaluate("el => el.style.display === 'none'")
     assert_clean(gweb)
 
 

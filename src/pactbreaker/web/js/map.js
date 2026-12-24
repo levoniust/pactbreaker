@@ -347,9 +347,10 @@ export function createMap(container, worldInput, themeInput) {
   const hatchPattern = svgEl("pattern", { id: hatchId, width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
   defs.appendChild(hatchPattern);
   const arrowLayer = svgEl("g", { class: "pb-arrows" });
+  const badgeLayer = svgEl("g", { class: "pb-badges" }); // the chances lie above the arrow
   const effectsLayer = svgEl("g", { class: "pb-effects" });
   const diceLayer = svgEl("g", { class: "pb-dice" });
-  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, mountainLayer, regionLabelLayer, arrowLayer, effectsLayer, diceLayer);
+  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, mountainLayer, regionLabelLayer, arrowLayer, badgeLayer, effectsLayer, diceLayer);
 
   const territoryById = new Map(world.territories.map((t) => [t.id, t]));
   const landById = new Map();
@@ -406,11 +407,12 @@ export function createMap(container, worldInput, themeInput) {
     const pickEdge = svgEl("polygon", { class: "pb-land-pick", points: pointsString(territory.polygon) });
     const chosenEdge = svgEl("polygon", { class: "pb-land-chosen", points: pointsString(territory.polygon) });
     const chosenInner = svgEl("polygon", { class: "pb-land-chosen-inner", points: pointsString(insetPoints(territory.polygon, centre, 0.86)) });
-    const badge = svgEl("g", { class: "pb-badge" },
+    const badge = svgEl("g", { class: "pb-badge", "data-land": territory.id },
       svgEl("rect", { class: "pb-badge-bg" }),
       svgEl("text", { class: "pb-badge-text", x: centre.x, y: centre.y - 30 }, ""));
     badge.style.display = "none";
-    group.append(hit, glow, shape, inner, hatch, pickEdge, chosenEdge, chosenInner, nameText, armyText, ownerText, reservedText, badge);
+    group.append(hit, glow, shape, inner, hatch, pickEdge, chosenEdge, chosenInner, nameText, armyText, ownerText, reservedText);
+    badgeLayer.appendChild(badge);
     group.addEventListener("keydown", (event) => onLandKey(event, territory.id));
     group.addEventListener("pointerenter", () => setHover(territory.id));
     group.addEventListener("pointerleave", () => { if (hoveredId === territory.id) setHover(null); });
@@ -872,13 +874,10 @@ export function createMap(container, worldInput, themeInput) {
 
   function applyTransform() {
     svg.setAttribute("transform", "");
-    landsLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
-    seaLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
-    gridLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
-    regionBorderLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
-    regionLabelLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
-    effectsLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
-    diceLayer.setAttribute("transform", "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")");
+    const transform = "translate(" + view.tx + " " + view.ty + ") scale(" + view.k + ")";
+    for (const layer of [gridLayer, seaLayer, landsLayer, regionBorderLayer, mountainLayer, regionLabelLayer, arrowLayer, badgeLayer, effectsLayer, diceLayer]) {
+      layer.setAttribute("transform", transform); // every layer, or its things stay behind when the map is zoomed
+    }
     container.dataset.zoom = String(view.k);
     container.classList.toggle("pb-zoomed", view.k >= 1.2);
     container.classList.toggle("pb-zoomed-names", view.k >= 1.5);
