@@ -471,3 +471,15 @@ def test_replay_shows_the_whole_map_in_a_low_window(web):
         # highlights open: the story below keeps its room
         page.evaluate("document.querySelector('.a-highlights').open = true")
         assert page.locator(".a-tabpanel:visible").bounding_box()["height"] >= 100, size
+
+
+def test_after_the_game_the_ranking_says_who_played(web):
+    game = finished_game(web)
+    page = web.new_page(path=None)
+    page.goto(web.base_url + "/")
+    page.evaluate("([id, host]) => localStorage.setItem('pactbreaker.tokens', JSON.stringify({[id]: {seat: null, token: null, host}}))",
+                  [game["id"], game["host_token"]])
+    page.goto(web.base_url + f"/#/replay/{game['id']}")
+    page.reload()
+    page.locator(".a-ranking .a-by").nth(1).wait_for(timeout=8000)
+    assert sorted(t.strip() for t in page.locator(".a-ranking .a-by").all_inner_texts()) == ["(bot defender)", "(bot greedy)"]

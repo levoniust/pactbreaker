@@ -1350,7 +1350,12 @@ export function show(container, params) {
     );
     if (ranking.length) {
       panel.append(el("ol", { class: "g-ranking" },
-        ...ranking.map((seat) => el("li", { class: `g-seat-${seat}` }, `${seatInfo(seat).mark} ${seatInfo(seat).name}`))));
+        ...ranking.map((seat) => el("li", { class: `g-seat-${seat}` }, `${seatInfo(seat).mark} ${seatInfo(seat).name}`,
+          (() => {
+            const entry = (view?.seats || []).find((item) => item?.seat === seat);
+            const who = entry?.kind === "llm" ? entry.model : entry?.kind === "bot" && entry.bot ? `bot ${entry.bot}` : null;
+            return who ? el("span", { class: "g-by" }, ` (${who})`) : null; // the server tells it only at the end
+          })()))));
     }
     panel.append(el("div", { class: "row" },
       el("a", { class: "btn primary", href: `#/replay/${id}` }, "Watch again"),

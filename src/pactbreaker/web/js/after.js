@@ -152,6 +152,7 @@ function showReplay(container, id) {
   const SPOKEN_KINDS = new Set(["message", "reply", "offer", "answer"]);
   let viewerSeat = null;
   let gameWorld = null;
+  let seatsShown = [];
   let speechReady = false;
   let soundPanelEl = null;
   let soundPanelOutside = null;
@@ -712,7 +713,7 @@ function showReplay(container, id) {
         : `No winner · ${rounds} ${rounds === 1 ? "round" : "rounds"}`;
       const ranking = Array.isArray(data.ranking) ? data.ranking : [];
       clear(rankingList);
-      if (ranking.length) ranking.forEach((seat, i) => rankingList.appendChild(el("li", { class: `seat-${seat}` }, `${i + 1}. ${markFor(seat)} ${seatName(seats, seat)}`)));
+      if (ranking.length) ranking.forEach((seat, i) => rankingList.appendChild(el("li", { class: `seat-${seat}` }, `${i + 1}. ${markFor(seat)} ${seatName(seats, seat)}`, playedBy(seat))));
     } else {
       resultLine.textContent = `Still playing · Round ${rounds}`;
       clear(rankingList);
@@ -736,6 +737,13 @@ function showReplay(container, id) {
   // DOM first, data second: every control exists while loading.
   const root = el("div", { class: "a" });
   const resultLine = el("h1", { class: "a-result-line", tabindex: -1 }, "Replay");
+  /** Who sat there: the server tells it only when the game is over (or the thoughts are open). */
+  function playedBy(seat) {
+    const entry = seatsShown.find((item) => item?.seat === seat);
+    if (!entry || entry.kind === "person") return null;
+    const who = entry.kind === "llm" ? entry.model : entry.bot ? `bot ${entry.bot}` : null;
+    return who ? el("span", { class: "a-by" }, ` (${who})`) : null;
+  }
   const rankingList = el("ol", { class: "a-ranking", "aria-label": "Final ranking" });
   const header = el("header", { class: "a-header" }, resultLine, rankingList, soundButton,
     el("nav", { class: "a-nav" },
@@ -854,6 +862,7 @@ function showReplay(container, id) {
     if (destroyed) return;
     const view = isObj(loadedView) ? loadedView : {};
     gameWorld = view.world || null;
+    seatsShown = Array.isArray(view.seats) ? view.seats : [];
     events = Array.isArray(view.events) ? view.events.filter(isObj) : [];
     viewerSeat = isInt(view.you?.seat) ? view.you.seat : null;
     if (isObj(view.you) && view.you.role === "host") forkButton.hidden = false;

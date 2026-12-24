@@ -1709,6 +1709,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 info.update(personality=spec.get("personality"), effort=spec.get("effort"))
                 if spec.get("kind") == "llm":
                     info["model"] = self._model_name(spec.get("model_id"))
+                elif spec.get("kind") == "bot":
+                    info["bot"] = spec.get("bot")
             seats_info.append(info)
         out = {**view, "you": you, "seats": seats_info,
                "status": self._filter_status(record.status(), caller.role == "host")}

@@ -38,11 +38,17 @@ const BOT_WAYS = {
 const BOT_NAMES = ["greedy", "opportunist", "defender", "random", "pacifist", "faker", "traitor"];
 // names at the table: they must never tell which model or bot sits there
 const TABLE_NAMES = ["Ada", "Ben", "Cleo", "Dan", "Eve", "Finn", "Gus", "Hana"];
-const MAP_SIZES = [
-  { lands: 12, label: "Small" },
-  { lands: 24, label: "Medium" },
-  { lands: 48, label: "Large" },
-];
+// The size follows the number of players. Measured with bots: with 3 lands each somebody was out in the first
+// round in 4 of 10 games, with 5 lands each in 1 of 10, with 6 in 1 of 25.
+export const ENOUGH_LANDS = 5;
+export function mapSizes(players) {
+  const n = Math.max(2, Math.min(6, Number(players) || 4));
+  return [
+    { lands: Math.max(12, 5 * n), label: "Small" },
+    { lands: Math.max(24, 6 * n), label: "Medium" },
+    { lands: Math.min(60, Math.max(48, 12 * n)), label: "Large" },
+  ];
+}
 const PRESET_LABELS = {
   quick: "Quick", standard: "Standard", campaign: "Campaign",
   pure_strategy: "Pure strategy", snake_pit: "Snake pit", duel: "Duel",
@@ -779,17 +785,21 @@ function newGameScreen(container) {
     } else {
       const sizeRow = el("div", { class: "row s-size-row", role: "group", "aria-label": "Map size" });
       const lands = effective("territories");
-      for (const size of MAP_SIZES) {
+      const players = effective("players");
+      for (const size of mapSizes(players)) {
         sizeRow.appendChild(el("button", {
           type: "button",
           class: `s-size${lands === size.lands ? " s-size--on" : ""}`,
           "aria-pressed": String(lands === size.lands),
           "aria-label": `${size.label}, ${size.lands} lands`,
-          onclick: () => setValue("territories", size.lands),
+          onclick: () => setLands(size.lands),
         }, size.label));
       }
       topBox.appendChild(el("div", { class: "stack stack--tight" },
-        el("label", {}, "Map size"), sizeRow, problemSpan("territories")));
+        el("label", {}, "Map size"), sizeRow,
+        el("p", { class: "s-help" }, `${lands} lands, about ${Math.floor(lands / players)} for each player.`
+          + (lands / players < ENOUGH_LANDS ? " That is tight: somebody may be out in the first round." : "")),
+        problemSpan("territories")));
     }
 
     const playersSelect = el("select", {
@@ -842,9 +852,27 @@ function newGameScreen(container) {
   function modelEffort(seat) {
     return state.models.find((m) => m.id === seat.model_id)?.effort || state.thinking;
   }
+  /** Lands and groups together: about five lands in a group, unless somebody chose the groups. */
+  function followLands(lands) {
+    const groupsFor = (count) => Math.max(3, Math.round(count / 5));
+    const untouched = state.changes.regions === undefined || state.changes.regions === state.ownGroups;
+    state.changes.territories = lands;
+    if (untouched) {
+      state.ownGroups = groupsFor(lands);
+      state.changes.regions = state.ownGroups;
+    }
+  }
+
+  function setLands(lands) {
+    followLands(lands);
+    renderAll();
+  }
+
   function syncPlayers(count) {
     const n = Math.max(2, Math.min(playerCap(), Math.round(count) || 2));
+    const before = mapSizes(effective("players")).findIndex((size) => size.lands === effective("territories"));
     state.changes.players = n;
+    if (!state.ownMap && before >= 0 && mapSizes(n)[before].lands !== effective("territories")) followLands(mapSizes(n)[before].lands);
     while (state.seats.length < n) {
       const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
       state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });

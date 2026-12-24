@@ -357,7 +357,7 @@ def test_a_game_of_only_bots_is_shown_from_its_first_move(web):
     page = open_screen(web, "#/new")
     page.get_by_label("Number of players").wait_for(timeout=8000)
     seat_select(page, 1).select_option("bot")
-    page.get_by_role("button", name="Small, 12 lands").click()
+    page.get_by_role("button", name="Small, 20 lands").click()
     page.get_by_role("button", name="Start", exact=True).click()
     page.wait_for_url(re.compile(r"#/replay/"), timeout=12000)
     page.get_by_role("button", name="Pause", exact=True).wait_for(timeout=8000)  # it plays by itself
@@ -774,4 +774,26 @@ def test_join_screen_normalizes_the_code_and_joins(web):
     page2.get_by_label("Room code").fill("ABCDEFGH")
     page2.get_by_role("button", name="Look it up").click()
     page2.get_by_text("No game with that code.").wait_for(timeout=8000)
+    assert_clean(web)
+
+def test_the_map_grows_with_the_table(web):
+    page = open_screen(web, "#/new")
+    players = page.get_by_label("Number of players")
+    players.wait_for(timeout=8000)
+    page.get_by_role("button", name="Small, 20 lands").click()
+    for count, lands in (("6", 30), ("3", 15), ("2", 12), ("4", 20)):
+        page.get_by_label("Number of players").select_option(count)
+        button = page.get_by_role("button", name=f"Small, {lands} lands")
+        button.wait_for(timeout=5000)
+        assert button.get_attribute("aria-pressed") == "true"
+    assert page.get_by_text("20 lands, about 5 for each player.").count() == 1
+    # a number of my own is left alone, but the page says what it means
+    page.locator("details.s-more > summary, .s-more summary").first.click()
+    page.locator(".s-group[data-group='World'] > summary").click()
+    lands = page.locator(".s-setting[data-setting='territories'] input")
+    lands.fill("14")
+    lands.press("Enter")
+    page.get_by_text("That is tight: somebody may be out in the first round.").wait_for(timeout=5000)
+    page.get_by_label("Number of players").select_option("3")
+    page.get_by_text("14 lands, about 4 for each player.").wait_for(timeout=5000)
     assert_clean(web)

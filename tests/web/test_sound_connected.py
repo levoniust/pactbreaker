@@ -431,6 +431,10 @@ def test_listen_button_speaks_and_clicking_again_stops(web):
         page.wait_for_function(
             """async () => { const s = await import('/js/sound.js'); return s.voice.playing; }""",
             timeout=6000)
+        for _ in range(60):  # "playing" begins with the request, a moment before the server counts it
+            if fake.count:
+                break
+            page.wait_for_timeout(50)
         assert fake.count >= 1
         listen.click()
         page.wait_for_function(
