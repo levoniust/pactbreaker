@@ -120,7 +120,7 @@ export function openBattle(host, { attacker, defender, onSkip = null }) {
     line.textContent = text;
     line.classList.remove("b-line--running");
     box.classList.add(won ? "is-taken" : "is-held");
-    skipButton?.remove();
+    if (skipped) skipButton?.remove(); else if (skipButton) skipButton.textContent = "Go on"; // it goes on by itself; who is in a hurry may press
     await pause(ms);
   }
 

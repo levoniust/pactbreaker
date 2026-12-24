@@ -1670,7 +1670,7 @@ export function show(container, params) {
       const taken = entries.some((entry) => entry?.type === "conquered");
       const [mine, theirs] = shown.lost();
       const text = `${taken ? `You took ${landName(to)}.` : `${landName(to)} holds.`} You lost ${mine || "nothing"}, they lost ${theirs || "nothing"}.`;
-      await shown.finish(text, taken, diceValue === "fast" ? 350 : 900);
+      await shown.finish(text, taken, diceValue === "fast" ? 350 : 1400);
       return text;
     } finally {
       closeFight(shown);

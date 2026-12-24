@@ -438,7 +438,7 @@ class RandomBot(_BaseBot):
         return "random"
 
     def _reply_text(self, entry: dict) -> str | None:
-        return "Understood." if self.rng.random() < 0.5 else None
+        return "Noted. That is not a promise." if self.rng.random() < 0.5 else None
 
     def _accepts_offer(self, terms: dict, state: Any, seat: int) -> bool:
         return self.rng.random() < 0.5

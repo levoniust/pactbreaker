@@ -328,6 +328,25 @@ def test_the_hint_to_write_something_goes_away_while_writing(gweb):
     assert_clean(gweb)
 
 
+def test_the_result_of_a_fight_has_a_button_to_go_on(gweb):
+    page = ready_to_attack(gweb)[0]
+    seen = page.evaluate("""async () => {
+      const { openBattle } = await import('/js/battle.js');
+      const host = document.body.appendChild(document.createElement('div'));
+      const side = (land) => ({ land, name: land, mark: '', seat: 0, armies: 5 });
+      const fight = openBattle(host, { attacker: side('A'), defender: side('B'), onSkip: () => {} });
+      const started = performance.now();
+      const done = fight.finish('You took B.', true, 60000);
+      const text = host.querySelector('.b-foot').textContent;
+      host.querySelector('.b-skip').click();
+      await done;
+      fight.close(); host.remove();
+      return [text, performance.now() - started];
+    }""")
+    assert "You took B." in seen[0] and "Go on" in seen[0] and seen[1] < 5000
+    assert_clean(gweb)
+
+
 def test_a_click_on_the_dice_skips_them_but_not_a_double_click_on_attack(gweb):
     page, _, _, _ = ready_to_attack(gweb)
     assert "Press Attack, or click the land again." in page.locator(".g-turn-sentence").inner_text()
