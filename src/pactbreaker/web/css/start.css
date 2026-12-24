@@ -353,11 +353,157 @@
   box-shadow: var(--glow);
 }
 
+.s-group {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 4px 12px 12px;
+}
+
+.s-group > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  cursor: pointer;
+  padding: 10px 0;
+  min-height: 44px;
+}
+
+.s-group-title {
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+
+.s-group-line {
+  color: var(--dim);
+  font-size: 0.92rem;
+  flex: 1 1 200px;
+}
+
+.s-group-changes {
+  color: var(--warn);
+  font-size: 0.85rem;
+  border: 1px solid var(--warn);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+.s-group-changes[hidden] {
+  display: none;
+}
+
+.s-group-body {
+  padding-bottom: 4px;
+}
+
 .s-setting {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 12px;
   background: var(--panel);
+}
+
+.s-setting-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.s-setting select {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.s-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.s-step-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 1.25rem;
+  flex: 0 0 auto;
+}
+
+.s-stepper input[type="number"] {
+  min-height: 44px;
+  width: 5.5rem;
+  text-align: center;
+}
+
+.s-stepper-unit {
+  font-size: 1rem;
+  color: var(--dim);
+}
+
+.s-zero {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.s-switch-row {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+}
+
+.s-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 52px;
+  height: 30px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-2);
+  position: relative;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+}
+
+.s-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.s-switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.s-switch:checked::after {
+  left: 25px;
+  background: var(--bg);
+}
+
+.s-switch-text {
+  font-weight: 600;
+}
+
+.s-save-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.s-save-actions {
+  flex-wrap: wrap;
 }
 
 .s-setting-actions {

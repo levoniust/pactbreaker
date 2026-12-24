@@ -310,8 +310,8 @@ def test_new_game_basics_and_problems(web):
     assert page.locator("details.s-more").get_attribute("open") is None
 
     # the world preview shows a code even without map.js
+    page.wait_for_function("() => (document.querySelector('.s-world-code-row input')?.value || '').length >= 4", timeout=8000)
     code = page.locator(".s-world-code-row input").input_value()
-    assert len(code) >= 4
     page.get_by_role("button", name="Another world").click()
     page.wait_for_function("(old) => document.querySelector('.s-world-code-row input').value !== old", arg=code)
 
@@ -328,7 +328,8 @@ def test_new_game_basics_and_problems(web):
     assert page.locator(".s-seats .s-seat-row").count() == 6
 
     # a problem stands next to its setting, and Start says what is missing
-    page.locator("details.s-more summary").click()
+    page.locator("details.s-more > summary").click()
+    page.locator(".s-group[data-group='World'] > summary").click()
     territories = page.locator(".s-setting[data-setting='territories']")
     territories.locator("input").evaluate(
         "el => { el.value = '5'; el.dispatchEvent(new Event('change')); }")
@@ -337,11 +338,15 @@ def test_new_game_basics_and_problems(web):
     assert "12" in expect_problem.inner_text()
     assert page.get_by_role("button", name="Start").is_disabled()
 
-    # presets and back to default
+    # presets and back to default: Quick, then territories back, then everything back
     page.get_by_role("button", name="Quick", exact=True).click()
     page.wait_for_timeout(400)
     assert page.get_by_label("Number of players").input_value() == "2"
-    page.locator(".s-setting[data-setting='players']").get_by_role("button", name="Back to default").click()
+    page.locator(".s-group[data-group='World'] > summary").click()
+    page.locator(".s-setting[data-setting='territories']").get_by_role("button", name="Back to default").click()
+    page.wait_for_timeout(400)
+    assert page.get_by_role("button", name="Medium").get_attribute("aria-pressed") == "true"
+    page.get_by_role("button", name="Reset everything").click()
     page.wait_for_timeout(400)
     assert page.get_by_label("Number of players").input_value() == "4"
     assert_clean(web)
@@ -437,21 +442,27 @@ def test_new_game_personality_under_more(web):
 def test_new_game_changed_badge_and_search(web):
     page = open_screen(web, "#/new")
     page.get_by_role("button", name="Start").wait_for(timeout=8000)
-    page.locator("details.s-more summary").click()
+    page.locator("details.s-more > summary").click()
+    page.locator(".s-group[data-group='Armies'] > summary").click()
 
     start_pool = page.locator(".s-setting[data-setting='start_pool']")
     badge = start_pool.locator(".s-changed-badge")
     assert badge.is_hidden()
+    assert start_pool.get_by_role("button", name="Back to default").is_hidden()
     start_pool.locator("input").evaluate(
         "el => { el.value = '5'; el.dispatchEvent(new Event('change')); }")
     assert badge.is_visible()
+    assert start_pool.get_by_role("button", name="Back to default").is_visible()
     start_pool.get_by_role("button", name="Back to default").click()
     assert badge.is_hidden()
+    assert start_pool.get_by_role("button", name="Back to default").is_hidden()
 
-    # the search field keeps only the rows it matches
+    # the search field keeps only the rows it matches, old words included
     page.get_by_label("Search settings").fill("armies")
     assert start_pool.is_visible()
     assert page.locator(".s-setting[data-setting='attack_dice']").is_hidden()
+    page.get_by_label("Search settings").fill("territory divisor")
+    assert page.locator(".s-setting[data-setting='territory_divisor']").is_visible()
     page.get_by_label("Search settings").fill("")
     assert page.locator(".s-setting[data-setting='attack_dice']").is_visible()
     assert_clean(web)
@@ -721,7 +732,7 @@ def test_saves_screen_lists_and_opens(web):
     card = page.locator(".s-save-card").filter(has_text=game["id"][:8])
     card.wait_for(timeout=8000)
     assert card.get_by_role("button", name="Go on").count() == 1
-    assert card.get_by_role("link", name="Watch again").get_attribute("href") == f"#/replay/{game['id']}"
+    assert card.get_by_role("link", name="Watch").get_attribute("href") == f"#/replay/{game['id']}"
 
     card.get_by_role("button", name="Go on").click()
     page.wait_for_url(re.compile(rf"#/game/{game['id']}"), timeout=8000)

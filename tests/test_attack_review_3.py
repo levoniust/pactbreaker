@@ -456,10 +456,12 @@ def test_reopen_during_talk_question_does_not_repeat_the_offer(tmp_path):
         runner.start()
         _wait_for_request(pretend, "Decision: talk")
         runner.stop()
-        # a fresh model does not remember it offered; let it offer again after the reopen
-        with pretend._lock:
-            pretend._offered.discard(("good", 0))
         game2, _meta = store.load(game_id)
+        # the offer was cut off: a fresh model does not remember it and offers again after the reopen. On a busy
+        # computer it may have been played before the stop; then it has to stay the only one.
+        if not any(e["type"] == "talked" and e["data"].get("from") == 0 for e in game2.events):
+            with pretend._lock:
+                pretend._offered.discard(("good", 0))
         runner2 = Runner(game2, [dict(s) for s in specs], store, game_id, publish=None, sleep=time.sleep)
         runner2.start()
         end = time.monotonic() + 8

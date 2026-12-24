@@ -18,6 +18,7 @@ let startTest = null; // the id of a model just added: its card starts the test
 const TESTS_KEY = "pactbreaker.model-tests"; // {modelId: {verdict, why, seconds, legal, efforts, at}}
 const SECONDS_KEY = "pactbreaker.model-seconds"; // {modelId: seconds} — what the time estimate uses
 const ADMIN_KEY = "pactbreaker.admin"; // the same key api.js keeps the admin token under
+const SAVES_KEY = "pactbreaker.save-times"; // {gameId: last time opened from the saves page}
 const TEST_FRESH_MS = 3600 * 1000; // a test older than an hour is run again
 const QUICK_TEST_MS = 25 * 1000; // Play now waits at most this long per model
 const DEFAULT_LLM_SECONDS = 10; // a guess for a model that was never tested; a test replaces it
@@ -52,6 +53,43 @@ const WIN_HELP = {
   last_standing: "Play until one player holds every land.",
   domination: "End a round holding enough of the map.",
   round_limit: "After a fixed number of rounds the highest score wins.",
+};
+const SHAPE_WORDS = {
+  continent: "One big land",
+  islands: "Islands",
+  ring: "A ring",
+  two_fronts: "Two fronts",
+};
+const SHAPE_HELP = {
+  continent: "One connected land, easy to cross.",
+  islands: "Many separate islands, joined only by sea.",
+  ring: "Lands around a hole in the middle.",
+  two_fronts: "Two sides facing each other across a gap.",
+};
+const CHOICE_WORDS = { shape: SHAPE_WORDS, win_mode: WIN_LABELS };
+const CHOICE_HELP = { shape: SHAPE_HELP, win_mode: WIN_HELP };
+// settings shown only at the top of the new-game page, never again in More settings
+const TOP_ONLY = new Set(["players", "win_mode", "domination_share", "round_limit"]);
+// a 0 that means off or no limit, shown with a switch instead of a bare number
+const ZERO_WORDS = {
+  escalation_start: "Off",
+  final_plague_round: "Off",
+  max_stake: "No limit",
+  messages_per_turn: "Off",
+};
+// words a setting used to carry, so search finds the old name as well as the new one
+const OLD_LABELS = {
+  players: "Players", territories: "Territories", regions: "Regions", start_armies: "Starting armies",
+  start_pool: "Starting pool", late_bonus: "Late bonus", duel_handicap: "Handicap in a duel",
+  min_reinforcement: "Minimum reinforcements", territory_divisor: "Territory divisor",
+  escalation_start: "Escalation start", escalation_every: "Escalation every",
+  escalation_amount: "Escalation amount", attack_dice: "Attack dice", defend_dice: "Defence dice",
+  messages_per_turn: "Messages per turn", public_messages_per_turn: "Public messages",
+  message_length: "Message length", talk_question: "Ask LLMs to talk", offers_per_pact: "Offers per pact",
+  secret_pacts: "Secret pacts", stakes: "Stakes", sweeteners: "Sweeteners", max_stake: "Max stake",
+  black_death: "Black Death", idle_turns: "Idle turns allowed", plague_first: "First loss",
+  plague_growth: "Loss growth", effort_share: "Effort share", final_plague_round: "Final Plague round",
+  domination_share: "Domination share", round_limit: "Round limit",
 };
 const WHO_OPTIONS = [
   { value: "me", label: "Me" },
@@ -151,6 +189,11 @@ async function copyText(text) {
 }
 
 async function goOn(id) {
+  const times = store.get(SAVES_KEY, {});
+  if (times && typeof times === "object") {
+    times[String(id)] = Date.now();
+    store.set(SAVES_KEY, times);
+  }
   try {
     if (!tokens.forGame(id)) {
       const opened = await api.openGame(id);
@@ -509,6 +552,64 @@ function newGameScreen(container) {
     return out;
   }
 
+  // A setting with no effect for the present choices is hidden, and hidden
+  // settings are sent as their default: what is sent is what is shown.
+  function isVisible(spec, eff) {
+    const values = eff || effectiveSettings();
+    const v = (name) => values[name];
+    if (spec.name === "domination_share") return v("win_mode") === "domination";
+    if (spec.name === "round_limit") return v("win_mode") === "round_limit";
+    if (spec.name === "escalation_every" || spec.name === "escalation_amount") return Number(v("escalation_start")) > 0;
+    if (spec.name === "duel_handicap") return Number(v("players")) === 2;
+    if (["secret_pacts", "stakes", "sweeteners", "offers_per_pact"].includes(spec.name)) return v("pacts") === true;
+    if (spec.name === "max_stake") return v("pacts") === true && v("stakes") === true;
+    if (["public_messages_per_turn", "message_length", "talk_question"].includes(spec.name)) return Number(v("messages_per_turn")) > 0;
+    if (spec.name === "idle_turns" || spec.name === "effort_share") return v("black_death") === true;
+    if (spec.name === "plague_first" || spec.name === "plague_growth") {
+      return v("black_death") === true || Number(v("final_plague_round")) > 0;
+    }
+    return true;
+  }
+
+  function sentSettings() {
+    const raw = effectiveSettings();
+    const out = {};
+    for (const spec of state.specs) out[spec.name] = isVisible(spec, raw) ? raw[spec.name] : spec.default;
+    return out;
+  }
+
+  function checkChanges() {
+    const raw = effectiveSettings();
+    const changes = { ...state.changes };
+    for (const spec of state.specs) {
+      if (!isVisible(spec, raw)) changes[spec.name] = spec.default;
+    }
+    return changes;
+  }
+
+  function humanize(value) {
+    const text = String(value || "").replace(/_/g, " ");
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+  }
+
+  function plainChoice(spec, value) {
+    const words = CHOICE_WORDS[spec.name];
+    return words && words[value] ? words[value] : humanize(value);
+  }
+
+  function choiceHelp(spec, value) {
+    const helps = CHOICE_HELP[spec.name];
+    return helps && helps[value] ? helps[value] : (spec.help || "");
+  }
+
+  function formatValue(spec, value) {
+    if (spec.kind === "bool") return value ? "On" : "Off";
+    if (spec.kind === "choice") return plainChoice(spec, value);
+    if (spec.kind === "float") return `${Math.round(Number(value) * 100)}%`;
+    if (ZERO_WORDS[spec.name] && value === 0) return ZERO_WORDS[spec.name];
+    return String(value);
+  }
+
   function persistSeats() {
     store.set(SEATS_KEY, state.seats.map((seat) => ({
       kind: seat.kind,
@@ -523,12 +624,22 @@ function newGameScreen(container) {
     })));
   }
 
+  const topSyncs = new Map();
+  const controlSyncs = new Map();
+
   function setValue(name, value) {
     state.changes[name] = value;
-    if (name === "players") adjustSeats(); // the seats follow the setting
-    renderTop();
-    renderSeats();
-    updateBadges();
+    if (name === "players") {
+      adjustSeats();
+      renderTop();
+      renderSeats();
+    } else if (topSyncs.has(name)) {
+      topSyncs.get(name)(value);
+    } else {
+      renderTop();
+    }
+    if (controlSyncs.has(name)) controlSyncs.get(name)(value);
+    refreshSettingUI();
     soon("checks", refreshChecks);
     soon("world", () => refreshWorld());
   }
@@ -544,9 +655,83 @@ function newGameScreen(container) {
     return Math.max(2, Math.floor((state.ownMap.lands || []).length / 3));
   }
 
+  // A number control with minus and plus buttons at least 44px tall.
+  // Holding a button keeps counting; typing and Enter commit the typed value.
+  function makeStepper(spec, value, onChange, opts) {
+    const options = opts || {};
+    const label = options.label || (spec && spec.label) || humanize(spec && spec.name);
+    const percent = Boolean(options.percent);
+    const min = percent ? 0 : (spec && spec.minimum !== null && spec.minimum !== undefined ? spec.minimum : 0);
+    const max = percent ? 100 : (spec && spec.maximum !== null && spec.maximum !== undefined ? spec.maximum : 1000);
+    const toShown = (v) => percent ? Math.round(Number(v) * 100) : Math.round(Number(v));
+    const toValue = (shown) => percent ? Math.round(Number(shown)) / 100 : Number(shown);
+    const input = el("input", {
+      type: "number", inputmode: "numeric",
+      min: String(min), max: String(max), step: "1",
+      value: String(toShown(value)), "aria-label": label,
+    });
+    if (options.id) input.id = options.id;
+    const stepBy = (delta) => {
+      const next = Number(input.value) + delta;
+      onChange(toValue(Math.max(min, Math.min(max, next))));
+    };
+    const button = (delta, word) => {
+      const btn = el("button", {
+        type: "button", class: "s-step-btn", "aria-label": `${word} ${label}`,
+      }, delta < 0 ? "−" : "+");
+      let timer = null;
+      let holding = false;
+      const stop = () => { holding = false; if (timer) { clearTimeout(timer); clearInterval(timer); timer = null; } };
+      btn.addEventListener("pointerdown", () => {
+        timer = setTimeout(() => {
+          holding = true;
+          timer = setInterval(() => stepBy(delta), 70);
+        }, 380);
+      });
+      btn.addEventListener("pointerup", stop);
+      btn.addEventListener("pointerleave", stop);
+      btn.addEventListener("pointercancel", stop);
+      btn.addEventListener("click", () => { if (!holding) stepBy(delta); holding = false; });
+      return btn;
+    };
+    input.addEventListener("change", () => {
+      const raw = String(input.value).trim();
+      const shown = Number(raw);
+      if (raw === "" || !Number.isFinite(shown)) { input.value = String(toShown(value)); return; }
+      onChange(toValue(shown));
+    });
+    const wrap = el("div", { class: "s-stepper" }, button(-1, "Decrease"), input, button(1, "Increase"));
+    if (percent) wrap.appendChild(el("span", { class: "s-stepper-unit", "aria-hidden": "true" }, "%"));
+    if (options.zeroWord) {
+      const zeroBox = el("label", { class: "s-zero" },
+        el("input", {
+          type: "checkbox", class: "s-switch s-zero-switch",
+          checked: toShown(value) === 0, "aria-label": `${label}: ${options.zeroWord}`,
+          onchange: (event) => onChange(event.target.checked ? 0 : toValue(Math.max(min, 1))),
+        }),
+        options.zeroWord);
+      wrap.appendChild(zeroBox);
+    }
+    const sync = (v) => {
+      const shown = toShown(v);
+      if (document.activeElement !== input || input.value !== String(shown)) input.value = String(shown);
+      input.disabled = Boolean(options.zeroWord) && shown === 0;
+      const minus = wrap.querySelector(".s-step-btn");
+      if (minus) minus.disabled = shown <= min || input.disabled;
+      const plus = wrap.querySelectorAll(".s-step-btn")[1];
+      if (plus) plus.disabled = shown >= max || input.disabled;
+      const zeroSwitch = wrap.querySelector(".s-zero-switch");
+      if (zeroSwitch) zeroSwitch.checked = shown === 0;
+    };
+    sync(value);
+    wrap.syncValue = sync;
+    return wrap;
+  }
+
   // -- the top row ---------------------------------------------------------
 
   function renderTop() {
+    topSyncs.clear();
     clear(topBox);
     if (state.ownMap) {
       // a saved map has its own size: the size choice becomes its number of lands
@@ -590,30 +775,21 @@ function newGameScreen(container) {
       el("p", { class: "s-help" }, WIN_HELP[effective("win_mode")] || "")));
 
     if (effective("win_mode") === "domination") {
-      const share = specOf("domination_share");
-      const input = el("input", {
-        type: "number",
-        min: share ? share.minimum : 1,
-        max: share ? share.maximum : 100,
-        value: String(effective("domination_share")),
-        "aria-label": "Share of the map to hold",
-        onchange: (event) => setValue("domination_share", Number(event.target.value)),
-      });
+      const share = specOf("domination_share") || { name: "domination_share", label: "Share of the map to win by holding it" };
+      const stepper = makeStepper(share, effective("domination_share"), (v) => setValue("domination_share", v),
+        { percent: true, label: share.label || "Share of the map to win by holding it" });
+      topSyncs.set("domination_share", stepper.syncValue);
       topBox.appendChild(el("div", { class: "stack stack--tight" },
-        el("label", {}, "Hold this share of the lands"), input, problemSpan("domination_share")));
+        el("label", {}, share.label || "Share of the map to win by holding it"), stepper, problemSpan("domination_share"),
+        el("p", { class: "s-help" }, "The share of the map to hold at the end of a round to win. Higher: harder to win this way.")));
     }
     if (effective("win_mode") === "round_limit") {
-      const limit = specOf("round_limit");
-      const input = el("input", {
-        type: "number",
-        min: limit ? limit.minimum : 1,
-        max: limit ? limit.maximum : 99,
-        value: String(effective("round_limit")),
-        "aria-label": "Number of rounds",
-        onchange: (event) => setValue("round_limit", Number(event.target.value)),
-      });
+      const limit = specOf("round_limit") || { name: "round_limit", label: "Rounds before the best score wins", minimum: 0, maximum: 1000 };
+      const stepper = makeStepper(limit, effective("round_limit"), (v) => setValue("round_limit", v));
+      topSyncs.set("round_limit", stepper.syncValue);
       topBox.appendChild(el("div", { class: "stack stack--tight" },
-        el("label", {}, "Rounds before the score counts"), input, problemSpan("round_limit")));
+        el("label", {}, limit.label || "Rounds before the best score wins"), stepper, problemSpan("round_limit"),
+        el("p", { class: "s-help" }, "How many rounds the game lasts before the highest score wins. Higher: the game lasts longer.")));
     }
   }
 
@@ -639,7 +815,7 @@ function newGameScreen(container) {
     persistSeats();
     renderTop();
     renderSeats();
-    updateBadges();
+    refreshSettingUI();
     soon("checks", refreshChecks);
     soon("world", () => refreshWorld());
   }
@@ -924,13 +1100,13 @@ function newGameScreen(container) {
     const gen = ++worldGen;
     try {
       const data = state.ownMap
-        ? await api.previewMap(effectiveSettings(), {
+        ? await api.previewMap(sentSettings(), {
           name: state.ownMap.name,
           lands: state.ownMap.lands,
           regions: state.ownMap.regions,
           sea: state.ownMap.sea,
         })
-        : await api.world(effectiveSettings(), code);
+        : await api.world(sentSettings(), code);
       if (gen !== worldGen) return;
       state.world = data.world;
       state.code = data.code;
@@ -944,8 +1120,14 @@ function newGameScreen(container) {
 
   // -- more settings -------------------------------------------------------------
 
+  const rowHolders = new Map(); // name -> {row, badge, reset, control}
+  const groupHolders = []; // {details, line, badge, specs}
+
   function renderMore() {
     clear(moreBody);
+    rowHolders.clear();
+    groupHolders.length = 0;
+    controlSyncs.clear();
 
     moreBody.appendChild(el("h3", {}, "Presets"));
     const presetRow = el("div", { class: "row" });
@@ -959,8 +1141,16 @@ function newGameScreen(container) {
           state.changes = {};
           renderAll();
         },
-      }, PRESET_LABELS[key] || key));
+      }, PRESET_LABELS[key] || humanize(key)));
     }
+    presetRow.appendChild(el("button", {
+      type: "button", class: "quiet",
+      onclick: () => {
+        state.preset = "standard";
+        state.changes = {};
+        renderAll();
+      },
+    }, "Reset everything"));
     moreBody.appendChild(presetRow);
 
     const search = el("input", {
@@ -970,6 +1160,9 @@ function newGameScreen(container) {
       "aria-label": "Search settings",
       oninput: (event) => {
         state.search = event.target.value;
+        if (state.search.trim()) {
+          for (const group of groupHolders) group.details.open = true;
+        }
         applySearch();
       },
     });
@@ -978,6 +1171,7 @@ function newGameScreen(container) {
     const order = [];
     const byGroup = {};
     for (const spec of state.specs) {
+      if (TOP_ONLY.has(spec.name)) continue;
       if (!byGroup[spec.group]) {
         byGroup[spec.group] = [];
         order.push(spec.group);
@@ -985,88 +1179,164 @@ function newGameScreen(container) {
       byGroup[spec.group].push(spec);
     }
     for (const group of order) {
-      const box = el("div", { class: "stack stack--tight s-setting-group", dataset: { group } });
-      box.appendChild(el("h3", {}, GROUP_LABELS[group] || group));
-      for (const spec of byGroup[group]) box.appendChild(settingRow(spec));
-      moreBody.appendChild(box);
+      const details = el("details", { class: "s-group s-setting-group", dataset: { group } });
+      const line = el("span", { class: "s-group-line" }, "");
+      const badge = el("span", { class: "s-group-changes", hidden: true }, "");
+      const summary = el("summary", {}, el("span", { class: "s-group-title" }, GROUP_LABELS[group] || group), line, badge);
+      details.appendChild(summary);
+      const body = el("div", { class: "stack stack--tight s-group-body" });
+      for (const spec of byGroup[group]) body.appendChild(settingRow(spec));
+      details.appendChild(body);
+      details.addEventListener("toggle", () => {
+        if (details.open && !state.search.trim()) {
+          for (const other of groupHolders) {
+            if (other.details !== details && other.details.open) other.details.open = false;
+          }
+        }
+      });
+      moreBody.appendChild(details);
+      groupHolders.push({ details, line, badge, specs: byGroup[group] });
     }
-    updateBadges();
-    applySearch();
+    refreshSettingUI();
+  }
+
+  function searchText(spec) {
+    const parts = [spec.name, spec.label || "", spec.help || "", spec.group, OLD_LABELS[spec.name] || ""];
+    if (Array.isArray(spec.choices)) {
+      for (const choice of spec.choices) parts.push(choice, plainChoice(spec, choice));
+    }
+    return parts.join(" ").toLowerCase();
   }
 
   function applySearch() {
     const query = state.search.trim().toLowerCase();
-    for (const group of moreBody.querySelectorAll(".s-setting-group")) {
-      let visible = 0;
-      for (const row of group.querySelectorAll(".s-setting")) {
-        const text = row.textContent.toLowerCase();
-        const hit = !query || text.includes(query);
-        row.hidden = !hit;
-        if (hit) visible += 1;
+    for (const group of groupHolders) {
+      let shown = 0;
+      for (const spec of group.specs) {
+        const holder = rowHolders.get(spec.name);
+        if (!holder) continue;
+        const hit = !query || holder.row.dataset.search.includes(query);
+        const visible = hit && holder.row.dataset.depHidden !== "true";
+        holder.row.hidden = !visible;
+        if (visible) shown += 1;
       }
-      group.hidden = visible === 0;
+      group.details.hidden = shown === 0;
     }
+  }
+
+  function groupSummary(group, visibleSpecs) {
+    const v = (name) => effective(name);
+    if (group === "Black Death") {
+      const parts = [];
+      if (v("black_death")) parts.push(`On, after ${v("idle_turns")} idle turns`);
+      else parts.push("Off");
+      parts.push(Number(v("final_plague_round")) > 0 ? `Final Plague in round ${v("final_plague_round")}` : "no Final Plague");
+      return parts.join(", ");
+    }
+    if (group === "World") {
+      return `${v("territories")} lands, ${v("regions")} groups, ${plainChoice(specOf("shape") || { name: "shape" }, v("shape"))}, fog ${v("fog") ? "on" : "off"}`;
+    }
+    if (group === "Armies") {
+      return `${v("start_armies")} armies on each land, ${v("start_pool")} to place, at least ${v("min_reinforcement")} new armies each round`;
+    }
+    if (group === "Combat") {
+      return `${v("attack_dice")} dice for the attacker, ${v("defend_dice")} for the defender`;
+    }
+    if (group === "Politics") {
+      return v("pacts")
+        ? `Pacts on, ${v("messages_per_turn")} messages in a turn`
+        : `Pacts off, ${v("messages_per_turn")} messages in a turn`;
+    }
+    const shown = visibleSpecs.filter((spec) => spec.name !== "players");
+    return shown.slice(0, 3).map((spec) => `${spec.label || humanize(spec.name)}: ${formatValue(spec, effective(spec.name))}`).join(", ");
+  }
+
+  function refreshSettingUI() {
+    if (!groupHolders.length) return;
+    const raw = effectiveSettings();
+    for (const group of groupHolders) {
+      const visibleSpecs = group.specs.filter((spec) => isVisible(spec, raw));
+      for (const spec of group.specs) {
+        const holder = rowHolders.get(spec.name);
+        if (!holder) continue;
+        const visible = isVisible(spec, raw);
+        holder.row.dataset.depHidden = String(!visible);
+        const changed = visible && !sameValue(effective(spec.name), spec.default);
+        holder.badge.hidden = !changed;
+        holder.reset.hidden = !changed;
+      }
+      const changedCount = visibleSpecs.filter((spec) => !sameValue(effective(spec.name), spec.default)).length;
+      group.line.textContent = visibleSpecs.length ? groupSummary(group.name || group.details.dataset.group, visibleSpecs) : "";
+      group.badge.hidden = changedCount === 0;
+      group.badge.textContent = changedCount === 1 ? "1 changed" : `${changedCount} changed`;
+      group.badge.setAttribute("aria-label", `${changedCount} setting${changedCount === 1 ? "" : "s"} changed from the default`);
+    }
+    applySearch();
+  }
+
+  function updateBadges() {
+    refreshSettingUI();
   }
 
   function settingRow(spec) {
     const value = effective(spec.name);
-    const row = el("div", { class: "s-setting", dataset: { setting: spec.name } });
-    const control = controlFor(spec, value);
-    row.appendChild(el("label", {}, spec.label || spec.name));
+    const id = `s-set-${spec.name}`;
+    const row = el("div", { class: "s-setting", dataset: { setting: spec.name, search: searchText(spec) } });
+    const control = controlFor(spec, value, id);
+    const label = el("label", { for: id, class: "s-setting-label" }, spec.label || humanize(spec.name));
+    row.appendChild(label);
     row.appendChild(control);
-    if (spec.help) row.appendChild(el("p", { class: "s-help" }, String(spec.help)));
+    if (spec.help) row.appendChild(el("p", { class: "s-help", id: `${id}-help` }, String(spec.help)));
+    if (spec.kind === "choice") row.appendChild(el("p", { class: "s-help s-choice-help" }, choiceHelp(spec, value)));
     const badge = el("span", { class: "s-changed-badge", hidden: true }, "Changed");
-    row.appendChild(el("div", { class: "row s-setting-actions" },
-      badge,
-      el("button", {
-        type: "button",
-        class: "quiet small",
-        onclick: () => setValue(spec.name, spec.default),
-      }, "Back to default"),
-    ));
+    const reset = el("button", {
+      type: "button", class: "quiet small", hidden: true,
+      onclick: () => setValue(spec.name, spec.default),
+    }, "Back to default");
+    row.appendChild(el("div", { class: "row s-setting-actions" }, badge, reset));
     row.appendChild(problemSpan(spec.name));
-    badgeHolders.set(spec.name, badge);
+    rowHolders.set(spec.name, { row, badge, reset, control });
+    if (control.syncValue) controlSyncs.set(spec.name, control.syncValue);
     return row;
   }
 
-  const badgeHolders = new Map();
-
-  function controlFor(spec, value) {
+  function controlFor(spec, value, id) {
+    const label = spec.label || humanize(spec.name);
     if (spec.kind === "bool") {
-      return el("input", {
-        type: "checkbox",
-        checked: Boolean(value),
-        "aria-label": spec.label || spec.name,
+      const stateText = el("span", { class: "s-switch-text" }, value ? "On" : "Off");
+      const input = el("input", {
+        type: "checkbox", class: "s-switch", id, checked: Boolean(value),
+        "aria-label": label, "aria-describedby": `${id}-help`,
         onchange: (event) => setValue(spec.name, event.target.checked),
       });
+      const wrap = el("div", { class: "s-switch-row" }, input, stateText);
+      wrap.syncValue = (v) => { input.checked = Boolean(v); stateText.textContent = v ? "On" : "Off"; };
+      return wrap;
     }
     if (spec.kind === "choice") {
       const select = el("select", {
-        "aria-label": spec.label || spec.name,
+        id, "aria-label": label, "aria-describedby": `${id}-help`,
         onchange: (event) => setValue(spec.name, event.target.value),
       });
-      for (const choice of spec.choices || []) select.appendChild(el("option", { value: choice }, choice));
+      for (const choice of spec.choices || []) {
+        select.appendChild(el("option", { value: choice }, plainChoice(spec, choice)));
+      }
       select.value = String(value);
+      const sync = (v) => {
+        select.value = String(v);
+        const help = rowHolders.get(spec.name)?.row?.querySelector(".s-choice-help");
+        if (help) help.textContent = choiceHelp(spec, v);
+      };
+      sync(value);
+      select.syncValue = sync;
       return select;
     }
-    return el("input", {
-      type: "number",
-      min: spec.minimum,
-      max: spec.maximum,
-      step: spec.kind === "float" ? "any" : 1,
-      value: String(value),
-      "aria-label": spec.label || spec.name,
-      onchange: (event) => setValue(spec.name, Number(event.target.value)),
-    });
-  }
-
-  function updateBadges() {
-    for (const spec of state.specs) {
-      const badge = badgeHolders.get(spec.name);
-      if (!badge) continue;
-      const changed = !sameValue(effective(spec.name), spec.default);
-      badge.hidden = !changed;
+    if (spec.kind === "float") {
+      return makeStepper(spec, value, (v) => setValue(spec.name, v), { percent: true, id });
     }
+    const stepper = makeStepper(spec, value, (v) => setValue(spec.name, v),
+      ZERO_WORDS[spec.name] ? { zeroWord: ZERO_WORDS[spec.name], id } : { id });
+    return stepper;
   }
 
   // -- estimate, problems, start ----------------------------------------------------
@@ -1082,7 +1352,7 @@ function newGameScreen(container) {
   async function refreshChecks() {
     state.checking = true;
     try {
-      const data = await api.checkSettings({ preset: state.preset, changes: state.changes }, seatPayload());
+      const data = await api.checkSettings({ preset: state.preset, changes: checkChanges() }, seatPayload());
       state.problems = Array.isArray(data.problems) ? data.problems : [];
       state.estimate = data.estimate || null;
     } catch (error) {
@@ -1100,20 +1370,32 @@ function newGameScreen(container) {
     return pattern.test(problem);
   }
 
+  function plainProblem(text) {
+    let out = String(text);
+    const names = state.specs.map((spec) => spec.name).sort((a, b) => b.length - a.length);
+    for (const name of names) {
+      const spec = specOf(name);
+      if (spec && spec.label) out = out.replaceAll(name, spec.label);
+    }
+    for (const [value, label] of Object.entries(WIN_LABELS)) out = out.replaceAll(value, label);
+    for (const [value, label] of Object.entries(SHAPE_WORDS)) out = out.replaceAll(value, label);
+    return out;
+  }
+
   function renderProblems() {
     const unmatched = [];
     for (const name of Object.keys(problemSpans)) {
       problemSpans[name] = problemSpans[name].filter((span) => span.isConnected);
       const mine = state.problems.filter((p) => problemMatches(name, String(p)));
       for (const span of problemSpans[name]) {
-        span.textContent = mine.join(" ");
+        span.textContent = mine.map(plainProblem).join(" ");
         span.hidden = mine.length === 0;
       }
     }
     for (const problem of state.problems) {
       const text = String(problem);
       const owned = state.specs.some((spec) => problemMatches(spec.name, text));
-      if (!owned) unmatched.push(text);
+      if (!owned) unmatched.push(plainProblem(text));
     }
     state.unmatched = unmatched;
   }
@@ -1194,7 +1476,7 @@ function newGameScreen(container) {
         }
         return { kind: "bot", bot: seat.bot, name: seat.name || tableName(state.seats) };
       });
-      const body = { settings: effectiveSettings(), seats: seatSpecs, open_minds: false };
+      const body = { settings: sentSettings(), seats: seatSpecs, open_minds: false };
       if (openIndices.length) body.open_seats = openIndices;
       if (state.ownMap) {
         // the drawn map itself decides the world; no world code goes with it
@@ -1767,40 +2049,132 @@ function savesScreen(container) {
     clear(root);
     root.appendChild(el("h1", { tabindex: -1 }, "Saved games"));
     root.appendChild(el("p", { class: "s-help" },
-      "The server lists what it saved: which games are open now and how far they got. "
-      + "Titles and winners live inside each save; open one to see them."));
+      "Go on with a game, watch it again, or see how it went."));
 
     const list = el("div", { class: "grid s-save-list" });
+    const cards = [];
     // newest first: the store lists games in creation order
-    for (const game of [...games].reverse()) list.appendChild(saveCard(game));
-    if (!games.length) list.appendChild(el("p", { class: "s-help" }, "Nothing saved yet. Finish a game or stop one and it lands here."));
+    for (const game of [...games].reverse()) {
+      const card = saveCard(game, refresh);
+      list.appendChild(card.card);
+      cards.push(card);
+    }
+    if (!games.length) {
+      list.appendChild(el("p", { class: "s-help" },
+        "No saved games yet. Start a game and it will appear here."));
+      list.appendChild(el("a", { class: "btn", href: "#/new" }, "Start a new game"));
+    }
     root.appendChild(list);
     root.appendChild(importRow(refresh));
+    enrichSaveCards(cards);
   }
 
   refresh();
   return { destroy() {} };
 }
 
-function saveCard(game) {
-  const card = el("div", { class: "panel stack stack--tight s-save-card" });
-  const chips = el("div", { class: "row" });
-  chips.appendChild(el("span", { class: "chip" }, `Game ${String(game.id).slice(0, 8)}`));
-  if (game.open) {
-    const state = game.status && game.status.state ? String(game.status.state) : "open";
-    chips.appendChild(el("span", { class: "chip chip--accent" }, `open, ${state}`));
+const SAVE_STATE_WORDS = {
+  running: "Playing now", waiting: "Waiting for a turn", pausing: "Pausing…",
+  paused: "Paused", stopped: "Stopped", offline: "Not running", error: "Needs attention", over: "Finished",
+};
+
+function saveStateWord(game, view) {
+  const state = view && view.status && view.status.state
+    ? String(view.status.state)
+    : game.status && game.status.state ? String(game.status.state) : "";
+  if (state) return SAVE_STATE_WORDS[state] || "Saved";
+  return game.open ? "Playing now" : "Saved";
+}
+
+function saveLineText(game, view) {
+  const parts = [];
+  if (view && Array.isArray(view.players) && view.players.length) {
+    const names = view.players.map((p) => String(p.name || "")).filter(Boolean);
+    if (names.length) {
+      parts.push(names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));
+    }
+    if (Number.isInteger(view.round)) parts.push(`Round ${view.round}`);
+    if (Number.isInteger(view.winner) && view.players[view.winner]) {
+      parts.push(`Winner: ${view.players[view.winner].name || "a player"}`);
+    }
+    if (view.status && typeof view.status.seconds === "number" && saveStateWord(game, view) !== "Finished") {
+      const when = duration(view.status.seconds);
+      if (when) parts.push(`${saveStateWord(game, view)} for ${when}`);
+    } else {
+      parts.push(saveStateWord(game, view));
+    }
+  } else if (game.open) {
+    parts.push(saveStateWord(game));
+    parts.push("Players and round need a token for this game on this device.");
   } else {
-    chips.appendChild(el("span", { class: "chip" }, "saved"));
+    parts.push("Saved. The server does not send the players or round for saved games.");
   }
-  if (game.counted) chips.appendChild(el("span", { class: "chip chip--good" }, "counts for the scores"));
-  if (game.recorded) chips.appendChild(el("span", { class: "chip" }, "recorded"));
-  card.appendChild(chips);
+  const times = store.get(SAVES_KEY, {});
+  const opened = times && typeof times === "object" ? Number(times[String(game.id)]) : null;
+  if (Number.isFinite(opened) && opened > 0) {
+    parts.push(`Last opened by you on ${new Date(opened).toLocaleDateString()}`);
+  }
+  return parts.join(" · ");
+}
+
+function saveCard(game, onDelete) {
+  const card = el("div", { class: "panel stack stack--tight s-save-card" });
   card.appendChild(el("div", { class: "row" },
-    el("button", { type: "button", class: "primary small", onclick: () => goOn(game.id) }, "Go on"),
-    el("a", { class: "btn small", href: `#/replay/${game.id}` }, "Watch again"),
+    el("span", { class: "chip" }, `Game ${String(game.id).slice(0, 8)}`)));
+  const line = el("p", { class: "s-save-line" }, saveLineText(game, null));
+  card.appendChild(line);
+  const entry = { card, line, primary: null, game, finished: false };
+  const primary = el("button", {
+    type: "button", class: "primary small",
+    onclick: () => {
+      if (entry.finished) location.hash = `#/replay/${game.id}`;
+      else goOn(game.id);
+    },
+  }, "Go on");
+  entry.primary = primary;
+  card.appendChild(el("div", { class: "row s-save-actions" },
+    primary,
+    el("a", { class: "btn small", href: `#/replay/${game.id}` }, "Watch"),
     el("button", { type: "button", class: "quiet small", onclick: () => exportGame(game.id) }, "Export"),
+    el("button", { type: "button", class: "danger quiet small", onclick: () => deleteSave(game.id, onDelete) }, "Delete"),
   ));
-  return card;
+  return entry;
+}
+
+async function enrichSaveCards(cards) {
+  const owned = cards.filter((entry) => tokens.forGame(entry.game.id));
+  await Promise.allSettled(owned.map(async (entry) => {
+    let view = null;
+    try {
+      view = await api.view(entry.game.id);
+    } catch {
+      return;
+    }
+    if (!view || !entry.line.isConnected) return;
+    entry.line.textContent = saveLineText(entry.game, view);
+    const finished = saveStateWord(entry.game, view) === "Finished"
+      || (view.winner !== null && view.winner !== undefined);
+    if (finished && entry.primary.isConnected) {
+      entry.finished = true;
+      entry.primary.textContent = "See how it went";
+    }
+  }));
+}
+
+async function deleteSave(id, onDelete) {
+  const sure = await confirmDialog(
+    "Delete this saved game?",
+    "The game will be gone for everyone. This cannot be undone.",
+    "Delete", "Keep",
+  );
+  if (!sure) return;
+  try {
+    await call("DELETE", `/api/games/${encodeURIComponent(id)}`, undefined, store.get(ADMIN_KEY, null));
+    toast("Deleted.", "good");
+    if (typeof onDelete === "function") onDelete();
+  } catch {
+    toast("Deleting saved games is not available on this server yet — the game stays saved.", "error");
+  }
 }
 
 function exportGame(id) {

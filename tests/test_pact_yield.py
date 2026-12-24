@@ -57,7 +57,7 @@ def test_default_and_spec():
     assert Settings().pact_yield == 0
     spec = settings_mod.SPECS["pact_yield"]
     assert (spec.group, spec.kind, spec.default, spec.minimum, spec.maximum) == ("Politics", "int", 0, 0, 3)
-    assert "Secret ceasefires give no extra armies" in spec.help
+    assert "Secret ceasefires bring none" in spec.help
     assert settings_mod.make("standard", pact_yield=3).pact_yield == 3
     for name in settings_mod.PRESETS:
         assert settings_mod.make(name).pact_yield == 0
