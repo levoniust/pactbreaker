@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -826,3 +827,45 @@ def test_the_map_grows_with_the_table(web):
     page.get_by_label("Number of players").select_option("3")
     page.get_by_text("14 lands, about 4 for each player.").wait_for(timeout=5000)
     assert_clean(web)
+
+
+def test_start_right_after_a_change_is_never_lost(web):
+    """While the server looked at the settings, Start was off for a moment and swallowed the click."""
+    page = open_screen(web, "#/new")
+    start = page.locator("button.s-start")
+    page.locator("button.s-start:not(:disabled)").wait_for(timeout=8000)
+    page.route("**/api/settings/check", lambda route: (time.sleep(0.4), route.continue_()))
+    page.locator(".s-seats input[type=text]").first.fill("Robin")
+    start.hover()
+    page.mouse.down()  # leaves the field: the settings are checked again
+    page.wait_for_timeout(120)
+    page.mouse.up()
+    page.wait_for_url(re.compile(r"#/game/"), timeout=8000)
+
+
+def test_start_waits_for_the_check_and_does_not_start_a_wrong_game(web):
+    page = open_screen(web, "#/new")
+    page.locator("button.s-start:not(:disabled)").wait_for(timeout=8000)
+    asked = []
+    page.on("request", lambda request: asked.append(request.url) if request.method == "POST" and request.url.endswith("/api/games") else None)
+    page.route("**/api/settings/check", lambda route: (time.sleep(0.4), route.fulfill(
+        json={"problems": ["a map needs at least 12 territories, got 3"], "estimate": None})))
+    page.evaluate("""() => {
+        document.querySelector("button[aria-label='Small, 20 lands']").click();
+        document.querySelector("button.s-start").click();
+    }""")
+    page.wait_for_timeout(1500)
+    assert asked == [] and "#/new" in page.url
+    assert page.locator("button.s-start").is_disabled()
+
+
+def test_start_right_after_a_new_size_plays_the_world_of_that_size(web):
+    page = open_screen(web, "#/new")
+    page.locator("button.s-start:not(:disabled)").wait_for(timeout=8000)
+    page.evaluate("""() => {
+        document.querySelector("button[aria-label='Small, 20 lands']").click();
+        document.querySelector('button.s-start').click();
+    }""")
+    page.wait_for_url(re.compile(r"#/game/"), timeout=8000)
+    game = web.httpd.find(page.url.split("#/game/")[1].split("/")[0]).game
+    assert len(game.state.owner) == game.state.settings.territories == 20

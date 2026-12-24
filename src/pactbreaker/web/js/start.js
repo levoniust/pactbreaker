@@ -546,12 +546,24 @@ function newGameScreen(container) {
 
   const timers = new Map();
   const soon = (key, fn) => {
-    const old = timers.get(key);
-    if (old) clearTimeout(old);
-    timers.set(key, setTimeout(() => {
+    clearTimeout(timers.get(key)?.timer);
+    timers.set(key, { fn, timer: setTimeout(() => {
       timers.delete(key);
       fn();
-    }, 350));
+    }, 350) });
+  };
+  /** Everything that a change has set going is done: the check and the world belong to what is on the screen. */
+  const settled = async () => {
+    for (let check, world; timers.size || check !== state.check || world !== state.worldLoad;) {
+      for (const [key, { fn, timer }] of [...timers]) {
+        clearTimeout(timer);
+        timers.delete(key);
+        fn();
+      }
+      check = state.check;
+      world = state.worldLoad;
+      await Promise.all([check, world]);
+    }
   };
 
   const saved = store.get(SEATS_KEY, null);
@@ -576,7 +588,9 @@ function newGameScreen(container) {
     worldError: "",
     problems: [],
     estimate: null,
-    checking: true,
+    checked: false, // true once the server has looked at the settings
+    check: undefined, // the newest check, still running or done
+    worldLoad: undefined, // the newest world, still on its way or there
     creating: false,
     mapProbe: null,
     search: "",
@@ -606,7 +620,7 @@ function newGameScreen(container) {
   const estimateBox = el("p", { class: "s-estimate", role: "status", "aria-live": "polite" },
     "Working out how long this game takes…");
   const missingBox = el("p", { class: "s-problems", role: "status" });
-  const startButton = el("button", { type: "button", class: "primary s-start", onclick: () => startGame() }, "Start");
+  const startButton = el("button", { type: "button", class: "primary s-start", disabled: true, onclick: () => startGame() }, "Start");
   const showProblem = el("button", { type: "button", class: "quiet s-show-problem", hidden: true, onclick: () => goToProblem() }, "Show it");
   bar.appendChild(el("div", { class: "s-bar-text" }, estimateBox, el("div", { class: "s-missing" }, missingBox, showProblem)));
   bar.appendChild(startButton);
@@ -1242,7 +1256,12 @@ function newGameScreen(container) {
       "The map drawing is not ready on this server yet. The world code below still works."));
   }
 
-  async function refreshWorld(code) {
+  function refreshWorld(code) {
+    state.worldLoad = loadWorld(code);
+    return state.worldLoad;
+  }
+
+  async function loadWorld(code) {
     const gen = ++worldGen;
     try {
       const data = state.ownMap
@@ -1504,17 +1523,26 @@ function newGameScreen(container) {
     });
   }
 
-  async function refreshChecks() {
-    state.checking = true;
+  function refreshChecks() {
+    const mine = askServer(() => state.check === mine);
+    state.check = mine;
+    return mine;
+  }
+
+  async function askServer(isNewest) {
+    let problems = [];
+    let estimate = null;
     try {
       const data = await api.checkSettings({ preset: state.preset, changes: checkChanges() }, seatPayload());
-      state.problems = Array.isArray(data.problems) ? data.problems : [];
-      state.estimate = data.estimate || null;
+      problems = Array.isArray(data.problems) ? data.problems : [];
+      estimate = data.estimate || null;
     } catch (error) {
-      state.problems = [error.message];
-      state.estimate = null;
+      problems = [error.message];
     }
-    state.checking = false;
+    if (!isNewest()) return; // the settings have changed since
+    state.problems = problems;
+    state.estimate = estimate;
+    state.checked = true;
     renderProblems();
     renderCloud();
     renderEstimate();
@@ -1677,7 +1705,7 @@ function newGameScreen(container) {
     if (missing.length) {
       missingBox.textContent = `Before starting: ${missing.join(" ")}`;
     }
-    startButton.disabled = missing.length > 0 || state.checking || state.creating;
+    startButton.disabled = missing.length > 0 || !state.checked || state.creating; // not while checking: the click would get lost
     startButton.textContent = state.creating ? "Starting…" : "Start";
   }
 
@@ -1703,6 +1731,13 @@ function newGameScreen(container) {
     if (state.creating) return;
     state.creating = true;
     renderStart();
+    await settled(); // something changed just before the click: the server looks at it first
+    if (missingThings().length) {
+      state.creating = false;
+      renderStart();
+      goToProblem();
+      return;
+    }
     try {
       const openIndices = [];
       state.seats.forEach((seat, i) => {
@@ -1857,7 +1892,7 @@ function newGameScreen(container) {
   return {
     destroy() {
       store.set("pactbreaker.map", null);
-      for (const timer of timers.values()) clearTimeout(timer);
+      for (const { timer } of timers.values()) clearTimeout(timer);
       timers.clear();
       bar.remove();
     },

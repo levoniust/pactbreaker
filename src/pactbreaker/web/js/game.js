@@ -530,6 +530,12 @@ export function show(container, params) {
     return average > 0 && average < 0.5 ? "almost none" : `about ${Math.round(average)}`;
   }
 
+  /** "Oak", "Oak or Elm", "Oak, Elm or Ash": the lands this one can attack. */
+  function targetNames(from) {
+    const names = attackTargets(from).map(landName);
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] || "nobody";
+  }
+
   /** One sentence for whoever places armies: what stands next to this land. */
   function nextDoor(territoryId) {
     const others = attackTargets(territoryId);
@@ -1229,7 +1235,7 @@ export function show(container, params) {
     let text = CLICK + " the enemy land you want, or first one of your own. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
-      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. ${CLICK} a bright neighbour to attack it: its percentage is your chance to win.`;
+      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight and can attack ${targetNames(attackFrom)}. ${CLICK} the one you want: its percentage is your chance to win.`;
     }
     if (attackFrom !== null && attackTo !== null) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
@@ -1512,7 +1518,7 @@ export function show(container, params) {
       if (action.type === "attack") {
         const conquered = [...returned].reverse().find((entry) => entry?.type === "conquered");
         const won = conquered && isInt(conquered.data?.to) && ownerOf(conquered.data.to) === mySeat() && freeOf(conquered.data.to) >= 1
-          ? conquered.data.to : null;
+          && attackTargets(conquered.data.to).length ? conquered.data.to : null; // go on from there, if there is anybody
         attackFrom = won;
         attackTo = null;
         adviceText = outcome; // the advice before was about the fight that is over
@@ -1994,7 +2000,7 @@ export function show(container, params) {
         return null;
       }
       if (territoryId === attackFrom) return null;
-      if (owner === seat) return freeOf(territoryId) >= 1 ? `${name} is yours. Pick a neighbour to attack.` : `${name} needs at least 2 armies to attack.`;
+      if (owner === seat) return `${name} is already yours${freeOf(territoryId) >= 1 ? "" : ", and too weak to attack from"}. ${landName(attackFrom)} can attack ${targetNames(attackFrom)}.`;
       if (!neighboursOf(attackFrom).includes(territoryId)) {
         return behindMountains(attackFrom).includes(territoryId)
           ? `Mountains stand between ${landName(attackFrom)} and ${name}: no way through.` : `${name} is not next to ${landName(attackFrom)}.`;
@@ -2075,7 +2081,7 @@ export function show(container, params) {
         renderTurn();
         return;
       }
-      if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1) {
+      if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1 && attackTargets(territoryId).length) {
         attackFrom = territoryId;
         attackTo = null;
         stopWhen = 1;
