@@ -821,24 +821,18 @@ def test_slow_answer_says_so_and_recovers(web):
     _drive_until_person_phase(web, game, 0, "placement")
     page = _open_page(web, game)
 
-    def act_slow(route):
-        time.sleep(2.5)
-        route.fallback()
-
-    page.route("**/api/games/*/act", act_slow)
+    held = []  # the answer waits here until the page has been looked at
+    page.route("**/api/games/*/act", lambda route: held.append(route))
     page.locator(".pb-land.pb-pickable").first.click()
     page.wait_for_timeout(400)
     page.get_by_role("button", name="Place all").click()
     page.wait_for_timeout(300)
     page.evaluate("document.querySelector('.g-main-btn').click()")
-    page.wait_for_timeout(900)
-    # in the middle of the slow answer the page must say so in plain words
-    body = _page_body_text(page)
-    assert "Slow" in body or "working" in body.lower() or "wait" in body.lower() or "slow" in body.lower() or "still working" in body.lower(), \
-        f"the page did not say the answer is slow: {body[:300]}"
-    page.wait_for_timeout(3000)
-    status, view, _headers = web.request("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])
-    assert view["phase"] is not None
+    page.locator(".g-slow", has_text="Still working").wait_for(timeout=5000)
+    assert len(held) == 1
+    held[0].continue_()
+    page.locator(".g-slow").wait_for(state="detached", timeout=5000)
+    page.locator(".g-main-btn", has_text="Place armies").wait_for(state="detached", timeout=5000)  # it went through
 
 
 def test_live_stream_break_says_so_in_plain_words(web):

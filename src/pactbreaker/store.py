@@ -828,6 +828,8 @@ class Store:
         except Exception as exc:
             raise SaveError("bad_state", f"cannot rebuild the game: {exc}") from exc
         thoughts = []
+        if not isinstance(doc.get("thoughts"), (list, type(None))):
+            raise SaveError("bad_save", "thoughts must be a list")
         for raw in doc.get("thoughts") or []:
             try:
                 thought = _validate_thought(raw)

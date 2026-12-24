@@ -1181,7 +1181,8 @@ function newGameScreen(container) {
 
   function renderWorld() {
     clear(worldBox);
-    worldBox.appendChild(el("h2", {}, "The world"));
+    worldBox.appendChild(el("div", { class: "row s-world-head" }, el("h2", {}, "The world"),
+      state.ownMap ? null : el("button", { type: "button", class: "small", onclick: () => refreshWorld(undefined) }, "Another world")));
 
     const choice = el("select", {
       "aria-label": "Which world",
@@ -1199,7 +1200,7 @@ function newGameScreen(container) {
       choice.appendChild(el("option", { value: m.id }, `${m.name}, ${(m.lands || []).length} lands`));
     }
     choice.value = state.ownMap ? state.ownMap.id : "";
-    worldBox.appendChild(choice);
+    if (state.maps.length) worldBox.appendChild(choice); // a list with one entry is no choice
 
     const drawBox = el("div", { class: "s-world-draw", "aria-label": "A preview of the world" });
     worldBox.appendChild(drawBox);
@@ -1216,7 +1217,6 @@ function newGameScreen(container) {
       worldBox.appendChild(el("div", { class: "row s-world-code-row" },
         el("label", { class: "s-world-code-label" }, "Code"),
         codeInput,
-        el("button", { type: "button", class: "quiet small", onclick: () => refreshWorld(undefined) }, "Another world"),
       ));
     }
 

@@ -199,8 +199,8 @@ def duration(
             per_seat.append(0.0)  # people and bots: no thinking time
             continue
         try:
-            if isinstance(seconds, bool):
-                raise TypeError("a yes or no is no time")
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+                raise TypeError("not a number")
             seconds = float(seconds)
         except (TypeError, ValueError):
             raise ValueError(f"seat {i}: 'seconds' must be a number") from None
@@ -209,7 +209,10 @@ def duration(
         per_seat.append(seconds)
     if measured and "seconds" in measured:
         try:
-            seconds = float(measured["seconds"])
+            seconds = measured["seconds"]
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+                raise TypeError("not a number")
+            seconds = float(seconds)
         except (TypeError, ValueError):
             raise ValueError("measured seconds must be a number") from None
         if not math.isfinite(seconds) or seconds < 0:

@@ -138,11 +138,10 @@ class Scoreboard:
                     for i in range(len(ranking)):
                         for j in range(i + 1, len(ranking)):
                             for key_a in ranking[i]:
-                                if key_a not in ranking[j]:
-                                    stats[key_a]["wins"] += 1
-                            for key_b in ranking[j]:
-                                if key_b not in ranking[i]:
-                                    stats[key_b]["losses"] += 1
+                                for key_b in ranking[j]:
+                                    if key_a != key_b:  # every duel counts once for both; none against itself
+                                        stats[key_a]["wins"] += 1
+                                        stats[key_b]["losses"] += 1
                         for key in ranking[i]:  # every duel with another setup in the same place; none against itself
                             stats[key]["ties"] += sum(other != key for other in ranking[i])
                     entry["after"] = {key: new[key] for key in sorted(setups)}

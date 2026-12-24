@@ -1142,7 +1142,9 @@ def test_new_game_with_deleted_map_falls_back_to_random(web):
     page.evaluate("location.hash = '#/new'")
     page.get_by_role("button", name="Start").wait_for(timeout=8000)
     page.wait_for_timeout(400)
-    assert page.locator('select[aria-label="Which world"]').input_value() == ""
+    assert page.get_by_label("Which world").count() == 0  # no saved map is left, so there is nothing to choose
+    page.get_by_role("button", name="Another world").wait_for(timeout=3000)
+    page.locator(".s-world-draw svg").wait_for(timeout=5000)  # a random world is drawn
     assert_clean(web)
 
 

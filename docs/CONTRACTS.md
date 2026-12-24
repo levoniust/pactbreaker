@@ -90,6 +90,7 @@ With `fog` on the engine also stores with each event that has army numbers a `cl
 list for each land where an event names several). `views.events_for` / `own_events` remove it. A seat that may not see them
 gets `null` for the numbers, the lists of lost armies only with the lands it sees, and no `roll` at all of a fight it does
 not see (the number of rolls says how many fell); its own `roll`s have no `position`. Own event numbers stay without gaps.
+A living player who has lost a land sees the rolls of that fight, but not how many armies moved in: the land is out of sight.
 
 ## Modules
 All rule functions change `state` in place and report through `emit(type, data, visible_to)`.
