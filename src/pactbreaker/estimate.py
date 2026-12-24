@@ -199,6 +199,8 @@ def duration(
             per_seat.append(0.0)  # people and bots: no thinking time
             continue
         try:
+            if isinstance(seconds, bool):
+                raise TypeError("a yes or no is no time")
             seconds = float(seconds)
         except (TypeError, ValueError):
             raise ValueError(f"seat {i}: 'seconds' must be a number") from None

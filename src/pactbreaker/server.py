@@ -2943,7 +2943,7 @@ class GameServer(http.server.ThreadingHTTPServer):
                 if entry.get("id") == model:
                     model = str(entry.get("model") or model)
                     break
-            return setup_key(model, str(spec.get("effort") or ""), spec.get("personality"))
+            return setup_key(model, str(self._effort(spec) or ""), spec.get("personality"))
         if kind == "bot":
             return setup_key(f"bot:{spec.get('bot') or spec.get('name') or ''}", "", spec.get("personality"))
         return setup_key(str(spec.get("name") or ""), "person", spec.get("personality"))
