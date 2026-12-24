@@ -290,3 +290,5 @@
 @media (prefers-reduced-motion: reduce) {
   .c-live-note { animation: none; }
 }
+/* only the chosen kind explains itself: the next question stays in sight */
+.c-radio-label input:not(:checked) ~ .c-radio-desc { display: none; }

@@ -1180,7 +1180,8 @@ export function show(container, params) {
       el("button", { type: "button", class: "btn small", disabled: adviceBusy, onclick: suggestAttack }, "Suggest"),
       el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_attacks" }) }, "No more attacks"),
       el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_turn" }) }, "End turn"),
-      el("button", { type: "button", class: "btn primary g-main-btn", disabled: attackFrom === null || attackTo === null, onclick: doAttack }, "Attack"),
+      el("button", { type: "button", class: "btn primary g-main-btn", disabled: attackFrom === null || attackTo === null, onclick: doAttack },
+        attackFrom === null || attackTo === null ? "No target yet" : "Attack"),
     );
     turnShell(panel, heading, text, actions, details);
     if (attackFrom === null) appendWaited(panel); // the news steps aside while something is chosen
@@ -1386,6 +1387,7 @@ export function show(container, params) {
           ? conquered.data.to : null;
         attackFrom = won;
         attackTo = null;
+        adviceText = null; // the advice was about the fight that is over
         stopWhen = 1;
         oddsShown = null;
       }

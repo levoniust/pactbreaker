@@ -366,7 +366,8 @@ def test_attack_click_changes_from_and_from_again_cancels(gweb):
     _land_by_name(page, current_from).click()
     page.wait_for_timeout(250)
     assert page.locator(".g-turn-title").inner_text() == "Attack?"
-    assert not page.get_by_role("button", name="Attack", exact=True).first.is_enabled()
+    assert page.get_by_role("button", name="Attack", exact=True).count() == 0
+    assert not page.get_by_role("button", name="No target yet").is_enabled()
     assert_clean(gweb)
 
 
