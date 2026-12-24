@@ -1501,9 +1501,9 @@ export function show(container, params) {
         + (best ? ` The best is ${landName(best.from)} against ${landName(best.to)}: ${percentOf(best.chance)}.` : "")
         + " To stop attacking, press No more attacks.";
     } else {
+      if (attackFrom !== result.from) stopWhen = 1; // the number belongs to the land that attacks
       attackFrom = result.from;
       attackTo = result.to;
-      stopWhen = 1;
       oddsShown = null;
       pickReason = null;
       adviceText = result.completesRegion ? "" : // the line about the region says why
@@ -1928,7 +1928,8 @@ export function show(container, params) {
         oddsShown = null;
       }
       if (attackFrom !== null) stopWhen = Math.max(1, Math.min(stopWhen, fresh.territories[attackFrom].armies - 1));
-      if (moveFrom !== null && !(fresh?.phase === "move" && freshFree(moveFrom) >= 1)) {
+      if (moveFrom !== null && !(fresh?.phase === "move" && freshFree(moveFrom) >= 1
+          && neighboursOf(moveFrom).some((next) => joinedIn(fresh, moveFrom, next)))) { // nothing to move, or nowhere to go
         moveFrom = null;
         moveTo = null;
       }
@@ -2354,7 +2355,6 @@ export function show(container, params) {
         return;
       }
       if (territoryId !== moveTo && ownerOf(territoryId) === seat && reachableOwn(moveFrom).includes(territoryId)) {
-        if (moveTo === null) moveArmies = freeOf(moveFrom); // only another target: the number stays
         moveTo = territoryId;
         pickReason = null;
         renderTurn();

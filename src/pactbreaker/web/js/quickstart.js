@@ -115,7 +115,7 @@ export function quickStart({ onPlay, onAll }) {
     for (const w of WHO) whoRow.appendChild(choice(w.title, w.sub, plan.who === w.id, () => change({ who: w.id })));
     clear(countBox);
     if (plan.who === "computer") {
-      countBox.appendChild(numbers("How many opponents?", "opponent", 1, 5, plan.computers, (n) => change({ computers: n, watched: Math.max(2, n) })));
+      countBox.appendChild(numbers("How many opponents?", "opponent", 1, 5, plan.computers, (n) => change({ computers: n })));
     } else if (plan.who === "friends") {
       countBox.appendChild(numbers("How many friends?", "friend", 1, 5, plan.friends, (n) => change({ friends: n })));
       if (plan.friends < 5) countBox.appendChild(numbers("And computers?", "computer", 0, 5 - plan.friends, plan.extra, (n) => change({ extra: n })));
@@ -148,7 +148,7 @@ export function quickStart({ onPlay, onAll }) {
     nameInput.disabled = true;
     draw();
     try {
-      await onPlay({ ...plan, name }, (text) => { status.textContent = text; });
+      await onPlay({ ...plan, name }, (text) => { status.textContent = text; }, () => box.isConnected);
     } finally {
       busy = false;
       nameInput.disabled = false;

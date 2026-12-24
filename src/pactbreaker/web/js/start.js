@@ -413,6 +413,7 @@ function savedSeats() {
     && (seat.name === undefined || seat.name === null || typeof seat.name === "string"));
   for (const seat of good) {
     if (seat.kind === "bot" && !Object.hasOwn(BOT_WAYS, seat.bot ?? "")) seat.bot = "greedy";
+    if (typeof seat.personName !== "string") delete seat.personName;
     if (seat.kind === "llm" && typeof seat.model_id !== "string") seat.model_id = "";
   }
   return good.length >= 2 ? good.slice(0, 6) : null;
@@ -440,8 +441,7 @@ function planSeats(plan) {
   return seats;
 }
 
-async function playNow(plan, say) {
-  const page = location.hash;
+async function playNow(plan, say, here) {
   try {
     const seats = planSeats(plan);
     const free = seats.filter((seat) => seat.kind === "bot");
@@ -461,24 +461,24 @@ async function playNow(plan, say) {
     });
     const mine = seats[0].kind === "me";
     tokens.save(created.id, { seat: mine ? 0 : null, token: mine ? created.seat_tokens["0"] : null, host: created.host_token });
-    if (seats.some((seat) => seat.open) && location.hash === page) await roomDialog(created);
-    await enterGame(created.id, seats, page);
+    if (seats.some((seat) => seat.open) && here()) await roomDialog(created);
+    await enterGame(created.id, seats, here);
   } catch (error) {
     toast(error.message, "error");
   }
 }
 
 /** Who has gone to another page meanwhile stays there; the new game waits on the start menu. */
-function goneFrom(page) {
-  if (location.hash === page) return false;
+function goneFrom(here) {
+  if (here()) return false;
   toast("Your new game is ready. It waits on the start menu.", "good");
   return true;
 }
 
 /** Off to the game; one that only simple bots play is over at once and shown move by move. */
-async function enterGame(id, seats, page) {
+async function enterGame(id, seats, here) {
   const over = seats.every((seat) => seat.kind === "bot") && await playedOut(id);
-  if (goneFrom(page)) return;
+  if (goneFrom(here)) return;
   if (over) {
     store.set("pactbreaker.replay.play", id);
     location.hash = `#/replay/${id}`;
@@ -821,6 +821,7 @@ function newGameScreen(container) {
       effort: seat.effort,
       personality: seat.personality,
       personalityText: seat.personalityText,
+      personName: seat.personName,
       more: seat.more,
     })));
   }
@@ -1098,10 +1099,7 @@ function newGameScreen(container) {
         type: "button",
         class: "quiet small",
         onclick: () => {
-          if (state.seats.length >= playerCap()) return;
-          const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
-          state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });
-          syncPlayers(state.seats.length);
+          if (state.seats.length < playerCap()) syncPlayers(state.seats.length + 1); // a seat taken away before comes back
         },
         disabled: state.seats.length >= playerCap(),
       }, "Add a seat"),
@@ -1872,7 +1870,7 @@ function newGameScreen(container) {
 
   async function startGame() {
     if (state.creating) return;
-    const page = location.hash;
+    const here = () => root.isConnected; // the same page, not only the same address
     state.creating = true;
     renderStart();
     await lookAtModels();
@@ -1925,8 +1923,8 @@ function newGameScreen(container) {
       state.creating = false;
       draft = null;
       left = true;
-      if (openIndices.length && location.hash === page) await roomDialog(created);
-      await enterGame(created.id, seats, page);
+      if (openIndices.length && here()) await roomDialog(created);
+      await enterGame(created.id, seats, here);
     } catch (error) {
       state.creating = false;
       toast(error.message, "error");
