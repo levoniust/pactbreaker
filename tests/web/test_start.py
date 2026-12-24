@@ -337,6 +337,7 @@ def test_new_game_basics_and_problems(web):
     expect_problem.wait_for(timeout=8000)
     assert "12" in expect_problem.inner_text()
     assert page.get_by_role("button", name="Start").is_disabled()
+    assert "does not fit yet" in page.locator(".s-problems").inner_text()
 
     # presets and back to default: Quick, then territories back, then everything back
     page.get_by_role("button", name="Quick", exact=True).click()

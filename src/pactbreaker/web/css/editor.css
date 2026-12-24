@@ -10,8 +10,14 @@
 
 .ed-head {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.ed-startlabel {
+  margin: 12px 0 6px;
+  font-weight: 600;
 }
 
 .ed-title {
@@ -20,6 +26,8 @@
 }
 
 .ed-headrow {
+  display: flex;
+  flex: 1 1 260px;
   gap: 10px;
   align-items: center;
   flex-wrap: wrap;
@@ -42,6 +50,7 @@
 }
 
 .ed-actions {
+  display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }

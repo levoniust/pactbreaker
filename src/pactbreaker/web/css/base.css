@@ -356,8 +356,10 @@ dialog .dialog-actions {
 
 #toasts {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
+  left: 50%;
+  top: 12px; /* at the top: the buttons that matter are at the bottom */
+  transform: translateX(-50%);
+  width: max-content;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -380,7 +382,6 @@ dialog .dialog-actions {
 
 @media (max-width: 390px) {
   #app { padding: 16px; }
-  #toasts { left: 16px; right: 16px; max-width: none; }
   button, .btn { padding: 10px 14px; }
 }
 

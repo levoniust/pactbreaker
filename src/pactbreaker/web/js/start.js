@@ -475,7 +475,7 @@ function newGameScreen(container) {
     preset: "standard",
     changes: {},
     seats: Array.isArray(saved) && saved.length ? saved : [
-      { kind: "me", name: String(store.get(NAME_KEY, "") || "") },
+      { kind: "me", name: String(store.get(NAME_KEY, "") || TABLE_NAMES[0]) },
       { kind: "bot", bot: "greedy", name: "Ben" },
       { kind: "bot", bot: "opportunist", name: "Cleo" },
       { kind: "bot", bot: "defender", name: "Dan" },
@@ -762,7 +762,7 @@ function newGameScreen(container) {
     playersSelect.value = String(Math.min(effective("players"), playerCap()));
     topBox.appendChild(el("div", { class: "stack stack--tight" },
       el("label", {}, "Players"), playersSelect, problemSpan("players"),
-      state.ownMap ? el("p", { class: "s-help" }, `This map has ${(state.ownMap.lands || []).length} lands, so at most ${playerCap()} players.`) : null));
+      state.ownMap ? el("p", { class: "s-help" }, `This map has ${(state.ownMap.lands || []).length} lands, so at most ${Math.min(6, playerCap())} players.`) : null));
 
     const winSelect = el("select", {
       "aria-label": "The way to win",
@@ -1417,6 +1417,8 @@ function newGameScreen(container) {
 
   function missingThings() {
     const missing = [...(state.unmatched || [])];
+    const marked = state.problems.length - missing.length; // shown at their settings: the server would refuse them
+    if (marked > 0) missing.push(marked === 1 ? "One setting does not fit yet; it is marked." : `${marked} settings do not fit yet; they are marked.`);
     state.seats.forEach((seat, i) => {
       if ((seat.kind === "me" || seat.kind === "friend") && !String(seat.name || "").trim()) {
         missing.push(`Seat ${i + 1} needs a name.`);

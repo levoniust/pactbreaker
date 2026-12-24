@@ -602,9 +602,9 @@ function checkMapClient(data) {
   const sea = Array.isArray(data.sea) ? data.sea : [];
   const nameOk = (name) => typeof name === "string" && name.trim().length > 0 && name.length <= MAX_NAME;
   if (!nameOk(data.name)) say("The map needs a name of up to 30 characters.");
-  if (lands.length < MIN_LANDS) say(`Draw at least ${MIN_LANDS} lands -- you have ${lands.length}.`);
-  if (lands.length > MAX_LANDS) say(`At most ${MAX_LANDS} lands -- you have ${lands.length}.`);
-  if (regions.length < 1) say("The map needs at least one region -- paint a land first.");
+  if (lands.length < MIN_LANDS) say(`Draw at least ${MIN_LANDS} lands: you have ${lands.length}.`);
+  if (lands.length > MAX_LANDS) say(`At most ${MAX_LANDS} lands: you have ${lands.length}.`);
+  if (regions.length < 1) say("The map needs at least one region: paint a land first.");
 
   const polys = [];
   const nameSeen = new Map();
@@ -623,7 +623,7 @@ function checkMapClient(data) {
       const points = dedupePoints(poly);
       if (points.length < 3) say(`${label} is too small.`, [i]);
       else if (Math.abs(signedArea(points)) < MIN_AREA) say(`${label} is too small.`, [i]);
-      else if (!isSimple(points)) say(`${label} crosses itself -- paint it more openly.`, [i]);
+      else if (!isSimple(points)) say(`${label} crosses itself: paint it more openly.`, [i]);
     }
     polys.push(poly);
   });
@@ -638,7 +638,7 @@ function checkMapClient(data) {
   regions.forEach((region, j) => {
     const label = `Region '${typeof region.name === "string" ? region.name : j + 1}'`;
     if (!nameOk(region.name)) say(`${label} needs a name of up to ${MAX_NAME} characters.`);
-    if (!members.has(j)) say(`${label} has no lands -- it will be left out.`, []);
+    if (!members.has(j)) say(`${label} has no lands: it will be left out.`, []);
   });
 
   sea.forEach((route, k) => {
@@ -680,7 +680,7 @@ function checkMapClient(data) {
       if (adjacency.get(i).size === 0) isolated.push(i);
     }
     for (const i of isolated) {
-      say(`Land '${lands[i].name}' has no neighbour -- paint it next to another land or add a sea route.`, [i]);
+      say(`Land '${lands[i].name}' has no neighbour: paint it next to another land or add a sea route.`, [i]);
     }
     if (lands.length) {
       const seen = new Set([0]);
@@ -693,7 +693,7 @@ function checkMapClient(data) {
       if (seen.size < lands.length) {
         const apart = [];
         for (let i = 0; i < lands.length; i++) if (!seen.has(i)) apart.push(i);
-        say(`Some lands are not connected to the rest -- paint them together or add a sea route.`, apart);
+        say(`Some lands are not connected to the rest: paint them together or add a sea route.`, apart);
       }
     }
   }
@@ -779,7 +779,7 @@ export function show(container, params) {
   const savedBox = el("section", { class: "ed-saved panel", "aria-label": "Saved maps" });
   const startBox = el("section", { class: "ed-start panel", "aria-label": "Start a new drawing" });
   const nameInput = el("input", {
-    type: "text", value: st.mapName, maxlength: MAX_NAME, "aria-label": "Name of the map", class: "ed-mapname",
+    type: "text", value: st.mapName, maxlength: MAX_NAME, class: "ed-mapname",
   });
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -804,16 +804,17 @@ export function show(container, params) {
   canvas.appendChild(svg);
 
   const root = el("main", { class: "ed-root" },
-    el("header", { class: "ed-head panel" },
+    el("header", { class: "ed-head" },
+      el("a", { class: "btn small", href: "#/" }, "Back"),
       el("h1", { class: "ed-title" }, mapId ? "Change your map" : "Draw your map"),
-      el("div", { class: "ed-headrow row" },
+      el("div", { class: "ed-headrow" },
         el("label", { class: "ed-namelabel", for: "ed-mapname-input" }, "Map name"),
         nameInput,
       ),
-      el("div", { class: "ed-actions row" },
+      el("div", { class: "ed-actions" },
         el("button", { type: "button", class: "btn", onclick: () => tryIt() }, "Try it"),
-        el("button", { type: "button", class: "btn primary", onclick: () => saveMap() }, "Save"),
-        el("button", { type: "button", class: "btn", onclick: () => playOnThisMap() }, "Play on this map"),
+        el("button", { type: "button", class: "btn", onclick: () => saveMap() }, "Save"),
+        el("button", { type: "button", class: "btn primary", onclick: () => playOnThisMap() }, "Play on this map"),
       ),
     ),
     el("div", { class: "ed-body" },
@@ -868,7 +869,9 @@ export function show(container, params) {
   function renderRegions() {
     clear(regionRow);
     regionRow.hidden = st.tool !== "region" && st.tool !== "paint";
-    for (let i = 0; i < MAX_REGIONS; i++) {
+    // the regions there are, and one more to begin: a row of six empty ones says nothing to a newcomer
+    const shown = Math.min(MAX_REGIONS, Math.max(st.regions.length + 1, st.regionChoice + 1));
+    for (let i = 0; i < shown; i++) {
       const exists = i < st.regions.length;
       const chip = el("button", {
         type: "button",
@@ -885,7 +888,7 @@ export function show(container, params) {
       circle.setAttribute("cx", "8"); circle.setAttribute("cy", "8"); circle.setAttribute("r", "6");
       circle.style.fill = `var(--region-${i % 6})`;
       dot.appendChild(circle);
-      chip.append(dot, el("span", {}, exists ? st.regions[i].name : `+${i + 1}`));
+      chip.append(dot, el("span", {}, exists ? st.regions[i].name : "New region"));
       regionRow.appendChild(chip);
     }
   }
@@ -1363,12 +1366,12 @@ export function show(container, params) {
     setStatus("An empty sea. Drag to paint your first land.");
   }
 
-  async function startRandomWorld() {
+  async function startRandomWorld(size) {
     setStatus("Making a random world...");
     try {
       const settings = await api.settings();
       const preset = settings && settings.presets && settings.presets.quick ? settings.presets.quick : {};
-      const result = await api.world(preset);
+      const result = await api.world({ ...preset, ...size });
       const world = result && result.world;
       if (!world || !Array.isArray(world.territories) || !world.territories.length) {
         toast("The server sent no world. Try again.", "error");
@@ -1397,7 +1400,7 @@ export function show(container, params) {
       nameInput.value = st.mapName;
       renderTools();
       commit();
-      toast("A random world is ready -- change it however you like.", "good");
+      toast("A random world is ready. Change it however you like.", "good");
       setStatus("Drag to change the world, or start over.");
     } catch (error) {
       toast(error && error.message ? error.message : "The random world did not arrive.", "error");
@@ -1410,7 +1413,12 @@ export function show(container, params) {
     startBox.appendChild(el("h2", {}, "Start from"));
     startBox.appendChild(el("div", { class: "row" },
       el("button", { type: "button", class: "btn", onclick: () => startEmpty() }, "Empty sea"),
-      el("button", { type: "button", class: "btn", onclick: () => startRandomWorld() }, "Random world"),
+    ));
+    startBox.appendChild(el("p", { class: "ed-startlabel" }, "Random world"));
+    startBox.appendChild(el("div", { class: "row", role: "group", "aria-label": "Random world" },
+      ...[["Small", { players: 3, territories: 12, regions: 3 }], ["Medium", { players: 4, territories: 24, regions: 5 }],
+        ["Large", { players: 6, territories: 40, regions: 6 }]].map(([label, size]) => el("button",
+        { type: "button", class: "btn small", "aria-label": `${label} random world, ${size.territories} lands`, onclick: () => startRandomWorld(size) }, label)),
     ));
     startBox.appendChild(el("p", { class: "ed-dim" }, "A random world is a starting point: paint over it, erase it, keep it."));
   }
