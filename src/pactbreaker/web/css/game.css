@@ -565,14 +565,17 @@
     display: none;
   }
 
-  .g-root[data-phone-tab="chat"] .g-players {
+  .g-root[data-phone-tab="chat"] .g-players,
+  .g-root[data-phone-tab="chat"] .g-mapwrap,
+  .g-root[data-phone-tab="chat"] .g-turn {
     display: none;
   }
 
   .g-root[data-phone-tab="chat"] .g-chatwrap {
     display: flex;
     max-height: none;
-    height: 50dvh;
+    height: calc(100dvh - 144px); /* like a messenger: the talk fills the screen, the writing box is at its foot */
+    min-height: 320px;
   }
 
   .g-turn {
@@ -701,3 +704,5 @@
 }
 .g-turn-sentence, .g-turn-title { overflow-wrap: anywhere; }
 .g-slow { margin: 4px 0 0; color: var(--dim); font-size: 0.85rem; }
+.g-tab[aria-selected="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+.g-tab[aria-selected="false"] { color: var(--dim); }

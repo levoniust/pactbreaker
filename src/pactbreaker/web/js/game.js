@@ -170,6 +170,7 @@ export function show(container, params) {
   let moveTo = null;
   let moveArmies = 1;
   let adviceText = null;
+  let adviceStage = null;
   let adviceBusy = false;
   let pickReason = null;
   const badgeOddsCache = new Map();
@@ -358,18 +359,25 @@ export function show(container, params) {
     el("a", { class: "btn small", href: "#/rules" }, "Help"),
     el("button", { type: "button", class: "btn small", onclick: () => { location.hash = "#/"; } }, "Leave"));
 
-  const playersTab = el("button", { type: "button", class: "g-tab", "aria-selected": "true" }, "Players");
+  const playersTab = el("button", { type: "button", class: "g-tab", "aria-selected": "true" }, "Map");
   const chatTab = el("button", { type: "button", class: "g-tab", "aria-selected": "false" }, "Chat");
   const chatBadge = el("span", { class: "g-badge", hidden: true }, "");
   chatTab.appendChild(chatBadge);
   function setPhoneTab(which) {
     root.dataset.phoneTab = which;
+    renderMapTab();
+    if (matchMedia("(max-width: 640px)").matches) scrollTo(0, 0); // each side starts at its top
     playersTab.setAttribute("aria-selected", String(which === "players"));
     chatTab.setAttribute("aria-selected", String(which === "chat"));
     if (which === "chat") {
       unread = 0;
       updateBadge();
     }
+  }
+  /** While I write, the other side says when the game waits for me there. */
+  function renderMapTab() {
+    const word = root.dataset.phoneTab === "chat" && view && isMyTurn() && !onlyWaiting() ? "Map: your turn" : "Map";
+    if (playersTab.textContent !== word) playersTab.textContent = word;
   }
   playersTab.addEventListener("click", () => setPhoneTab("players"));
   chatTab.addEventListener("click", () => setPhoneTab("chat"));
@@ -972,7 +980,10 @@ export function show(container, params) {
     turnEl.classList.toggle("g-turn-urgent", urgent);
     turnEl.classList.toggle("g-turn--over", Boolean(view?.phase === "over"));
     turnEl.classList.toggle("g-turn--waited", Boolean(view) && isMyTurn() && waitedLines().length > 0);
-    if (view && !isMyTurn()) { pickReason = null; adviceText = null; }
+    renderMapTab();
+    const stage = `${view?.turn_no}:${view?.phase}`;
+    if (view && (!isMyTurn() || stage !== adviceStage)) { pickReason = null; adviceText = null; } // it was about the stage before
+    adviceStage = stage;
     chatWrap.classList.toggle("g-chat-attention", urgent);
     updateTitle();
     // a button must not vanish under the pointer when nothing has changed
@@ -1064,7 +1075,8 @@ export function show(container, params) {
       ? "All placed. Use Place armies to carry on."
       : placeSelected !== null && isInt(placeSelected)
         ? `${landName(placeSelected)} is chosen: each click on a land adds 1 army, or put the rest here.`
-        : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.";
+        : matchMedia("(pointer: coarse)").matches ? "Each tap on one of your lands adds 1 army. Press and hold adds 5."
+          : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.";
     const details = (pickReason || adviceText) ? el("div", { class: "g-turn-details" },
       ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : [])) : null;

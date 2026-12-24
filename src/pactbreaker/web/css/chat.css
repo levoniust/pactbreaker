@@ -276,7 +276,7 @@
 .c-deposit-side { display: flex; flex-direction: column; gap: 8px; }
 
 @media (max-width: 700px) {
-  .c-chat { height: 92dvh; min-height: 340px; }
+  .c-chat { height: 100%; min-height: 0; }
   .c-offer-grid { grid-template-columns: minmax(0, 1fr); }
   .c-composer { max-height: 62%; }
   .c-btn-row button { flex: 1 1 120px; }
