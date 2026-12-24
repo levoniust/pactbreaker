@@ -187,6 +187,8 @@ export function show(container, params) {
   let attackFrom = null;
   let attackTo = null;
   let stopWhen = 1;
+  let tapGuard = 0; // timer: after a fight that ended by itself the new buttons wait a moment
+  let fightPressed = false; // the last fight was ended by a click, so no tap is under way
   let offered = false; // I have sent an offer of my own in this game
   let moveIn = null; // how many go into a land that was taken: "all" or "few"; stays as chosen; null: moveInNow() decides
   let targetPickedAt = 0;
@@ -1100,8 +1102,11 @@ export function show(container, params) {
     panel.append(top);
     if (details) panel.append(details);
     // on a phone the chance has to be seen before the button, and nothing below may be missed
-    const odds = details?.querySelector(".g-odds");
-    if (odds?.textContent && matchMedia(PHONE).matches) top.querySelector(".g-turn-left").append(odds);
+    if (!details || !matchMedia(PHONE).matches) return;
+    const left = top.querySelector(".g-turn-left");
+    const odds = details.querySelector(".g-odds");
+    if (odds?.textContent) left.append(odds);
+    left.append(...details.querySelectorAll(".g-advice, .g-pick-reason"));
   }
 
   function nextSeatAfter(seat) {
@@ -1605,6 +1610,7 @@ export function show(container, params) {
   async function sendAction(action) {
     if (busy || !view || isWatcherNow()) return;
     busy = true;
+    clearTimeout(tapGuard);
     turnEl.inert = true; // no second click while the server works on the first
     const slowNote = el("p", { class: "g-slow", role: "status" }, "Still working: the server is slow to answer.");
     const slowTimer = setTimeout(() => turnEl.append(slowNote), 600);
@@ -1651,7 +1657,9 @@ export function show(container, params) {
       slowNote.remove();
       busy = false;
       holdLive = false;
-      turnEl.inert = false;
+      // a tap meant for the dice must not land on "No more attacks", which has just taken their place
+      if (outcome && !fightPressed) tapGuard = setTimeout(() => { turnEl.inert = false; }, 450);
+      else turnEl.inert = false;
       if (!destroyed && queue.length) void processQueue();
     }
   }
@@ -1711,6 +1719,8 @@ export function show(container, params) {
       const text = `${taken ? `You took ${landName(to)}.` : `${landName(to)} holds.`} You lost ${mine || "nothing"}, they lost ${theirs || "nothing"}.${
         taken && isInt(went) ? ` ${went} ${went === 1 ? "army" : "armies"} moved in, ${armiesOf(from)} stayed in ${landName(from)}.` : ""}`;
       await shown.finish(text, taken, diceValue === "fast" ? 350 : 1400);
+      fightPressed = shown.skipped;
+      if (!fightPressed) turnEl.inert = true; // sendAction opens it again
       return text;
     } finally {
       closeFight(shown);

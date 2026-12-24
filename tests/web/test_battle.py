@@ -492,3 +492,37 @@ def test_a_first_pact_is_one_click_away(gweb, pacts):
     page.get_by_role("button", name="Send offer").click()
     page.locator(".g-pact-hint").wait_for(state="detached", timeout=6000)  # it is known now
     assert_clean(gweb)
+
+
+def test_a_tap_meant_for_the_dice_does_not_end_the_attacks(gweb):
+    page, game, _, _ = ready_to_attack(gweb, {"width": 390, "height": 800})
+    page.evaluate("""() => {
+      window.moments = [];
+      const turn = document.querySelector('.g-turn');
+      let fought = false;
+      const look = () => {
+        const fight = Boolean(turn.querySelector('.b-fight'));
+        fought = fought || fight;
+        if (fought && !fight && turn.querySelector('.g-turn-actions')) window.moments.push([performance.now(), turn.inert]);
+        requestAnimationFrame(look);
+      };
+      look();
+    }""")
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.wait_for_function("() => window.moments.some(([, inert]) => !inert)", timeout=15000)
+    moments = page.evaluate("window.moments")
+    free = next(at for at, inert in moments if not inert)
+    assert moments[0][1] and 300 < free - moments[0][0] < 3000, (moments[0], free)
+    assert view_of(gweb, game)["phase"] in ("attack", "over")
+    assert_clean(gweb)
+
+
+def test_a_suggestion_is_above_the_buttons_on_a_phone(gweb):
+    page, *_ = set_board(gweb, 2)  # one army is free against one: 42 %, so there is no good attack
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.get_by_role("button", name="Suggest", exact=True).click()
+    advice = page.locator(".g-advice", has_text="No good attack")
+    advice.wait_for(timeout=5000)
+    box, button = advice.bounding_box(), page.locator(".g-main-btn").bounding_box()
+    assert box["y"] + box["height"] <= button["y"] and button["y"] + button["height"] < 800, (box, button)
+    assert_clean(gweb)
