@@ -157,15 +157,19 @@ def test_a_model_keeps_its_diary_after_a_restart_but_a_new_player_does_not_get_i
     with PretendLLM(delay=0) as pretend:
         config = _config(win_mode="round_limit", round_limit=4)
         config["seats"][0] = {"name": "Ann", "label": "Model A", "url": pretend.url, "model": "good", "effort": "low"}
-        first = watch.Show(config, tmp_path)
-        first.runner.start()
-        deadline = time.time() + 20
-        while first.game.state.round < 3 and time.time() < deadline:
-            time.sleep(0.005)
-        first.runner.stop()
+        for again in range(5):  # now and then somebody has won before round 3: then another game
+            folder = tmp_path / str(again)
+            first = watch.Show(config, folder)
+            first.runner.start()
+            deadline = time.time() + 20
+            while first.game.state.round < 3 and first.game.state.winner is None and time.time() < deadline:
+                time.sleep(0.005)
+            first.runner.stop()
+            if first.game.state.round >= 3 or first.game.state.winner is None:
+                break
         assert first.game.state.round >= 3
         noted = list(first.runner._llm[0].diary)
-        second = watch.Show(config, tmp_path, resume=True)
+        second = watch.Show(config, folder, resume=True)
         saved = second.runner._saved_diary(0)
         assert saved and noted[: len(saved)] == saved and len(noted) - len(saved) <= 1  # an answer that came after stop()
         noted = saved
@@ -175,7 +179,7 @@ def test_a_model_keeps_its_diary_after_a_restart_but_a_new_player_does_not_get_i
         if second.runner.stats[0]["questions"] > asked:  # else Ann was knocked out before her next turn
             assert second.runner._llm[0].diary[: len(noted)] == noted and len(second.runner._llm[0].diary) > len(noted)
         second.runner.replace(0, {"kind": "bot", "bot": "greedy"})
-        third = watch.Show(config, tmp_path, resume=True)
+        third = watch.Show(config, folder, resume=True)
         assert third.runner._saved_diary(0) == []
 
 

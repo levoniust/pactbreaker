@@ -187,7 +187,7 @@ export function show(container, params) {
   let attackFrom = null;
   let attackTo = null;
   let stopWhen = 1;
-  let moveIn = "all"; // how many go into a land that was taken: "all" or "few"; stays as chosen
+  let moveIn = null; // how many go into a land that was taken: "all" or "few"; stays as chosen; null: moveInNow() decides
   let targetPickedAt = 0;
   let oddsCache = new Map();
   let oddsShown = null;
@@ -587,6 +587,13 @@ export function show(container, params) {
   function attackSources() {
     const seat = mySeat();
     return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasEnemyNeighbour(entry));
+  }
+
+  /** After a win all move in, unless they would stand idle there while the land they come from still has an enemy beside it. */
+  function moveInNow(from = attackFrom, to = attackTo) {
+    if (moveIn) return moveIn;
+    const enemies = (land, except) => neighboursOf(land).some((next) => next !== except && ownerOf(next) !== mySeat());
+    return !enemies(to, from) && enemies(from, to) ? "few" : "all";
   }
 
   function moveSources() {
@@ -1301,6 +1308,13 @@ export function show(container, params) {
         : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
       text += ` Press Attack, or ${CLICK.toLowerCase()} the land again.`;
     }
+    if (attackFrom !== null && attackTo !== null && !moveIn && moveInNow() === "few") {
+      text += ` After a win most of your armies stay: no other enemy is next to ${landName(attackTo)}.`;
+    }
+    if (attackFrom === null && !attackSources().length) {
+      heading = "No attack possible";
+      text = "None of your lands next to an enemy has an army free to attack. With “No more attacks” you can still move armies.";
+    }
     const stopControl = el("div", { class: "g-stop", title: "The attack stops before the land drops below this many armies." },
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen <= 1,
         onclick: () => { stopWhen -= 1; renderTurn(); } }, "−"),
@@ -1310,7 +1324,7 @@ export function show(container, params) {
     const moveInControl = el("select", { class: "g-move-in", "aria-label": "After a win", onchange: (event) => { moveIn = event.target.value; } },
       el("option", { value: "all" }, "After a win: all move in"),
       el("option", { value: "few" }, "After a win: few move in, most stay"));
-    moveInControl.value = moveIn;
+    moveInControl.value = attackFrom !== null && attackTo !== null ? moveInNow() : moveIn || "all";
     const oddsLine = el("p", { class: "g-odds", "aria-live": "polite" },
       attackFrom !== null && attackTo !== null ? (oddsShown || "Chance: working out...") : "");
     const details = el("div", { class: "g-turn-details" }, ...(attackFrom !== null && attackTo !== null ? [stopControl, moveInControl, oddsLine] : []),
@@ -1427,10 +1441,11 @@ export function show(container, params) {
         `${landName(from)} attacks ${landName(to)}. ${cost} Attack anyway?`, "Attack anyway", "Not this attack");
       if (!ok) return;
     }
+    const few = moveInNow(from, to) === "few";
     attackFrom = null;
     attackTo = null;
     // the server raises 1 to what the rules ask for: as many as rolled the last dice
-    await sendAction({ type: "attack", from, to, stop_when_armies_left: stop, ...(moveIn === "few" ? { advance: 1 } : {}) });
+    await sendAction({ type: "attack", from, to, stop_when_armies_left: stop, ...(few ? { advance: 1 } : {}) });
   }
 
   function reachableOwn(from) {
@@ -1667,9 +1682,12 @@ export function show(container, params) {
         if (entry?.type === "roll") await showRoll(shown, entry, rollMs(rolls.length, diceValue));
         else applyEvent(entry, true);
       }
-      const taken = entries.some((entry) => entry?.type === "conquered");
+      const won = entries.find((entry) => entry?.type === "conquered");
+      const taken = Boolean(won);
+      const went = won?.data?.armies;
       const [mine, theirs] = shown.lost();
-      const text = `${taken ? `You took ${landName(to)}.` : `${landName(to)} holds.`} You lost ${mine || "nothing"}, they lost ${theirs || "nothing"}.`;
+      const text = `${taken ? `You took ${landName(to)}.` : `${landName(to)} holds.`} You lost ${mine || "nothing"}, they lost ${theirs || "nothing"}.${
+        taken && isInt(went) ? ` ${went} ${went === 1 ? "army" : "armies"} moved in, ${armiesOf(from)} stayed in ${landName(from)}.` : ""}`;
       await shown.finish(text, taken, diceValue === "fast" ? 350 : 1400);
       return text;
     } finally {
@@ -2052,6 +2070,16 @@ export function show(container, params) {
     startLive(currentNumber());
   }
 
+  /** Why none of my lands can attack this one. */
+  function outOfReach(territoryId) {
+    const name = landName(territoryId);
+    const near = ownedLands(mySeat()).filter((entry) => neighboursOf(entry).includes(territoryId));
+    if (near.length === 1) return `You cannot attack ${name} now: ${landName(near[0])} next to it has no army free. One must always stay.`;
+    if (near.length) return `You cannot attack ${name} now: your lands next to it have no army free. One must always stay in each.`;
+    return behindMountains(territoryId).some((entry) => ownerOf(entry) === mySeat())
+      ? `Mountains stand between ${name} and your lands: no way through.` : `You cannot attack ${name}: it is not next to any land of yours.`;
+  }
+
   function pickReasonFor(territoryId) {
     const seat = mySeat();
     if (seat === null || !isMyTurn() || onlyWaiting() || !view) return null;
@@ -2063,11 +2091,11 @@ export function show(container, params) {
     }
     if (view.phase === "attack") {
       if (attackFrom === null) {
-        if (owner !== seat) return notYours;
+        if (owner !== seat) return outOfReach(territoryId);
         if (freeOf(territoryId) < 1) return `${name} needs at least 2 armies to attack.`;
         if (!hasEnemyNeighbour(territoryId)) {
           return behindMountains(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat)
-            ? `Mountains stand between ${name} and the enemy: no attack from there.` : `${name} has no enemy next to it.`;
+            ? `Mountains stand between ${name} and the enemy: no attack from there.` : `${name} has no enemy next to it. You can move its armies after your attacks.`;
         }
         return null;
       }

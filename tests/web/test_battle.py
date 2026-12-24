@@ -396,3 +396,61 @@ def test_the_curve_counts_every_turn(gweb):
         landsCurve(events.slice(0, 3), [0, 1], () => ({ name: 'A', mark: 'x' })) === null, landsOverTime(undefined, [0]).turns];
     }""")
     assert seen == [2, [[2, 3, 2], [1, 0, 0]], [[0, 1], [1, 2]], 3, True, 0]
+
+
+def set_board(gweb, strong):
+    """All lands are mine with one army, except two next to `source`: the target leads nowhere, `other` stays an enemy."""
+    for _ in range(12):
+        game = gweb.new_game(["person", "bot"], settings=quick_settings())
+        page = open_game(gweb, game, pace="fast")
+        page._web = gweb
+        if to_attack(page):
+            state = next(record for record in gweb.httpd.games() if record.id == game["id"]).game.state
+            near = state.world.neighbours
+            found = [(s, t, x) for s in range(len(state.owner)) for t in near(s) for x in near(s) if x != t and x not in near(t)]
+            quiet = [land for land in range(len(state.owner)) if found and not {found[0][1], found[0][2]} & {land, *near(land)}]
+            if quiet:
+                source, target, other = found[0]
+                state.owner[:] = [0] * len(state.owner)
+                state.armies[:] = [1] * len(state.armies)
+                state.owner[target] = state.owner[other] = 1
+                state.armies[source], state.armies[quiet[0]] = strong, 5
+                page.reload()
+                page.locator(".g-turn-title", has_text="ttack").wait_for(timeout=8000)
+                return page, game, source, target, quiet[0]
+        page.close()
+    raise AssertionError("no board with such lands")
+
+
+def press_land(page, land):
+    page.locator(f'.pb-land[data-id="{land}"]').focus()
+    page.keyboard.press("Enter")
+
+
+def test_armies_do_not_all_walk_into_a_dead_end(gweb):
+    page, game, source, target, _ = set_board(gweb, 12)
+    set_dice(page, "show")
+    press_land(page, source)
+    press_land(page, target)
+    page.get_by_text("After a win most of your armies stay").wait_for(timeout=4000)
+    assert page.get_by_label("After a win").input_value() == "few"
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.locator(".g-turn", has_text="moved in,").wait_for(timeout=15000)
+    lands = view_of(gweb, game)["territories"]
+    assert lands[target]["owner"] == 0 and lands[target]["armies"] <= 3 < lands[source]["armies"]
+    # the sentence about the result tells where the armies are now
+    moved = "1 army" if lands[target]["armies"] == 1 else f"{lands[target]['armies']} armies"
+    assert f"{moved} moved in, {lands[source]['armies']} stayed in " in page.locator(".g-turn").inner_text()
+    assert_clean(gweb)
+
+
+def test_the_page_says_why_a_land_cannot_be_attacked(gweb):
+    page, game, source, target, quiet = set_board(gweb, 1)
+    text = page.locator(".g-turn").inner_text()
+    assert "No attack possible" in text, text
+    press_land(page, target)
+    page.get_by_text(re.compile("^You cannot attack .* no army free")).wait_for(timeout=4000)
+    press_land(page, quiet)
+    # on some maps mountains stand between that land and an enemy: then this is the reason given
+    page.get_by_text(re.compile("has no enemy next to it. You can move its armies after your attacks|^Mountains stand between")).wait_for(timeout=4000)
+    assert_clean(gweb)
