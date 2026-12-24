@@ -187,6 +187,7 @@ export function show(container, params) {
   let attackFrom = null;
   let attackTo = null;
   let stopWhen = 1;
+  let offered = false; // I have sent an offer of my own in this game
   let moveIn = null; // how many go into a land that was taken: "all" or "few"; stays as chosen; null: moveInNow() decides
   let targetPickedAt = 0;
   let oddsCache = new Map();
@@ -714,6 +715,25 @@ export function show(container, params) {
     panel.append(section);
   }
 
+  /** Until I have had a first pact or offered one: who stands beside my lands with the most armies, and the way to a ceasefire. */
+  function appendPactHint(panel) {
+    const me = mySeat();
+    const alive = (view?.players || []).filter((player) => player.alive !== false);
+    if (!view?.settings?.pacts || alive.length < 3 || view.phase !== "reinforce") return;
+    if (offered || (view.pacts || []).some((pact) => pact.a === me || pact.b === me)) return;
+    const beside = new Map();
+    for (const land of new Set(ownedLands(me).flatMap(attackTargets))) {
+      const owner = ownerOf(land);
+      if (isInt(owner) && armiesKnown(land)) beside.set(owner, (beside.get(owner) || 0) + armiesOf(land));
+    }
+    const [top] = [...beside].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    if (!top || top[1] < 2) return;
+    const name = seatInfo(top[0]).name;
+    panel.append(el("div", { class: "g-pact-hint" },
+      el("span", {}, `${name} is your strongest neighbour: ${top[1]} armies beside your lands. A pact can keep them away for a while.`),
+      el("button", { type: "button", class: "btn small", onclick: () => { setPhoneTab("chat"); chat?.offerTo(top[0]); } }, `Offer ${name} a pact`)));
+  }
+
   function ownedLands(seat) {
     return territories().filter((entry) => entry.owner === seat).map((entry) => entry.id);
   }
@@ -1229,6 +1249,7 @@ export function show(container, params) {
         remaining > 0 ? `${remaining} still to place` : "Place armies"),
     ], details);
     previewPlacing();
+    if (!placing.size) appendPactHint(panel); // the first thing in a turn, then it steps aside
     appendWaited(panel);
     try {
       map?.select({ from: placeSelected ?? undefined, choices: new Set(ownedLands(mySeat())), badges: lostTags(), hint: null });
@@ -1597,6 +1618,7 @@ export function show(container, params) {
       if (holdLive && returned.some((entry) => entry?.type === "roll")) outcome = await playFight(returned);
       for (const entry of returned) applyEvent(entry, true); // what the fight has shown is known already
       if (destroyed) return;
+      if (action.type === "offer") offered = true;
       if (action.type === "place") {
         placing.clear();
         placeHistory = [];

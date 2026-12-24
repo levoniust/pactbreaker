@@ -793,11 +793,11 @@ export function createChat(container, options) {
   }
 
   // ----- offer panel (new offer and counter-offer) --------------------------
-  function buildOfferForm({ fixedTo = null, initialTerms = null, counterId = null, heading, onCancel = null }) {
+  function buildOfferForm({ fixedTo = null, firstTo = null, initialTerms = null, counterId = null, heading, onCancel = null }) {
     const terms0 = isObject(initialTerms) ? initialTerms : {};
     const recipients = fixedTo === null ? livingSeats(mySeat) : [fixedTo];
     const chosenTab = activeTab.startsWith("seat:") ? Number(activeTab.slice(5)) : null;
-    const firstRecipient = recipients.includes(chosenTab) ? chosenTab : recipients[0]; // the one whose talk is open
+    const firstRecipient = [firstTo, chosenTab].find((n) => recipients.includes(n)) ?? recipients[0]; // chosenTab: the one whose talk is open
     const recipientSelect = fixedTo === null
       ? selectNode("c-offer-to", "Offer to",
           recipients.map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })), firstRecipient ?? "")
@@ -995,14 +995,18 @@ export function createChat(container, options) {
     return form;
   }
 
-  function openOfferPanel() {
-    if (offerOpen || destroyed) return;
+  function openOfferPanel(firstTo = null) {
+    if (destroyed) return;
+    if (offerOpen) {
+      if (firstTo === null) return;
+      closeOfferPanel(true);
+    }
     offerOpen = true;
     clear(offerHost);
     offerHost.hidden = false;
     bodyWrap.classList.add("c-has-offer");
     root.classList.add("c-offering"); // the offer has the whole chat to itself
-    offerHost.appendChild(buildOfferForm({ heading: "Make an offer" }));
+    offerHost.appendChild(buildOfferForm({ heading: "Make an offer", firstTo }));
     const first = offerHost.querySelector("select, input");
     if (first) first.focus();
   }
@@ -1045,7 +1049,7 @@ export function createChat(container, options) {
       }
     }
     submitBtn.addEventListener("click", submit);
-    offerBtn.addEventListener("click", openOfferPanel);
+    offerBtn.addEventListener("click", () => openOfferPanel());
     text.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
     });
@@ -1550,5 +1554,5 @@ export function createChat(container, options) {
     if (followFrame) cancelAnimationFrame(followFrame);
     if (root.parentNode) root.remove();
   }
-  return { event, text, thinking, diary, setBoard, setOpen, compose, destroy };
+  return { event, text, thinking, diary, setBoard, setOpen, compose, destroy, offerTo: openOfferPanel };
 }

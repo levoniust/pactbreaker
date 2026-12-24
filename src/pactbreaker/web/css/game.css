@@ -943,3 +943,6 @@
 }
 
 .g-region { margin: 0; color: var(--accent); }
+
+/* the hint about a first pact, at the start of my turn */
+.g-pact-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }

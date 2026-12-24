@@ -454,3 +454,41 @@ def test_the_page_says_why_a_land_cannot_be_attacked(gweb):
     # on some maps mountains stand between that land and an enemy: then this is the reason given
     page.get_by_text(re.compile("has no enemy next to it. You can move its armies after your attacks|^Mountains stand between")).wait_for(timeout=4000)
     assert_clean(gweb)
+
+
+@pytest.mark.parametrize("pacts", [True, False])
+def test_a_first_pact_is_one_click_away(gweb, pacts):
+    settings = {**quick_settings(6), "players": 3, "pacts": pacts}
+    for _ in range(8):  # until nobody is knocked out before my next turn: with two players left there are no pacts
+        game = gweb.new_game(["person", "defender", "defender"], settings=settings)
+        page = open_game(gweb, game)
+        page._web = gweb
+        assert to_attack(page)
+        state = next(record for record in gweb.httpd.games() if record.id == game["id"]).game.state
+        near = state.world.neighbours
+        mine = next(land for land in range(len(state.owner)) if len(near(land)) >= 2)
+        # seat 2 has every land beside my only one; it defends
+        state.owner[:] = [1] * len(state.owner)
+        state.armies[:] = [1] * len(state.armies)
+        state.owner[mine], state.armies[mine] = 0, 40
+        for land in near(mine):
+            state.owner[land], state.armies[land] = 2, 9
+        page.reload()
+        page.get_by_role("button", name="End turn").click()
+        page.locator(".g-turn-title", has_text="New armies").wait_for(timeout=12000)
+        if all(player["alive"] for player in view_of(gweb, game)["players"]):
+            break
+        page.close()
+    else:
+        raise AssertionError("somebody was knocked out every time")
+    hint = page.locator(".g-pact-hint")
+    if not pacts:
+        assert hint.count() == 0
+        return assert_clean(gweb)
+    name = hint.get_by_role("button").inner_text(timeout=4000).removeprefix("Offer ").removesuffix(" a pact")
+    assert name == next(seat["name"] for seat in view_of(gweb, game)["seats"] if seat["seat"] == 2)
+    hint.get_by_role("button").click()
+    assert page.get_by_label("Offer to").input_value() == "2"
+    page.get_by_role("button", name="Send offer").click()
+    page.locator(".g-pact-hint").wait_for(state="detached", timeout=6000)  # it is known now
+    assert_clean(gweb)
