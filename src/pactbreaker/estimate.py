@@ -86,6 +86,8 @@ class PaceBook:
     def seconds(self, model_id: str, effort: str) -> float | None:
         """Seconds per answer at this thinking level, or None before there are enough answers."""
         with self._lock:
+            if self._saved:
+                self._data = self._read() or self._data
             asked, took = self._data.get(self._key(model_id, effort), (0.0, 0.0))
         return took / asked if asked >= PACE_MIN else None
 

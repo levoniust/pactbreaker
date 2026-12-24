@@ -174,6 +174,8 @@ class Runner:
             self._gens[seat] += 1
             self._bots.pop(seat, None)
             self._llm.pop(seat, None)
+            for key in [key for key in self._deadlines if key[0] == seat]:
+                del self._deadlines[key]  # the new player gets their own time
             self.counted = False
             self._keep_thought({"no": len(self.game.events), "seat": seat, "turn_no": self.game.state.turn_no,
                                 "kind": "replaced", "text": ""})  # the new player does not get the old diary
@@ -266,6 +268,7 @@ class Runner:
             if epoch != self._epoch or self._stopped:
                 return False
             gen = self._gens[seat]
+            self._spin_key, self._spin_tries = None, 0  # waiting for the disk is not spinning: the turn is not lost
             self._set_state("offline", seat, "the game cannot be saved, trying again")
         return self._wait_retry(seat, gen, epoch)
 

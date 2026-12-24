@@ -661,9 +661,15 @@ def test_restart_with_open_talk_then_reply_and_finish(tmp_path):
 def test_restart_in_last_round_then_finish(tmp_path):
     server, thread = start_server(tmp_path / "data")
     client = Client(server)
-    game = make_game(client, persons(2), settings=settings(2, round_limit=2))
-    gid, toks = game["id"], toks_of(game)
-    drive_to_round(client, gid, toks, 2)
+    for attempt in range(6):  # now and then somebody is knocked out in round 1 already
+        game = make_game(client, persons(2), settings=settings(2, round_limit=2))
+        gid, toks = game["id"], toks_of(game)
+        try:
+            drive_to_round(client, gid, toks, 2)
+            break
+        except AssertionError as exc:
+            if "game over before" not in str(exc) or attempt == 5:
+                raise
     stop_server(server, thread)
     server, thread = start_server(tmp_path / "data")
     try:

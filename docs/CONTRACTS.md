@@ -467,7 +467,8 @@ Variants are compared per entrant: same entrant, same seat, same world, once wit
 always be (players + 1) / 2. Below 10 pairs no winner is named; the interval uses Student's t.
 
 `Runner.stats[seat]` = `{"questions", "retries", "seconds"}` of the LLM seats; `LlmSeat.last_attempts` = how often the last
-`decide` asked the model. A program mistake during `decide` becomes the fallback reason "program error"; details only in `Runner.last_error`.
+`decide` asked the model for the action itself (the short question
+whether it wants to talk is no attempt). A program mistake during `decide` becomes the fallback reason "program error"; details only in `Runner.last_error`.
 
 ### tune.py
 Measures whether the rules are fair and how long games last, with bots, in parallel processes (`processes`, default: half the cores).
