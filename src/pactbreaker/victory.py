@@ -26,6 +26,9 @@ from typing import Any
 from pactbreaker.model import GameState, Phase
 from pactbreaker.worldmap import owned_regions
 
+#: a tie at the round limit is played on for at most this many rounds
+EXTRA_ROUNDS = 10
+
 #: float tolerance for comparing a share against the domination threshold
 _SHARE_EPSILON = 1e-9
 
@@ -244,7 +247,7 @@ def _domination_winner(state: GameState, alive: list[int]):
 
 
 def _round_limit_winner(state: GameState, alive: list[int]):
-    """Highest score; ties broken by most armies, then by extra rounds (no winner)."""
+    """Highest score; ties broken by most armies, then by at most EXTRA_ROUNDS more rounds, then by turn order."""
     scores = {seat: score(state, seat) for seat in alive}
     best_score = max(scores.values())
     top = [seat for seat, s in scores.items() if s == best_score]
@@ -255,5 +258,8 @@ def _round_limit_winner(state: GameState, alive: list[int]):
     top2 = [seat for seat in top if armies[seat] == best_armies]
     if len(top2) == 1:
         return top2[0], "round_limit"
-    # Still tied: the game continues (extra rounds).
-    return None, None
+    if state.round < state.settings.round_limit + EXTRA_ROUNDS:
+        return None, None  # still tied: the game continues (extra rounds)
+    # Still tied after all of them: without this a peaceful table would play for ever. Who comes last in the
+    # turn order wins, because moving late is the small disadvantage of the game.
+    return max(top2, key=state.order.index), "round_limit"

@@ -256,7 +256,7 @@ function rulesBody() {
       list([
         "Last one standing (default): play until one player is left.",
         "Domination: hold a chosen share of the map (60 % suggested) at the end of a round.",
-        "Round limit: after a chosen number of rounds, the highest score wins — territories plus region bonuses. A tie is broken by most armies, then by extra rounds.",
+        "Round limit: after a chosen number of rounds, the highest score wins — territories plus region bonuses. A tie is broken by most armies, then by up to ten extra rounds; after that the tied player who moves last wins.",
       ]),
       para("Knocking out a player gives you only the land you took, no extra reward. The order of elimination gives the final ranking."),
     ),

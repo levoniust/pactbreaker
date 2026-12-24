@@ -220,7 +220,7 @@ Example for one player:
   - **Last one standing** (default): play until one player is left.
   - **Domination:** hold a chosen share of the map at the end of a round (60 % suggested).
   - **Round limit:** after a chosen number of rounds, the highest score wins (territories plus region bonuses). A tie is
-    decided by most armies, then by extra rounds.
+    decided by most armies, then by at most ten extra rounds, then the tied player who comes last in the turn order wins.
 - Knocking out a player gives you only the land you took, no extra reward.
 - The order of elimination gives the final ranking (same moment: most territories before, then most armies), which the Elo rating uses.
 - An eliminated person chooses: keep watching, fast-forward to the result, or leave. Secrets are revealed only if no other person is still playing.
