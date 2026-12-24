@@ -514,8 +514,21 @@ def test_the_move_button_says_what_is_missing(gweb):
     for land in map(int, ids):  # a land with nowhere to send its armies is no choice
         assert any(land in edge[:2] and set(edge[:2]) <= mine for edge in view["world"]["edges"]), land
     page.locator(f'.pb-land[data-id="{ids[0]}"]').press("Enter")
-    page.get_by_role("button", name="Where to?").wait_for(timeout=3000)
-    assert main.is_disabled()
+    start = int(ids[0])
+    joined, queue = {start}, [start]
+    while queue:
+        here = queue.pop()
+        for edge in view["world"]["edges"]:
+            if here in edge[:2] and set(edge[:2]) <= mine:
+                new = set(edge[:2]) - joined
+                joined |= new
+                queue.extend(new)
+    if len(joined) == 2:  # one way is no question: it is chosen already
+        page.get_by_role("button", name="Move armies", exact=True).wait_for(timeout=3000)
+        assert main.is_enabled()
+    else:
+        page.get_by_role("button", name="Where to?").wait_for(timeout=3000)
+        assert main.is_disabled()
 
 
 def test_a_sent_message_leaves_the_box(gweb):

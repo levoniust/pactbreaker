@@ -518,13 +518,26 @@ def test_a_tap_meant_for_the_dice_does_not_end_the_attacks(gweb):
 
 
 def test_a_suggestion_is_above_the_buttons_on_a_phone(gweb):
-    page, *_ = set_board(gweb, 2)  # one army is free against one: 42 %, so there is no good attack
+    page, _game, *_ = set_board(gweb, 2)  # one army is free against one: 42 %, so there is no good attack
     page.set_viewport_size({"width": 390, "height": 800})
     page.get_by_role("button", name="Suggest", exact=True).click()
     advice = page.locator(".g-advice", has_text="No good attack")
     advice.wait_for(timeout=5000)
+    assert page.locator(".g-turn-title").inner_text().startswith("From ")  # the best one is chosen, its chances stand on the map
+    page.locator(".pb-badge:visible", has_text="%").first.wait_for(timeout=5000)
     box, button = advice.bounding_box(), page.locator(".g-main-btn").bounding_box()
     assert box["y"] + box["height"] <= button["y"] and button["y"] + button["height"] < 800, (box, button)
+    # a target the player chose stays chosen
+    source, target = _[0], _[1]
+    if page.locator(".g-turn-title").inner_text() != f"From {view_of(gweb, _game)['world']['territories'][source]['name']}":
+        press_land(page, source)
+    press_land(page, target)
+    title = page.locator(".g-turn-title", has_text=" attacks ")
+    title.wait_for(timeout=4000)
+    chosen = title.inner_text()
+    page.get_by_role("button", name="Suggest", exact=True).click()
+    page.locator(".g-advice", has_text="No good attack").wait_for(timeout=5000)
+    assert page.locator(".g-turn-title").inner_text() == chosen
     assert_clean(gweb)
 
 
@@ -588,4 +601,44 @@ def test_placing_on_a_foreign_land_says_which_ones_are_mine(gweb):
     foreign = next(i for i, land in enumerate(view_of(gweb, game)["territories"]) if land["owner"] == 1)
     press_land(page, foreign)
     page.get_by_text("belongs to Bot 2. Yours are the bright ones with ●.").wait_for(timeout=4000)
+    assert_clean(gweb)
+
+
+def test_a_move_names_the_lands_it_can_reach_and_takes_the_only_one(gweb):
+    """A newcomer on a phone clicked fourteen times and never found the one land that was possible."""
+    page, game, source, target, _ = set_board(gweb, 6)
+    record = next(record for record in gweb.httpd.games() if record.id == game["id"])
+    state = record.game.state
+    near = list(state.world.neighbours(source))
+    names = [land["name"] for land in view_of(gweb, game)["world"]["territories"]]
+    foreign = near[1:]
+    state.owner[:] = [1] * len(state.owner)
+    state.owner[source] = state.owner[near[0]] = 0
+    page.reload()
+    page.get_by_role("button", name="No more attacks").click(timeout=8000)
+    page.get_by_role("button", name="No land chosen yet").wait_for(timeout=5000)
+    press_land(page, source)
+    page.locator(".g-turn-title", has_text=f"{names[source]} to {names[near[0]]}").wait_for(timeout=4000)
+    assert page.get_by_role("button", name="Move armies", exact=True).is_enabled()
+    # with two ways the page asks, and names both
+    state = record.game.state  # an action makes a new one
+    state.owner[near[1]] = 0
+    page.reload()
+    page.get_by_role("button", name="No land chosen yet").wait_for(timeout=8000)
+    press_land(page, source)
+    sentence = page.locator(".g-turn-sentence")
+    page.get_by_role("button", name="Where to?").wait_for(timeout=4000)
+    assert "5 armies can move to " in sentence.inner_text()
+    assert names[near[0]] in sentence.inner_text() and names[near[1]] in sentence.inner_text()
+    if foreign[1:]:
+        press_land(page, foreign[1])
+        page.locator(".g-pick-reason", has_text=f"From {names[source]} you can move to ").wait_for(timeout=4000)
+    press_land(page, near[0])
+    press_land(page, near[1])  # changed my mind
+    page.locator(".g-turn-title", has_text=f"{names[source]} to {names[near[1]]}").wait_for(timeout=4000)
+    page.get_by_role("button", name="Move armies", exact=True).click()
+    page.locator(".g-turn-title", has_text=f"{names[source]} to").wait_for(state="hidden", timeout=5000)
+    # the bot may attack at once, so the move itself is looked at and not the armies that are left
+    moves = [e["data"] for e in view_of(gweb, game)["events"] if e["type"] == "moved" and e["seat"] == 0]
+    assert [(m["from"], m["to"], m["armies"]) for m in moves] == [(source, near[1], 5)]
     assert_clean(gweb)

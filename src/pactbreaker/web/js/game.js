@@ -539,8 +539,18 @@ export function show(container, params) {
 
   /** "Oak", "Oak or Elm", "Oak, Elm or Ash": the lands this one can attack. */
   function targetNames(from) {
-    const names = attackTargets(from).map(landName);
-    return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] || "nobody";
+    return oneOf(attackTargets(from)) || "nobody";
+  }
+
+  function oneOf(lands) {
+    const names = lands.map(landName);
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0] || "";
+  }
+
+  /** Where the armies of a land can go, for the sentence of the move: a small screen has no room for most names. */
+  function moveNames(from) {
+    const lands = reachableOwn(from);
+    return lands.length > 4 ? "any other land that is bright now" : oneOf(lands);
   }
 
   /** One sentence for whoever places armies: what stands next to this land. */
@@ -1432,6 +1442,10 @@ export function show(container, params) {
     adviceBusy = false;
     if (!result) {
       const best = entries.reduce((top, entry) => (!top || entry.chance > top.chance ? entry : top), null);
+      if (best && attackTo === null) { // what the player chose stays; else the best one is seen on the map, with its chance; the names alone are not on a small screen
+        attackFrom = best.from;
+        pickReason = null;
+      }
       adviceText = "No good attack at 60% or better right now."
         + (best ? ` The best is ${landName(best.from)} against ${landName(best.to)}: ${percentOf(best.chance)}.` : "")
         + " To stop attacking, press No more attacks.";
@@ -1523,7 +1537,7 @@ export function show(container, params) {
       : "No land of yours has armies to spare and another land to send them to, so there is nothing to move.";
     if (moveFrom !== null && moveTo === null) {
       heading = `From ${landName(moveFrom)}`;
-      text = `${freeOf(moveFrom)} ${freeOf(moveFrom) === 1 ? "army" : "armies"} can move. ${CLICK} another of your lands.`;
+      text = `${freeOf(moveFrom)} ${freeOf(moveFrom) === 1 ? "army" : "armies"} can move to ${moveNames(moveFrom)}. ${CLICK} the one you want.`;
     }
     if (moveFrom !== null && moveTo !== null) {
       heading = `${landName(moveFrom)} to ${landName(moveTo)}`;
@@ -2174,8 +2188,8 @@ export function show(container, params) {
         return null;
       }
       if (territoryId === moveFrom) return null;
-      if (owner !== seat) return notYours;
-      if (!reachableOwn(moveFrom).includes(territoryId)) return `${name} is not joined to ${landName(moveFrom)} by your lands.`;
+      if (owner !== seat) return `${notYours} From ${landName(moveFrom)} you can move to ${moveNames(moveFrom)}.`;
+      if (!reachableOwn(moveFrom).includes(territoryId)) return `${name} is not joined to ${landName(moveFrom)} by your lands. From there you can move to ${moveNames(moveFrom)}.`;
       return null;
     }
     return null;
@@ -2255,16 +2269,17 @@ export function show(container, params) {
     }
     if (view.phase === "move") {
       if (moveFrom === null) {
-        if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1) {
+        if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1 && reachableOwn(territoryId).length) {
           moveFrom = territoryId;
-          moveTo = null;
+          const ways = reachableOwn(territoryId);
+          moveTo = ways.length === 1 ? ways[0] : null; // one way is no question
           moveArmies = freeOf(territoryId);
           pickReason = null;
           renderTurn();
         } else showPickReason(pickReasonFor(territoryId));
         return;
       }
-      if (moveTo === null && ownerOf(territoryId) === seat && reachableOwn(moveFrom).includes(territoryId)) {
+      if (territoryId !== moveTo && ownerOf(territoryId) === seat && reachableOwn(moveFrom).includes(territoryId)) {
         moveTo = territoryId;
         moveArmies = freeOf(moveFrom);
         pickReason = null;
