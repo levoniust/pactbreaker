@@ -283,6 +283,7 @@ export function createMap(container, worldInput, themeInput) {
   }
   let theme = resolveTheme(themeInput ?? undefined);
   let destroyed = false;
+  let me = null; // the seat of whoever looks at this map
   let prevBoard = null;
   let selection = { from: null, to: null, choices: new Set(), hint: null, badges: new Map() };
   let pendingPreview = new Map();
@@ -999,7 +1000,7 @@ export function createMap(container, worldInput, themeInput) {
       entry.shape.setAttribute("stroke-width", String((theme.line.width || 2) * 2)); // half of it is clipped away
       entry.shape.setAttribute("stroke-linejoin", theme.line.corner || "round");
       entry.shape.setAttribute("fill", owner === null ? tint : colour);
-      entry.shape.setAttribute("fill-opacity", owner === null ? "0.07" : "0.12");
+      entry.shape.setAttribute("fill-opacity", owner === null ? "0.07" : me === null ? "0.12" : owner === me ? "0.34" : "0.09"); // your own lands stand out
       entry.shape.style.color = colour;
       entry.glow.style.color = colour;
       entry.glow.setAttribute("stroke", colour);
@@ -1546,6 +1547,7 @@ export function createMap(container, worldInput, themeInput) {
     update,
     select,
     onPick,
+    setMe(seat) { me = Number.isInteger(seat) ? seat : null; },
     onReject,
     showAttack,
     zoomTo,

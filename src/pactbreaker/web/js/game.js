@@ -982,7 +982,7 @@ export function show(container, params) {
       const head = [
         el("span", { class: "g-player-mark", "aria-hidden": "true" }, info.mark),
         el("span", { class: "g-player-name" }, info.name),
-        el("span", { class: "g-player-short" }, shortName),
+        el("span", { class: "g-player-short" }, player.seat === mySeat() ? "You" : shortName),
       ];
       if (player.seat === mySeat()) head.push(el("span", { class: "g-player-you" }, "(you)"));
       if (onTurnNow && phaseNow() !== "over") head.push(el("span", { class: "g-player-turn" }, "on turn"));
@@ -1185,7 +1185,7 @@ export function show(container, params) {
 
   function previewPlacing() {
     if (!board) return;
-    try { map?.update(board, { animate: false, preview: placing }); } catch { /* map may not be ready */ }
+    try { map?.setMe(mySeat()); map?.update(board, { animate: false, preview: placing }); } catch { /* map may not be ready */ }
   }
 
   function renderPlacement(panel) {
@@ -1793,7 +1793,7 @@ export function show(container, params) {
     status = fresh.status || status;
     board = boardFromView(fresh);
     rebuildRecent(fresh);
-    try { map?.update(board, { animate: false }); } catch { /* map may not be ready */ }
+    try { map?.setMe(mySeat()); map?.update(board, { animate: false }); } catch { /* map may not be ready */ }
     feedChat(fresh);
     renderHeader();
     renderPlayers();
@@ -1901,7 +1901,7 @@ export function show(container, params) {
       const ids = (entry.data?.territories || []).map((pair) => pair?.[0]).filter((value) => isInt(value));
       try { map?.showPlague(ids); } catch { /* decoration */ }
     }
-    try { map?.update(board, { animate: ["conquered", "placed", "black_death", "final_plague"].includes(entry.type) }); } catch { /* map may not be ready */ }
+    try { map?.setMe(mySeat()); map?.update(board, { animate: ["conquered", "placed", "black_death", "final_plague"].includes(entry.type) }); } catch { /* map may not be ready */ }
     eventSound(entry, burst); // the sound lands with the picture it belongs to
     autoSpeak(entry);
     if (boardImportant(entry)) {
@@ -2372,7 +2372,7 @@ export function show(container, params) {
       map = createMap(mapEl, view.world, currentTheme());
       map.onPick(onPick);
       try { map.onReject(onRejectPick); } catch { /* older map: keyboard picks still explain */ }
-      map.update(board, { animate: false });
+      map.setMe(mySeat()); map.update(board, { animate: false });
     } catch (error) {
       toast("The map could not be drawn.", "error");
     }

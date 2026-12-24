@@ -687,3 +687,16 @@ def test_place_all_says_what_it_needs(gweb):
     page.get_by_role("button", name="Place all", exact=True).click(timeout=15000)
     page.locator(".g-pick-reason", has_text="First click the land").wait_for(timeout=3000)
     assert_clean(gweb)
+
+
+def test_your_own_lands_stand_out(gweb):
+    game = gweb.new_game([{"kind": "person", "name": "Ada"}, {"kind": "bot", "bot": "defender", "name": "Ben"}])
+    page = open_game(gweb, game, viewport=(390, 844))
+    page.locator(".pb-land.pb-pickable").first.wait_for(timeout=15000)
+    fills = page.evaluate("""() => [...document.querySelectorAll('.pb-land')].map((n) =>
+        [n.dataset.owner, Number(n.querySelector('.pb-land-shape').getAttribute('fill-opacity'))])""")
+    mine = [f for owner, f in fills if owner == "0"]
+    others = [f for owner, f in fills if owner != "0"]
+    assert mine and others and min(mine) > 3 * max(others)
+    assert page.locator(".g-player-short").first.inner_text() == "You"
+    assert_clean(gweb)
