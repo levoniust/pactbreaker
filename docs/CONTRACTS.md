@@ -454,7 +454,7 @@ def schedule(world_seeds: list[int], entrants: list[dict], players: int, variant
     # every world is played once per rotation of the seats and once per variant (e.g. {"messages_per_turn": 0} against {}),
     # so luck of the map and of the seat falls on everybody alike
 class Series:
-    def __init__(self, folder, games: list[dict], settings: Settings, make_runner, scoreboard=None)
+    def __init__(self, folder, games: list[dict], settings: Settings, make_runner, scoreboard=None, setup_of=None)
     def run(self, max_games: int | None = None, stop: threading.Event | None = None) -> None   # one after another; goes on after a restart
     def progress(self) -> dict     # {"done", "total", "running", "failed": [{"id", "why"}]}
     def summary(self) -> dict      # per entrant: games, wins, mean place, land over time, pacts offered/kept/broken, retries, fallbacks, seconds; per variant

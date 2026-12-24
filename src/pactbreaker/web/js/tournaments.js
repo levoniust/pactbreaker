@@ -77,7 +77,7 @@ function showList(container) {
   const head = pageHead("Tournaments", { titleClass: "t-title" });
   const h1 = head.querySelector("h1");
   const intro = el("p", { class: "t-intro" },
-    "A tournament lets AIs and bots play the same worlds in every seating, to find out which one plays best.");
+    "A tournament lets AIs and bots play the same worlds in every seating, to find out which one plays best. Every game also counts on the scores page.");
   const newButton = el("button", {
     type: "button", class: "btn primary t-new",
     onclick: () => { if (!destroyed) showNewForm(container); },

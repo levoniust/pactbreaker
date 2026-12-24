@@ -424,3 +424,18 @@ class _Env:
             return resp.status, dict(resp.getheaders()), json.loads(payload)
         except ValueError:
             return resp.status, dict(resp.getheaders()), payload
+
+def test_tournament_games_count_on_the_scoreboard_once(env):
+    """The plan says so (section 2); under the same names as in ordinary games, and not again after "continue"."""
+    status, _, obj = env.json("POST", "/api/series", token=env.admin, body={
+        "name": "rated", "settings": SETTINGS.to_dict(), "entrants": BOTS3, "worlds": 2})
+    assert status == 201, obj
+    path = f"/api/series/{obj['id']}"
+    assert _wait_until(lambda: env.json("GET", path, token=env.admin)[2]["state"] == "done")
+    first = env.json("GET", "/api/scoreboard", token=env.admin)[2]["rows"]
+    assert {row["setup"] for row in first} == {f"bot:{entrant['bot']}||" for entrant in BOTS3}
+    assert sum(row["games"] for row in first) == 6 * SETTINGS.players
+    assert sum(row["rating"] for row in first) == pytest.approx(1500 * len(first))
+    assert env.json("POST", path + "/continue", token=env.admin)[0] == 200
+    assert _wait_until(lambda: env.json("GET", path, token=env.admin)[2]["state"] == "done")
+    assert env.json("GET", "/api/scoreboard", token=env.admin)[2]["rows"] == first

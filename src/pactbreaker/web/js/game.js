@@ -2005,6 +2005,7 @@ export function show(container, params) {
       if (moveFrom === null) {
         if (owner !== seat) return notYours;
         if (freeOf(territoryId) < 1) return `${name} has no free armies to move.`;
+        if (!reachableOwn(territoryId).length) return `${name} stands alone: no other land of yours is joined to it.`;
         return null;
       }
       if (territoryId === moveFrom) return null;

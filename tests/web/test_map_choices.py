@@ -205,8 +205,11 @@ def test_move_choices_are_reachable_own_lands(page_game):
     view = view_of(page._web, game)
     seat = 0
     expected = sorted(tid for tid, entry in enumerate(view["territories"])
-                      if entry["owner"] == seat and free_of(view, tid) >= 1)
+                      if entry["owner"] == seat and free_of(view, tid) >= 1
+                      and any(view["territories"][n]["owner"] == seat for n in neighbours(view, tid)))  # somewhere to go
     assert pickable_ids(page) == expected
+    if not expected:
+        return
     source = expected[0]
     page.locator(f'.pb-land.pb-pickable[data-id="{source}"]').click()
     page.wait_for_timeout(250)

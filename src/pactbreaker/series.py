@@ -218,7 +218,7 @@ class Series:
     """Play `games` one after another, resuming from `folder/results.jsonl`."""
 
     def __init__(self, folder, games: list[dict], settings: Settings, make_runner,
-                 scoreboard=None):
+                 scoreboard=None, setup_of=None):
         if games is None:
             raise ValueError("games must be a list")
         if not callable(make_runner):
@@ -234,6 +234,7 @@ class Series:
         self.settings = Settings() if settings is None else settings
         self.make_runner: Callable = make_runner
         self.scoreboard = scoreboard
+        self.setup_of = setup_of or _scoreboard_key  # entrant -> its name on the scoreboard
         self._failed: list[dict[str, Any]] = []
         self._running: Any = None
         self._lock = threading.Lock()
@@ -405,7 +406,7 @@ class Series:
             try:
                 # known by folder and game: a result line lost by hand is played again, but not rated twice
                 place = self._series_id()
-                self.scoreboard.record({**_scoreboard_entry(record, spec), "id": f"{place}:{spec['id']}"})
+                self.scoreboard.record({**_scoreboard_entry(record, spec, self.setup_of), "id": f"{place}:{spec['id']}"})
             except Exception as exc:
                 self._note_failure(spec["id"], f"scoreboard: {exc}")
         return "done"
@@ -801,9 +802,9 @@ def _scoreboard_key(entrant: Any) -> str:
     return _entrant_key(entrant)
 
 
-def _scoreboard_entry(record: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
+def _scoreboard_entry(record: dict[str, Any], spec: dict[str, Any], setup_of=_scoreboard_key) -> dict[str, Any]:
     seats = record.get("seats") if isinstance(record.get("seats"), list) else []
-    ranking = [[_scoreboard_key(seats[seat]) if _is_int(seat) and 0 <= seat < len(seats) else str(seat)
+    ranking = [[setup_of(seats[seat]) if _is_int(seat) and 0 <= seat < len(seats) else str(seat)
                 for seat in group] for group in record["ranking"]]
     return {"ranking": ranking, "counted": bool(record.get("counted", True)),
             "reason": "" if record.get("counted", True) else "runner did not count this game",

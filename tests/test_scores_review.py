@@ -95,7 +95,7 @@ def test_contract_signatures_for_this_part_exist():
     assert list(inspect.signature(setup_key).parameters) == ["model", "thinking", "personality"]
     assert list(inspect.signature(schedule).parameters) == ["world_seeds", "entrants", "players", "variants"]
     assert list(inspect.signature(Series.__init__).parameters) == \
-        ["self", "folder", "games", "settings", "make_runner", "scoreboard"]
+        ["self", "folder", "games", "settings", "make_runner", "scoreboard", "setup_of"]
     assert list(inspect.signature(Series.run).parameters) == ["self", "max_games", "stop"]
     assert list(inspect.signature(Series.progress).parameters) == ["self"]
     assert list(inspect.signature(Series.summary).parameters) == ["self"]

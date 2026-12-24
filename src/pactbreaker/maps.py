@@ -228,7 +228,48 @@ def _overlaps(p, q) -> bool:
                 if max(a[0], b[0]) >= x1 and min(a[0], b[0]) <= x2 and max(a[1], b[1]) >= y1 and min(a[1], b[1]) <= y2]
 
     edges_q = near(q)
-    return any(_crosses(a, b, c, d) for a, b in near(p) for c, d in edges_q)
+    edges_p = near(p)
+    if any(_cuts(a, b, c, d) for a, b in edges_p for c, d in edges_q):
+        return True
+    # What is left touches in points or along edges. They still share an area when a piece of an edge runs
+    # through the other land, or when both have the very same border.
+    inside = any(_point_in(middle, other) and not _on_border(middle, other)
+                 for edges, other in ((edges_p, q), (edges_q, p)) for middle in _middles(edges, other))
+    return inside or _same_border(p, q)
+
+
+def _cuts(a, b, c, d) -> bool:
+    """True when both segments run through each other; touching, also at an end or along a line, is not cutting."""
+
+    def side(o, p, q) -> int:
+        length = math.hypot(p[0] - o[0], p[1] - o[1])
+        area = (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+        return 0 if abs(area) <= 1e-9 * length else 1 if area > 0 else -1
+
+    return side(c, d, a) * side(c, d, b) < 0 and side(a, b, c) * side(a, b, d) < 0
+
+
+def _middles(edges, other):
+    """The middle of every piece of the edges, after cutting them where a corner of the other land lies on them."""
+    for a, b in edges:
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length < 1e-12:
+            continue
+        cuts = [0.0, 1.0]
+        for x, y in other:
+            along = ((x - a[0]) * dx + (y - a[1]) * dy) / (length * length)
+            if 0 < along < 1 and abs((x - a[0]) * dy - (y - a[1]) * dx) <= 1e-9 * length:
+                cuts.append(along)
+        cuts.sort()
+        for start, end in zip(cuts, cuts[1:]):
+            if end - start > 1e-9:
+                yield a[0] + dx * (start + end) / 2, a[1] + dy * (start + end) / 2
+
+
+def _same_border(p, q) -> bool:
+    return all(_on_border(point, other) for one, other in ((p, q), (q, p))
+               for point in [*one, *_middles([(one[i], one[(i + 1) % len(one)]) for i in range(len(one))], other)])
 
 
 def _is_simple(poly: list[tuple[float, float]]) -> bool:
@@ -308,6 +349,7 @@ def check_map(data) -> list[str]:
             name = land.get("name")
             _check_name(problems, label, name)
             if isinstance(name, str) and name.strip():
+                name = name.strip()  # spaces around it are not kept
                 if name in seen_names:
                     problems.append(f"{label} and land {seen_names[name]} have the same name")
                 else:
@@ -360,6 +402,7 @@ def check_map(data) -> list[str]:
             name = region.get("name")
             _check_name(problems, label, name)
             if isinstance(name, str) and name.strip():
+                name = name.strip()
                 if name in region_names:
                     problems.append(f"{label} and region {region_names[name]} have the same name")
                 else:
@@ -387,7 +430,7 @@ def check_map(data) -> list[str]:
                 continue
             sea_pairs.add((min(a, b), max(a, b)))
 
-    if polygons is not None and all(polygons):
+    if polygons and all(polygons):
         overlaps = 0
         for i in range(len(polygons)):
             for j in range(i + 1, len(polygons)):
@@ -486,8 +529,12 @@ class MapBook:
                     data = json.load(handle)
             except (OSError, ValueError):
                 continue
-            if isinstance(data, dict):
-                self._maps[map_id] = data
+            try:
+                if check_map(data):
+                    continue
+            except Exception:  # whatever is in that file, the other maps stay usable
+                continue
+            self._maps[map_id] = data
 
     def __repr__(self) -> str:
         with self._lock:

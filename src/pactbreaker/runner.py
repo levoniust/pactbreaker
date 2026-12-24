@@ -162,6 +162,17 @@ class Runner:
             self._cv.notify_all()
             return events
 
+    def new_person(self, seat: int) -> None:
+        """Another person sits down on a person's seat: they get their own time, not what is left of the old one."""
+        with self._cv:
+            self._drop_deadlines(seat)
+            self._poke = True
+            self._cv.notify_all()
+
+    def _drop_deadlines(self, seat: int) -> None:
+        for key in [key for key in self._deadlines if key[0] == seat]:
+            del self._deadlines[key]
+
     def replace(self, seat: int, spec: dict[str, Any]) -> None:
         """Another LLM or bot takes the seat; late answers of the old one are ignored; the game stops counting."""
         with self._cv:
@@ -174,8 +185,7 @@ class Runner:
             self._gens[seat] += 1
             self._bots.pop(seat, None)
             self._llm.pop(seat, None)
-            for key in [key for key in self._deadlines if key[0] == seat]:
-                del self._deadlines[key]  # the new player gets their own time
+            self._drop_deadlines(seat)
             self.counted = False
             self._keep_thought({"no": len(self.game.events), "seat": seat, "turn_no": self.game.state.turn_no,
                                 "kind": "replaced", "text": ""})  # the new player does not get the old diary

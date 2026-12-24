@@ -2239,6 +2239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if problem is not None:
             self._fail(*problem)
             return
+        record.runner.new_person(seat)
         try:
             self.server.store.set_meta(game_id, free_seats=freed_left, seats=seats)
         except SaveError:
@@ -2424,19 +2425,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     # -- the scoreboard ------------------------------------------------------------------------
 
     def _setup_key(self, record: GameRecord, seat: int) -> str:
-        """One rating entry per setup: the same model at another level or personality is a new key."""
-        spec = record.seats[seat] if 0 <= seat < len(record.seats) else {}
-        kind = spec.get("kind")
-        if kind == "llm":
-            model = str(spec.get("model_id") or "")
-            for entry in self.server.book.list():
-                if entry.get("id") == model:
-                    model = str(entry.get("model") or model)
-                    break
-            return setup_key(model, str(spec.get("effort") or ""), spec.get("personality"))
-        if kind == "bot":
-            return setup_key(f"bot:{spec.get('bot') or spec.get('name') or ''}", "", spec.get("personality"))
-        return setup_key(str(spec.get("name") or ""), "person", spec.get("personality"))
+        return self.server.setup_of(record.seats[seat] if 0 <= seat < len(record.seats) else {})
 
     def _ranking(self, record: GameRecord) -> list[list[str]]:
         """The final ranking of a finished game as setup keys, best first (the game_over event)."""
@@ -2801,7 +2790,8 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.map_book = MapBook(os.path.join(self.data_dir, "maps"))
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
         self.habits_book = HabitBook(os.path.join(self.data_dir, "habits.json"))
-        self.tournaments = Tournaments(os.path.join(self.data_dir, "series"), self._tournament_runner)
+        self.tournaments = Tournaments(os.path.join(self.data_dir, "series"), self._tournament_runner,
+                                       scoreboard=self.scoreboard, setup_of=self.setup_of)
         self.pace_book = PaceBook(os.path.join(self.data_dir, "pace.json"))
         self.tournament_records: dict[str, GameRecord] = {}  # the running games of the series, by id
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
@@ -2942,6 +2932,21 @@ class GameServer(http.server.ThreadingHTTPServer):
         if isinstance(personality, str) and personality:
             spec["personality"] = personality
         return spec
+
+    def setup_of(self, spec: dict) -> str:
+        """One rating entry per setup, in games and in tournaments: the same model at another level or
+        personality is a new key. A tournament entrant has no "kind"."""
+        kind = spec.get("kind") or ("llm" if spec.get("model_id") else "bot" if spec.get("bot") else "person")
+        if kind == "llm":
+            model = str(spec.get("model_id") or "")
+            for entry in self.book.list():
+                if entry.get("id") == model:
+                    model = str(entry.get("model") or model)
+                    break
+            return setup_key(model, str(spec.get("effort") or ""), spec.get("personality"))
+        if kind == "bot":
+            return setup_key(f"bot:{spec.get('bot') or spec.get('name') or ''}", "", spec.get("personality"))
+        return setup_key(str(spec.get("name") or ""), "person", spec.get("personality"))
 
     def _tournament_runner(self, spec: Any, settings: Any) -> Runner:
         """make_runner for the series: a watchable game record with minds open, or ValueError in words."""

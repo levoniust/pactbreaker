@@ -55,11 +55,13 @@ class _Entry:
 class Tournaments:
     """Many series over one folder; `make_runner(spec, settings)` builds each game's runner."""
 
-    def __init__(self, folder: str | Path, make_runner: Callable):
+    def __init__(self, folder: str | Path, make_runner: Callable, scoreboard: Any = None, setup_of: Any = None):
         if not callable(make_runner):
             raise ValueError("make_runner must be callable")
         self.folder = Path(folder)
         self.make_runner = make_runner
+        self.scoreboard = scoreboard
+        self.setup_of = setup_of
         self._lock = threading.RLock()
         self._entries: dict[str, _Entry] = {}
         self._load()
@@ -207,7 +209,8 @@ class Tournaments:
 
     def _worker(self, entry: _Entry, chunk: list[dict], stop: threading.Event, worker: dict) -> None:
         try:
-            series = Series(self.folder / entry.id, chunk, entry.meta["settings"], self.make_runner)
+            series = Series(self.folder / entry.id, chunk, entry.meta["settings"], self.make_runner,
+                            scoreboard=self.scoreboard, setup_of=self.setup_of)
             worker["series"] = series
             series.run(stop=stop)
         except Exception as exc:

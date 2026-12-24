@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import tempfile
 import threading
@@ -47,7 +48,7 @@ def update(ratings: dict[str, float], ranking: list[list[str]], k: float = 24) -
             sa = 1.0 if ga < gb else (0.5 if ga == gb else 0.0)
             delta[a] = delta.get(a, 0.0) + k * (sa - ea)
             delta[b] = delta.get(b, 0.0) + k * ((1.0 - sa) - (1.0 - ea))
-    out = {key: ratings.get(key, START_RATING) for key in ratings}
+    out = {key: ratings.get(key, START_RATING) for key in [*ratings, *(key for key, _ in flat)]}
     for key in delta:
         out[key] = out.get(key, START_RATING) + delta[key]
     return out
@@ -61,6 +62,20 @@ def _escape_field(value: Any) -> str:
 def setup_key(model: str, thinking: str, personality: str | None) -> str:
     """One rating entry per setup: the same model at another thinking level or personality is a new key."""
     return f"{_escape_field(model)}|{_escape_field(thinking)}|{_escape_field(personality or '')}"
+
+
+def _entries_ok(data: dict[str, Any]) -> bool:
+    """Every rating, record and game of a scoreboard file has the shape that table() and history() need."""
+
+    def number(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    return (all(number(rating) for rating in data["ratings"].values())
+            and all(isinstance(stats, dict) and all(number(stats.get(name)) for name in ("games", "wins", "losses", "ties"))
+                    for stats in data["stats"].values())
+            and all(isinstance(entry, dict) and isinstance(entry.get("ranking"), list) and "game" in entry and "counted" in entry
+                    and (not entry["counted"] or isinstance(entry.get("after"), dict) and all(map(number, entry["after"].values())))
+                    for entry in data["log"]))
 
 
 class Scoreboard:
@@ -84,6 +99,8 @@ class Scoreboard:
             if not isinstance(data, dict) or not isinstance(data.get("ratings"), dict) \
                     or not isinstance(data.get("stats"), dict) or not isinstance(data.get("log"), list):
                 raise ValueError(f"scoreboard file is damaged: {self.path}")
+            if not _entries_ok(data):
+                raise ValueError(f"scoreboard file is damaged: {self.path}")
             self._data = data
 
     def record(self, result: dict[str, Any]) -> None:
@@ -101,36 +118,36 @@ class Scoreboard:
             if game_id is not None and any(entry.get("id") == game_id for entry in self._data["log"]):
                 return  # this game is on the board already
             before = copy.deepcopy(self._data)
-            entry: dict[str, Any] = {
-                "game": len(self._data["log"]) + 1,
-                "ranking": ranking,
-                "counted": counted,
-                "reason": reason,
-            }
-            if game_id is not None:
-                entry["id"] = game_id
-            setups = {key for group in ranking for key in group}
-            for key in setups:  # seen even in an uncounted game; counters move only when counted
-                self._data["stats"].setdefault(key, {"games": 0, "wins": 0, "losses": 0, "ties": 0})
-            if counted:
-                new = update(self._data["ratings"], ranking)
-                for key in setups:
-                    self._data["stats"][key]["games"] += 1
-                stats = self._data["stats"]
-                for i in range(len(ranking)):
-                    for j in range(i + 1, len(ranking)):
-                        for key_a in ranking[i]:
-                            if key_a not in ranking[j]:
-                                stats[key_a]["wins"] += 1
-                        for key_b in ranking[j]:
-                            if key_b not in ranking[i]:
-                                stats[key_b]["losses"] += 1
-                    for key in ranking[i]:  # every duel with another setup in the same place; none against itself
-                        stats[key]["ties"] += sum(other != key for other in ranking[i])
-                entry["after"] = {key: new[key] for key in sorted(setups)}
-                self._data["ratings"] = {key: new[key] for key in sorted(new)}
-            self._data["log"].append(entry)
             try:
+                entry: dict[str, Any] = {
+                    "game": len(self._data["log"]) + 1,
+                    "ranking": ranking,
+                    "counted": counted,
+                    "reason": reason,
+                }
+                if game_id is not None:
+                    entry["id"] = game_id
+                setups = {key for group in ranking for key in group}
+                for key in setups:  # seen even in an uncounted game; counters move only when counted
+                    self._data["stats"].setdefault(key, {"games": 0, "wins": 0, "losses": 0, "ties": 0})
+                if counted:
+                    new = update(self._data["ratings"], ranking)
+                    for key in setups:
+                        self._data["stats"][key]["games"] += 1
+                    stats = self._data["stats"]
+                    for i in range(len(ranking)):
+                        for j in range(i + 1, len(ranking)):
+                            for key_a in ranking[i]:
+                                if key_a not in ranking[j]:
+                                    stats[key_a]["wins"] += 1
+                            for key_b in ranking[j]:
+                                if key_b not in ranking[i]:
+                                    stats[key_b]["losses"] += 1
+                        for key in ranking[i]:  # every duel with another setup in the same place; none against itself
+                            stats[key]["ties"] += sum(other != key for other in ranking[i])
+                    entry["after"] = {key: new[key] for key in sorted(setups)}
+                    self._data["ratings"] = {key: new[key] for key in sorted(new)}
+                self._data["log"].append(entry)
                 self._save()
             except BaseException:
                 self._data = before  # memory and file stay the same, the game can be recorded again

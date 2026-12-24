@@ -439,7 +439,8 @@ def check(settings: Settings) -> list[str]:
     elif pacts and offers < 1:
         add(f"offers_per_pact must be at least 1 with pacts on, got {offers}")
 
-    for flag, what in ((settings.secret_pacts, "secret_pacts"), (settings.stakes, "stakes"), (settings.sweeteners, "sweeteners")):
+    for flag, what in ((settings.secret_pacts, "secret_pacts"), (settings.stakes, "stakes"), (settings.sweeteners, "sweeteners"),
+                       (settings.talk_question, "talk_question"), (settings.fog, "fog"), (settings.interviews, "interviews")):
         if not isinstance(flag, bool):
             add(f"{what} must be on or off, got {flag!r}")
 
