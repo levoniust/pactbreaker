@@ -47,7 +47,7 @@ def to_attack(page):
         text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
         if "Attack?" in text or "attacks" in text or text.startswith("From "):
             return True
-        button = _visible_enabled(page, "Place all")
+        button = _visible_enabled(page, "Place all on")
         if button:
             button.click(); page.wait_for_timeout(120); continue
         button = _visible_enabled(page, "Place armies")
@@ -171,7 +171,8 @@ def test_attack_click_on_non_neighbour_says_why(page_game):
         page.locator(f'.pb-land[data-id="{far[0]}"]').click()
         page.wait_for_timeout(300)
         reason = page.locator(".g-pick-reason").inner_text()
-        assert reason == f"{names[far[0]]} is not next to {names[source]}.", reason
+        assert reason in (f"{names[far[0]]} is not next to {names[source]}.",
+                          f"Mountains stand between {names[source]} and {names[far[0]]}: no way through."), reason
         assert page.locator(".pb-land.pb-from").get_attribute("data-id") == str(source)
     if near:  # another land of mine does: the strongest of those starts
         page.locator(f'.pb-land[data-id="{near[0]}"]').click()
@@ -309,7 +310,7 @@ def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
         pickable = page.locator(".pb-land.pb-pickable")
         if pickable.count():
             pickable.first.click(); page.wait_for_timeout(150)
-        button = _visible_enabled(page, "Place all")
+        button = _visible_enabled(page, "Place all on")
         if button:
             button.click(); page.wait_for_timeout(150)
         button = _visible_enabled(page, "Place armies")
@@ -466,7 +467,7 @@ def test_the_button_names_the_land_the_armies_go_to(gweb):
     page = open_game(gweb, game)
     button = page.get_by_role("button", name="Place all")
     button.wait_for(timeout=8000)
-    assert button.is_disabled() and button.inner_text() == "Place all"
+    assert button.inner_text() == "Place all"
     lands = view_of(gweb, game)["territories"]
     number, land = next((i, t) for i, t in enumerate(lands) if t["owner"] == 0)
     page.locator(f'.pb-land[data-id="{number}"]').press("Enter")
@@ -644,4 +645,45 @@ def test_the_bar_says_what_game_it_is(gweb):
     page.get_by_text("Pure strategy").click()
     page.wait_for_timeout(300)
     assert now.inner_text().endswith("pacts off")
+    assert_clean(gweb)
+
+
+def test_islands_fill_the_space_and_never_touch(gweb):
+    from pactbreaker import settings, worldgen
+
+    page = gweb.new_page((1280, 800))
+    for lands, aspect in ((24, 1.8), (42, 1.8), (60, 1.8), (60, 0.8), (36, 5.0)):
+        for _ in range(3):
+            world = worldgen.generate(settings.make("standard", players=4, shape="islands", territories=lands)).to_dict()
+            got = page.evaluate("""async ([lands, aspect]) => {
+                const m = await import("/js/islands.js");
+                const out = m.spreadIslands(lands, aspect);
+                const circles = m.islandsOf(out).map((ids) => {
+                    const p = ids.flatMap((i) => out[i].polygon), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+                    const x = (Math.min(...xs) + Math.max(...xs)) / 2, y = (Math.min(...ys) + Math.max(...ys)) / 2;
+                    return [x, y, Math.max(...p.map((q) => Math.hypot(q[0] - x, q[1] - y)))];
+                });
+                const wide = (list) => { const p = list.flatMap((t) => t.polygon), xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
+                    return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)]; };
+                const side = (t) => Math.hypot(t.polygon[1][0] - t.polygon[0][0], t.polygon[1][1] - t.polygon[0][1]);
+                return { before: m.islandsOf(lands).length, circles, was: wide(lands), now: wide(out),
+                    scales: out.map((t, i) => side(t) / side(lands[i])), same: out.every((t, i) => t.name === lands[i].name) };
+            }""", [world["territories"], aspect])
+            assert got["same"] and len(got["circles"]) == got["before"] >= 3
+            assert max(got["scales"]) - min(got["scales"]) < 1e-6  # every island grows alike
+            for i, (x, y, r) in enumerate(got["circles"]):
+                for x2, y2, r2 in got["circles"][i + 1:]:
+                    assert ((x - x2) ** 2 + (y - y2) ** 2) ** 0.5 > r + r2  # water between any two
+            fit = lambda size: min(aspect / size[0], 1 / size[1])  # how large the whole is drawn
+            assert got["scales"][0] * fit(got["now"]) >= fit(got["was"]) * 0.98, (lands, aspect)  # never smaller than before
+    whole = worldgen.generate(settings.make("standard", players=4)).to_dict()["territories"]
+    same = page.evaluate("""async (lands) => (await import("/js/islands.js")).spreadIslands(lands, 2) === lands""", whole)
+    assert same  # one big land stays as it is
+
+
+def test_place_all_says_what_it_needs(gweb):
+    game = gweb.new_game([{"kind": "person", "name": "Ada"}, {"kind": "bot", "bot": "defender", "name": "Ben"}])
+    page = open_game(gweb, game)
+    page.get_by_role("button", name="Place all", exact=True).click(timeout=15000)
+    page.locator(".g-pick-reason", has_text="First click the land").wait_for(timeout=3000)
     assert_clean(gweb)

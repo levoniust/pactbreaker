@@ -145,7 +145,7 @@ def reach_ok(page, locator, name):
 
 
 def _visible_enabled(page, name):
-    loc = page.get_by_role("button", name=name, exact=name != "Place all")  # it goes on with the land
+    loc = page.get_by_role("button", name=name, exact=not name.startswith("Place all"))  # it goes on with the land
     try:
         if loc.count() and loc.first.is_visible() and loc.first.is_enabled():
             return loc.first
@@ -191,7 +191,7 @@ def _to_attack_phase(page, deadline=12.0):
         text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
         if "Attack?" in text or " attacks " in text or text.startswith("From ") or "From " in text.split("\n")[0]:
             return True
-        b = _visible_enabled(page, "Place all")
+        b = _visible_enabled(page, "Place all on")
         if b:
             tap_loc(page, b)
             page.wait_for_timeout(150)
@@ -395,7 +395,7 @@ def test_phone_320_everything_needed_is_on_screen(web):
     # the map and the turn panel controls fit the smallest phone
     assert page.evaluate("document.documentElement.scrollWidth") <= 320, "the page is wider than 320 px"
     reach_ok(page, _land(page, 0) if page.locator('.pb-land[data-id="0"]').count() else pickable.first, "a land")
-    b = _visible_enabled(page, "Place all") or _visible_enabled(page, "Place armies")
+    b = _visible_enabled(page, "Place all on") or _visible_enabled(page, "Place armies")
     if b:
         reach_ok(page, b, "the place button")
     chat = page.get_by_role("button", name="Chat", exact=False).first

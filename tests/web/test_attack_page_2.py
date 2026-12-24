@@ -365,7 +365,7 @@ def _to_attack_phase(page, deadline=12.0):
         text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
         if "Attack?" in text or " attacks " in text or text.startswith("From ") or "From " in text.split("\n")[0]:
             return True
-        b = _visible_enabled(page, "Place all")
+        b = _visible_enabled(page, "Place all on")
         if b:
             b.click(); page.wait_for_timeout(150); continue
         b = _visible_enabled(page, "Place armies")

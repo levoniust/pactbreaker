@@ -94,7 +94,7 @@ def open_map(browser):
                 self._send(200, "application/json", json.dumps(fixture["world"]).encode())
             elif path == "/board.json":
                 self._send(200, "application/json", json.dumps(fixture["board"]).encode())
-            elif path in ("/js/map.js", "/js/themes.js", "/js/board.js", "/js/mountains.js", "/js/ui.js"):
+            elif path in ("/js/map.js", "/js/themes.js", "/js/board.js", "/js/mountains.js", "/js/islands.js", "/js/ui.js"):
                 self._send(200, "text/javascript", (WEB / path.lstrip("/")).read_bytes())
             elif path == "/css/map.css":
                 self._send(200, "text/css", (WEB / "css" / "map.css").read_bytes())
@@ -509,7 +509,7 @@ def test_screenshots_all_themes_at_three_sizes(open_map, tmp_path):
 
 
 def test_shipped_js_uses_no_innerhtml_or_cdn():
-    for name in ("map.js", "themes.js"):
+    for name in ("map.js", "themes.js", "islands.js"):
         text = (WEB / "js" / name).read_text()
         assert "innerHTML" not in text
         assert "https://" not in text

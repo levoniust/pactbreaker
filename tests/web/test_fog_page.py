@@ -56,7 +56,7 @@ def play_clicking(page, deadline=11.0):
                 return True
         except Exception:
             pass
-        for name in ("Place all", "Place armies", "Attack", "Move armies", "No more attacks", "End turn"):
+        for name in ("Place all on", "Place armies", "Attack", "Move armies", "No more attacks", "End turn"):
             button = _visible_enabled(page, name)
             if button:
                 try:

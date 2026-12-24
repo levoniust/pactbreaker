@@ -1207,8 +1207,9 @@ export function show(container, params) {
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : [])) : null;
     turnShell(panel, remaining === 0 ? `All ${total} placed. Press Place armies` : setUp ? `Set up: ${remaining} of ${total} armies left` : `New armies: ${remaining} of ${total} left`, sentence, [
       el("button", { type: "button", class: "btn small", disabled: adviceBusy || remaining === 0, onclick: suggestPlacement }, "Suggest"),
-      el("button", { type: "button", class: "btn small", disabled: placeSelected === null || remaining === 0,
+      el("button", { type: "button", class: "btn small", disabled: remaining === 0,
         onclick: () => {
+          if (placeSelected === null) { showPickReason("First click the land that gets them, then press Place all."); return; }
           placing.set(placeSelected, (placing.get(placeSelected) || 0) + remaining);
           placeHistory.push({ territory: placeSelected, armies: remaining });
           soundPlay("place");

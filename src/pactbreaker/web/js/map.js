@@ -1,6 +1,7 @@
 import { MARKS } from "./board.js";
 import { resolveTheme } from "./themes.js";
 import { loadCss } from "./ui.js";
+import { spreadIslands } from "./islands.js";
 import { closedBorders, pointsAlong } from "./mountains.js";
 
 export { MARKS };
@@ -276,6 +277,10 @@ export function createMap(container, worldInput, themeInput) {
   }
   loadCss("map.css");
   const world = normalizeWorld(worldInput);
+  if (worldInput?.code) { // a drawn map stays as it was drawn; only made-up worlds fill the space
+    const box = container.getBoundingClientRect();
+    world.territories = spreadIslands(world.territories, box.width > 50 && box.height > 50 ? box.width / box.height : 1.4);
+  }
   let theme = resolveTheme(themeInput ?? undefined);
   let destroyed = false;
   let prevBoard = null;

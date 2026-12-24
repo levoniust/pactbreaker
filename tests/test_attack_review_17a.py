@@ -830,7 +830,7 @@ def test_counter_offer_then_accept_then_finishes(srv):
 @pytest.mark.timeout(30)
 def test_fork_from_old_event_then_play_copy_to_end(srv):
     client = Client(srv)
-    game = make_game(client, bots(2), settings=settings(2, round_limit=2))
+    game = make_game(client, bots(2), settings=settings(2, round_limit=30))
     gid = game["id"]
     host_post(client, gid, game["host_token"], "pause")
     wait_status(client, gid, game["host_token"], "paused")

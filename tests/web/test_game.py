@@ -131,7 +131,7 @@ def play_to_end(page, deadline=14.0):
                 button.click()
                 page.wait_for_timeout(100)
                 continue
-        button = _visible_enabled(page, "Place all")
+        button = _visible_enabled(page, "Place all on")
         if button:
             button.click()
             page.wait_for_timeout(100)
@@ -334,7 +334,7 @@ def _to_attack_phase(page, deadline=12.0):
         text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
         if "Attack?" in text or "attacks" in text or "From " in text:
             return True
-        button = _visible_enabled(page, "Place all")
+        button = _visible_enabled(page, "Place all on")
         if button:
             button.click(); page.wait_for_timeout(150); continue
         button = _visible_enabled(page, "Place armies")
@@ -498,7 +498,7 @@ def test_the_move_button_says_what_is_missing(gweb):
     for _step in range(60):
         if title.count() and title.inner_text().startswith("Move armies once"):
             break
-        for name in ("No more attacks", "Place armies", "Place all", "Suggest"):
+        for name in ("No more attacks", "Place armies", "Place all on", "Suggest"):
             button = _visible_enabled(page, name)
             if button:
                 button.click()
@@ -527,7 +527,7 @@ def test_a_sent_message_leaves_the_box(gweb):
     for _step in range(60):  # until the set-up is over
         if page.locator("#c-msg-text").count():
             break
-        for name in ("Place armies", "Place all", "Suggest"):
+        for name in ("Place armies", "Place all on", "Suggest"):
             button = _visible_enabled(page, name)
             if button:
                 button.click()
