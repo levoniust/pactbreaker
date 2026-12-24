@@ -4,8 +4,10 @@ import { api, admin, tokens, ApiError } from "./api.js";
 import { apply, boardAt, describe, important, MARKS } from "./board.js";
 import { createMap } from "./map.js";
 import { current as currentTheme } from "./themes.js";
-import { store, clear, el, loadCss, svg, toast } from "./ui.js";
+import { store, clear, el, loadCss, svg, toast, confirmDialog } from "./ui.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
+import { highlights } from "./highlights.js";
+import { withNewLimit } from "./game.js";
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
 function isObj(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -138,11 +140,17 @@ function showReplay(container, id) {
   let loaded = false;
   let lastTimelineWidth = 0;
   let resizeObserver = null;
+  let gameNames = null;
+  let hlEntries = [];
+  let hlTimer = null;
+  let hlRunning = false;
+  let forkBusy = false;
 
   // -- sound -----------------------------------------------------------------------------------
   const IMPORTANT_SOUNDS = new Set(["conquer", "betrayal", "pact", "plague", "knockout", "victory"]);
   const SPOKEN_KINDS = new Set(["message", "reply", "offer", "answer"]);
   let viewerSeat = null;
+  let gameWorld = null;
   let speechReady = false;
   let soundPanelEl = null;
   let soundPanelOutside = null;
@@ -259,10 +267,105 @@ function showReplay(container, id) {
     if (timer !== null) { clearInterval(timer); timer = null; }
     playButton.textContent = "Play";
     playButton.setAttribute("aria-pressed", "false");
+    stopHighlights();
+  }
+
+  // -- play on from here (host only) and the highlights ------------------------------------------
+
+  function stopHighlights() {
+    hlRunning = false;
+    if (hlTimer !== null) { clearTimeout(hlTimer); hlTimer = null; }
+    hlPlayButton.textContent = "Play the highlights";
+    hlPlayButton.setAttribute("aria-pressed", "false");
+  }
+
+  function indexOfNo(no) {
+    return events.findIndex((ev) => isObj(ev) && ev.no === no);
+  }
+
+  // each moment for about six seconds: the map starts ten events before it and moves to it
+  function toggleHighlights() {
+    if (hlRunning) { stopHighlights(); return; }
+    if (!loaded || !hlEntries.length) return;
+    stopPlaying();
+    hlRunning = true;
+    hlPlayButton.textContent = "Stop the highlights";
+    hlPlayButton.setAttribute("aria-pressed", "true");
+    let k = 0;
+    const showOne = () => {
+      if (!hlRunning || destroyed) return;
+      const target = indexOfNo(hlEntries[k].no);
+      const start = Math.max(0, target - 10);
+      goTo(start, false, true);
+      let i = start;
+      const advance = () => {
+        if (!hlRunning || destroyed) return;
+        if (i < target) {
+          i += 1;
+          goTo(i, false, true);
+          hlTimer = setTimeout(advance, 550);
+        } else {
+          hlTimer = setTimeout(() => {
+            k += 1;
+            if (k >= hlEntries.length) { stopHighlights(); return; }
+            showOne();
+          }, 800);
+        }
+      };
+      hlTimer = setTimeout(advance, 550);
+    };
+    showOne();
+  }
+
+  function buildHighlights() {
+    clear(hlList);
+    const list = highlights(events, gameNames, gameWorld);
+    hlEntries = Array.isArray(list) ? list : [];
+    if (!hlEntries.length) {
+      hlList.appendChild(el("li", { class: "a-dim" }, "Nothing special happened in this game."));
+      hlPlayButton.hidden = true;
+      return;
+    }
+    hlPlayButton.hidden = false;
+    for (const h of hlEntries) {
+      const target = indexOfNo(h.no);
+      const button = el("button", { type: "button", class: "a-hl-item",
+        onclick: () => { if (target >= 0) goTo(target); } },
+        el("span", { class: "a-hl-title" }, h.title), h.text);
+      hlList.appendChild(el("li", {}, button));
+    }
+  }
+
+  async function playOnFromHere() {
+    if (forkBusy || destroyed) return;
+    const ev = events[index];
+    const no = isObj(ev) && isInt(ev.no) ? ev.no : null;
+    if (no === null) { toast("This moment has no number yet.", "error"); return; }
+    forkBusy = true;
+    forkButton.disabled = true;
+    try {
+      const ok = await confirmDialog("Play on from here",
+        "A new game starts from this moment, with new dice. The old game stays as it is, and the new one does not count for the scores.",
+        "Play on", "Cancel");
+      if (!ok) return;
+      const created = await withNewLimit((body) => api.fork(id, { event_no: no, ...(isObj(body) ? body : {}) }));
+      if (!isObj(created) || typeof created.id !== "string" || !created.id) {
+        throw new Error("The server did not answer with a new game.");
+      }
+      tokens.save(created.id, { seat: null, token: null,
+        host: typeof created.host_token === "string" && created.host_token ? created.host_token : null });
+      location.hash = `#/game/${created.id}`;
+    } catch (error) {
+      toast(error?.message || "The new game could not be started.", "error");
+    } finally {
+      forkBusy = false;
+      forkButton.disabled = false;
+    }
   }
 
   function startPlaying() {
     if (playing || !loaded) return;
+    stopHighlights();
     playing = true;
     playButton.textContent = "Pause";
     playButton.setAttribute("aria-pressed", "true");
@@ -648,7 +751,9 @@ function showReplay(container, id) {
   mapBox.appendChild(endOverlay);
   const sentenceEl = el("p", { class: "a-sentence", "aria-live": "polite" }, "Loading…");
   const positionText = el("p", { class: "a-position" }, "Loading…");
-  const sentenceRow = el("div", { class: "a-sentence-row" }, sentenceEl, positionText);
+  const forkButton = el("button", { type: "button", class: "btn small a-fork", hidden: true,
+    "aria-label": "Play on from here", onclick: () => playOnFromHere() }, "Play on from here");
+  const sentenceRow = el("div", { class: "a-sentence-row" }, sentenceEl, positionText, forkButton);
   const chartBox = el("div", { class: "a-chart-box" });
   const pactsTrack = el("div", { class: "a-tl-track", "data-row": "pacts" });
   const outTrack = el("div", { class: "a-tl-track", "data-row": "out" });
@@ -697,7 +802,12 @@ function showReplay(container, id) {
     tablist.appendChild(tab.button);
   }
   activateTab(tabs[0]);
-  const sideCol = el("aside", { class: "panel a-side", "aria-label": "Replay details" }, tablist, narrationPanel, thoughtsPanel, pactsPanel);
+  const hlPlayButton = el("button", { type: "button", class: "btn small a-hl-play", "aria-pressed": "false",
+    onclick: () => toggleHighlights() }, "Play the highlights");
+  const hlList = el("ul", { class: "a-hl-list" });
+  const hlFold = el("details", { class: "a-highlights", open: true }, el("summary", {}, "Highlights"), hlPlayButton, hlList);
+  if (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches) hlFold.open = false;
+  const sideCol = el("aside", { class: "panel a-side", "aria-label": "Replay details" }, hlFold, tablist, narrationPanel, thoughtsPanel, pactsPanel);
   const mainCol = el("div", { class: "a-main" }, mapBox, sentenceRow, timelineEl, controls);
   root.append(header, el("div", { class: "a-layout" }, mainCol, sideCol));
   clear(container);
@@ -742,8 +852,12 @@ function showReplay(container, id) {
     }
     if (destroyed) return;
     const view = isObj(loadedView) ? loadedView : {};
+    gameWorld = view.world || null;
     events = Array.isArray(view.events) ? view.events.filter(isObj) : [];
     viewerSeat = isInt(view.you?.seat) ? view.you.seat : null;
+    if (isObj(view.you) && view.you.role === "host") forkButton.hidden = false;
+    const startedEvent = events.find((ev) => ev?.type === "game_started");
+    gameNames = startedEvent && Array.isArray(startedEvent.data?.names) ? startedEvent.data.names : null;
     void voice.available().then((ok) => { if (!destroyed) speechReady = Boolean(ok); }).catch(() => {});
     if (!view.world || !events.length) {
       toast("This game has no replay yet.", "error");
@@ -772,6 +886,7 @@ function showReplay(container, id) {
     buildChart();
     buildTimeline();
     buildPacts();
+    buildHighlights();
     loaded = true;
     playButton.disabled = false;
     goTo(0, false, true);
@@ -794,6 +909,7 @@ function showReplay(container, id) {
     destroy() {
       destroyed = true;
       stopPlaying();
+      stopHighlights();
       voice.stop(); // leaving the page stops everything
       closeSoundPanel();
       document.removeEventListener("keydown", onKey);

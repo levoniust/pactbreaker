@@ -12,7 +12,7 @@
 .a-end { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--radius); padding: 16px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .a-end[hidden] { display: none; }
 .a-end-winner { margin: 0; font-size: 1.2rem; font-weight: 700; }
-.a-sentence-row { display: flex; align-items: baseline; gap: 16px; min-height: 28px; }
+.a-sentence-row { display: flex; align-items: baseline; gap: 16px; min-height: 28px; flex-wrap: wrap; }
 .a-sentence { margin: 0; font-size: 1.15rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .a-position { margin: 0; margin-left: auto; color: var(--dim); font-size: 0.85rem; white-space: nowrap; }
 .a-timeline { position: relative; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 6px 8px 6px 0; display: flex; flex-direction: column; gap: 4px; }
@@ -116,3 +116,16 @@
 .a-sound--muted .a-sound-slash { display: block; }
 .a-sound--muted .a-sound-waves { display: none; }
 .a-soundpanel { position: fixed; z-index: 60; width: 280px; max-width: calc(100vw - 16px); padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); }
+
+/* -- play on from here, and the highlights panel ------------------------------------------------ */
+
+.a-fork { margin-left: 8px; min-height: 32px; padding: 4px 10px; font-size: 0.88rem; }
+.a-highlights { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-2); padding: 6px 10px 8px; }
+.a-highlights > summary { cursor: pointer; font-weight: 700; font-size: 0.95rem; min-height: 32px; }
+.a-highlights > summary:hover { color: var(--accent); }
+.a-hl-play { margin: 8px 0; min-height: 32px; padding: 4px 10px; font-size: 0.88rem; }
+.a-hl-play[hidden] { display: none; }
+.a-hl-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.a-hl-item { display: block; width: 100%; text-align: left; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); font: inherit; font-size: 0.88rem; cursor: pointer; overflow-wrap: anywhere; }
+.a-hl-item:hover { border-color: var(--accent); }
+.a-hl-title { display: block; font-weight: 700; }

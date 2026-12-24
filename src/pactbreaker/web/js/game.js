@@ -42,7 +42,7 @@ function needsCloudLimit(error) {
 }
 
 // the small dialog that asks for a new limit, in the same words as the new-game box
-async function cloudLimitDialog() {
+export async function cloudLimitDialog() {
   let value = CLOUD_LIMIT_DEFAULT;
   const input = el("input", {
     type: "number", inputmode: "numeric", min: "1", step: String(CLOUD_LIMIT_STEP),
@@ -77,7 +77,7 @@ async function cloudLimitDialog() {
 }
 
 // run the call; when the game wants a new limit, ask for it and run again
-async function withNewLimit(run) {
+export async function withNewLimit(run) {
   try {
     return await run(undefined);
   } catch (error) {
