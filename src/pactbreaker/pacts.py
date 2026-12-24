@@ -5,7 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .model import Pact, RuleError
+from . import plague
+from .model import Pact, Phase, RuleError
 
 _KINDS = ("ceasefire", "shared_border", "joint_target", "end_pact")
 _KIND_FIELDS = {
@@ -428,6 +429,12 @@ def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
         signed_turn=state.turn_no,
     )
     state.pacts.append(pact)
+    # start_turn has run already: whoever can still attack in this turn has the target within reach now
+    active, target = state.turn.seat, normalised.get("target")
+    if normalised["kind"] == "joint_target" and active in (a, b) and state.phase in (Phase.REINFORCE, Phase.ATTACK):
+        due = state.turn.armies_due if state.phase == Phase.REINFORCE else 0
+        if plague.in_reach(state, active, target, due):
+            pact.reachable.append(active)
     _emit(
         emit,
         "pact_signed",

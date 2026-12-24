@@ -687,14 +687,14 @@ def test_server_stop_then_continue_with_removed_model_is_409_then_replace_allows
 
 
 @T
-def test_server_fork_with_removed_model_stores_nothing(server):
+def test_server_fork_with_removed_model_waits_for_a_player(server):
     client, _httpd, admin = server
     _, model = client.req("POST", "/api/models", {"name": "M", "url": "http://127.0.0.1:9/v1", "model": "m1"}, token=admin)
     _, game = client.req("POST", "/api/games", {"settings": {"players": 2, "territories": 12, "regions": 3},
                                                 "seats": [{"kind": "llm", "name": "Ann", "model_id": model["id"]},
                                                           {"kind": "bot", "name": "Bob", "bot": "greedy"}]}, token=admin)
     client.req("DELETE", f"/api/models/{model['id']}", token=admin)
-    status, _ = client.req("POST", f"/api/games/{game['id']}/fork", {"event_no": 2}, token=game["host_token"])
-    assert status == 400
-    _, listing = client.req("GET", "/api/games", token=admin)
-    assert len(listing["games"]) == 1
+    status, copy = client.req("POST", f"/api/games/{game['id']}/fork", {"event_no": 2}, token=game["host_token"])
+    assert status == 201, copy  # since round 25: like a saved game, it waits for another player on that seat
+    status, body = client.req("POST", f"/api/games/{copy['id']}/resume", {}, token=copy["host_token"])
+    assert status == 409 and body["error"]["code"] == "model_gone", body

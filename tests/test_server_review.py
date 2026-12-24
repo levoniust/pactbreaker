@@ -597,17 +597,22 @@ def test_settings_check_valid_and_bad_json(server):
     assert status == 400 and body["error"]["code"] == "bad_json"
 
 
-def test_fork_with_a_forgotten_model_stores_nothing(server):
+def test_fork_with_a_forgotten_model_waits_for_another_player(server):
     client, _httpd, admin = server
     _s, model, _ = client.req("POST", "/api/models",
                               {"name": "M", "url": "http://127.0.0.1:9/v1", "model": "m1"}, token=admin)
     game = make_game(client, admin, [{"kind": "llm", "name": "Ann", "model_id": model["id"]},
                                      {"kind": "bot", "name": "Bob", "bot": "greedy"}])
     client.req("DELETE", f"/api/models/{model['id']}", token=admin)
-    status, _body, _ = client.req("POST", f"/api/games/{game['id']}/fork", {"event_no": 2}, token=game["host_token"])
-    assert status == 400
-    _s, listing, _ = client.req("GET", "/api/games", token=admin)
-    assert len(listing["games"]) == 1
+    status, copy, _ = client.req("POST", f"/api/games/{game['id']}/fork", {"event_no": 2}, token=game["host_token"])
+    assert status == 201, copy
+    status, body, _ = client.req("POST", f"/api/games/{copy['id']}/resume", {}, token=copy["host_token"])
+    assert status == 409 and body["error"]["code"] == "model_gone", body
+    status, body, _ = client.req("POST", f"/api/games/{copy['id']}/replace",
+                                 {"seat": 0, "spec": {"kind": "bot", "bot": "greedy", "name": "Ann"}}, token=copy["host_token"])
+    assert status == 200, body
+    status, body, _ = client.req("POST", f"/api/games/{copy['id']}/resume", {}, token=copy["host_token"])
+    assert status == 200, body
 
 
 def test_a_slow_sender_is_cut_off_after_the_total_limit(server, monkeypatch):

@@ -194,7 +194,7 @@ message. After `offers_per_pact` offers in one talk only accept or refuse remain
 ### plague.py
 ```python
 def best_chance(state, seat, armies_due: int, target: int | None = None) -> float
-def start_turn(state, seat) -> None              # fills best_chance, best_by_target and pacts' `reachable`; needs turn.armies_due
+def start_turn(state, seat) -> None              # fills best_chance, best_by_target and pacts' `reachable` (pacts.sign does it for the seat on turn, before MOVE); needs turn.armies_due
 def record_attack(state, defender: int | None, free_before: int, defenders: int, lost: int, captured: bool) -> float   # returns this attack's chance
 def turn_chance(state) -> float                  # 1 - fail_chance
 def needed(state) -> float                       # effort_share * best_chance
@@ -425,7 +425,7 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | `GET /api/games/ID` | view for the caller's token: seat, host (watching) or none |
 | `GET /api/games/ID/live?after=NO` | SSE: events, text, status this caller may see |
 | `POST /api/games/ID/act` | `{action, number}` with a seat token; `number` comes from the last view |
-| `POST /api/games/ID/pause`, `/resume`, `/stop`, `/continue`, `/fork`, `/replace` | host token. A saved game whose model was removed from the book opens paused; `/resume` and `/continue` answer 409 `model_gone` until `/replace` has given that seat to another. `/fork` with people at the table only when the minds are open (409 `still_secret`); its body may show `seat_token`: that seat keeps a key in the copy, the other people join with the new room code |
+| `POST /api/games/ID/pause`, `/resume`, `/stop`, `/continue`, `/fork`, `/replace` | host token. A saved game whose model was removed from the book opens paused, and so does a copy made with `/fork`; `/resume` and `/continue` answer 409 `model_gone` until `/replace` has given that seat to another. `/fork` with people at the table only when the minds are open (409 `still_secret`); its body may show `seat_token`: that seat keeps a key in the copy, the other people join with the new room code |
 | `POST /api/games/ID/watch` | host only: `{}` or `{"minds": bool}` -> `{"watch_token"}` (a new one ends the old); `{"off": true}` ends the link and closes its streams. The watch token works only for `GET /api/games/ID`, `.../live` and `.../thoughts` (thoughts only when minds are open for a watcher); every POST with it gets 403. Only its SHA-256 hash is kept, in a token vault like the others, so it survives a restart and ends with the game. A watcher sees the outsider view (`views.view` with a seat nobody has) while the game runs — public board, public talk and public pacts only, no army numbers under fog — even in an open-minds game, unless `{"minds": true}` was asked for and no person plays; after the game is over, the watcher sees what everybody at the table sees (`views.spectator`). |
 | `GET /api/games/ID/report`, `/export`; `POST /api/import` | |
 | `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |

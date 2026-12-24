@@ -92,6 +92,15 @@ def best_chance(state, seat, armies_due: int, target: int | None = None) -> floa
     return best
 
 
+def in_reach(state, seat: int, target: int, due: int) -> bool:
+    """Whether the seat has a land beside the target with an army that is free, or will be with `due` new ones."""
+    return any(
+        state.owner[neighbour] == target
+        for tid in state.owned(seat) if state.free_armies(tid) + due > 0
+        for neighbour in state.world.neighbours(tid)
+    )
+
+
 def start_turn(state, seat) -> None:
     """Fill best_chance, best_by_target and pacts' reachable for the new turn."""
     state.turn.seat = seat
@@ -115,19 +124,7 @@ def start_turn(state, seat) -> None:
             continue
         if _player(state, target) is None or not _player(state, target).alive:
             continue
-        reachable = False
-        for tid in state.owned(seat):
-            if tid < 0 or tid >= len(state.armies) or tid >= len(state.world.territories):
-                continue
-            if state.free_armies(tid) + due <= 0:
-                continue
-            for neighbour in state.world.neighbours(tid):
-                if 0 <= neighbour < len(state.owner) and state.owner[neighbour] == target:
-                    reachable = True
-                    break
-            if reachable:
-                break
-        if reachable and seat not in pact.reachable:
+        if in_reach(state, seat, target, due) and seat not in pact.reachable:
             pact.reachable.append(seat)
 
 

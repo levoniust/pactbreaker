@@ -431,26 +431,15 @@ def test_the_attack_step_names_the_targets_and_my_own_lands(page_game):
 def test_a_click_on_my_own_weak_land_says_that_it_is_mine(page_game):
     page, game = page_game
     assert to_attack(page)
-    for _attack in range(12):  # after a win the land the armies came from keeps one
-        view = view_of(page._web, game)
-        weak = [i for i, land in enumerate(view["territories"]) if land["owner"] == 0 and free_of(view, i) < 1]
-        strong = [i for i in pickable_ids(page) if free_of(view, i) >= 1]
-        if weak and strong:
-            break
-        page.get_by_role("button", name="Suggest", exact=True).click()
-        page.wait_for_timeout(500)
-        button = page.get_by_role("button", name="Attack", exact=True)
-        if not (button.count() and button.is_enabled()):
-            pytest.skip("no good attack in this world")
-        button.click()
-        button.wait_for(state="detached", timeout=5000)  # now "No target yet"
-        page.wait_for_timeout(300)
-        assert "nobody" not in page.locator(".g-turn-sentence").inner_text()
-        cancel = page.get_by_role("button", name="Cancel", exact=True)
-        if cancel.count():  # the land just taken is chosen already
-            cancel.click()
-    else:
-        pytest.skip("no weak land came up in this world")
+    state = next(record for record in page._web.httpd.games() if record.id == game["id"]).game.state
+    first, second = [land for land, owner in enumerate(state.owner) if owner == 0][:2]
+    beside = next(land for land in state.world.neighbours(first) if land != second)
+    state.owner[beside] = 1  # the strong one has somebody to attack, the weak one has only the army that must stay
+    state.armies[first], state.armies[second] = 6, 1
+    page.reload()
+    page.locator(".pb-land.pb-pickable").first.wait_for(timeout=8000)
+    view = view_of(page._web, game)
+    strong, weak = [first], [second]
     names = [land["name"] for land in view["world"]["territories"]]
     page.locator(f'.pb-land[data-id="{strong[0]}"]').press("Enter")
     page.locator(f'.pb-land[data-id="{weak[0]}"]').press("Enter")

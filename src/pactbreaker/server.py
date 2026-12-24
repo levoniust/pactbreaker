@@ -2034,7 +2034,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # Budget and models first: a refused fork must store nothing.
         seats = [dict(seat) for seat in record.seats]
         budget = self._budget_for(seats, cloud_requests)
-        runner_seats = self._resolve_models(seats, budget)
+        runner_seats = self._resolve_models(seats, budget, saved=True)  # a removed model: the copy waits for /replace
         new_id = self.server.store.fork(record.id, event_no)
         game, meta = self.server.store.load(new_id)
         _keep_shown_names(record, game)
