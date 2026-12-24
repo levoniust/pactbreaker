@@ -190,10 +190,11 @@ def test_attack_suggest_chooses_without_sending(page_game):
     before = view_of(page._web, game)
     page.get_by_role("button", name="Suggest", exact=True).click()
     page.locator(".g-advice, .g-region", has_text=re.compile("^(Suggested|No good attack|With it all of)")).first.wait_for(timeout=6000)
-    # the map is random: now and then no attack has a chance of 60 %, and then nothing may be chosen
-    chosen = 0 if "No good attack" in " ".join(page.locator(".g-advice, .g-region").all_inner_texts()) else 1
-    assert page.locator(".pb-land.pb-from").count() == chosen
-    assert page.locator(".pb-land.pb-to").count() == chosen
+    # the map is random: now and then no attack has a chance of 60 %; then only the best land to attack from is chosen
+    said = " ".join(page.locator(".g-advice, .g-region").all_inner_texts())
+    good = "No good attack" not in said
+    assert page.locator(".pb-land.pb-from").count() == (1 if good or "The best is" in said else 0), said
+    assert page.locator(".pb-land.pb-to").count() == (1 if good else 0), said
     after = view_of(page._web, game)
     assert after["phase"] == before["phase"] and after["turn"]["seat"] == before["turn"]["seat"]
     assert_clean(page._web)
@@ -696,4 +697,41 @@ def test_your_own_lands_stand_out(gweb):
     others = [f for owner, f in fills if owner != "0"]
     assert mine and others and min(mine) > 3 * max(others)
     assert page.locator(".g-player-short").first.inner_text() == "You"
+    assert_clean(gweb)
+
+
+def test_a_press_on_a_chance_chooses_the_land_it_belongs_to(gweb):
+    """In a small land the label hangs over the border: a press on it used to choose the neighbour."""
+    settings = quick_settings()
+    settings.update(territories=36, regions=6)
+    game = gweb.new_game(["person", "bot"], settings=settings)
+    page = open_game(gweb, game, viewport=(390, 844))
+    assert to_attack(page)
+    state = next(record for record in gweb.httpd.games() if record.id == game["id"]).game.state
+    for tid in range(len(state.owner)):  # every third land is mine and strong
+        state.owner[tid], state.armies[tid] = (0, 9) if tid % 3 == 0 else (1, 2)
+    page.reload()
+    page.locator(".pb-badge:visible", has_text="%").nth(5).wait_for(timeout=8000)
+    boxes = {}
+    for badge in page.locator(".pb-badge:visible", has_text="%").all():
+        boxes[int(badge.get_attribute("data-land"))] = badge.locator(".pb-badge-bg").bounding_box()
+    pressed, wrong = 0, []
+    for tid, box in boxes.items():
+        for across, down in ((0.1, 0.85), (0.9, 0.85), (0.5, 0.9)):
+            x, y = box["x"] + box["width"] * across, box["y"] + box["height"] * down
+            if any(o["x"] <= x <= o["x"] + o["width"] and o["y"] <= y <= o["y"] + o["height"] for t, o in boxes.items() if t != tid):
+                continue  # two labels lie over each other here
+            page.evaluate("""([x, y]) => { const svg = document.querySelector('.pb-land').ownerSVGElement;
+                for (const type of ['pointerdown', 'pointerup']) svg.dispatchEvent(new PointerEvent(type,
+                    {clientX: x, clientY: y, pointerId: 7, pointerType: 'mouse', bubbles: true})); }""", [x, y])
+            chosen = page.locator(".pb-land.pb-to").evaluate_all("els => els.map(el => Number(el.dataset.id))")
+            pressed += 1
+            if chosen != [tid]:
+                wrong.append((tid, chosen))
+            page.keyboard.press("Escape")
+            break_out = page.get_by_role("button", name="Cancel", exact=True)
+            if break_out.count():
+                break_out.click()
+    print("pressed", pressed, "wrong", len(wrong))
+    assert pressed >= 10 and not wrong, (pressed, wrong)
     assert_clean(gweb)

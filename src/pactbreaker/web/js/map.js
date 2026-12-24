@@ -1128,10 +1128,27 @@ export function createMap(container, worldInput, themeInput) {
     }
     return bestDistance <= threshold ? best : null;
   }
+  // The land whose chance is written here. In a small land the label hangs over
+  // the border, and whoever presses it means the land it belongs to.
+  function badgeAt(point) {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const [id, entry] of landById) {
+      if (!selection.choices.has(id) || !entry.badge || !entry.badgeBg || entry.badge.style.display === "none") continue;
+      const [x, y, w, h] = ["x", "y", "width", "height"].map((name) => Number(entry.badgeBg.getAttribute(name)));
+      if (!(point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h)) continue;
+      const distance = Math.hypot(point.x - (x + w / 2), point.y - (y + h / 2));
+      if (distance < bestDistance) { bestDistance = distance; best = id; }
+    }
+    return best;
+  }
+
   // A real click: inside a polygon, or within 14 px (24 px on touch) of its
   // edge. Pickable lands go to onPick; a land that cannot be chosen now goes
   // to onReject so the panel can say why. Anything farther away is nothing.
   function pickAt(worldPoint) {
+    const labelled = badgeAt(worldPoint);
+    if (labelled !== null) { pick(labelled); return; }
     const scale = screenScale() || 1;
     const threshold = lastPointerType === "touch" ? 24 : 14;
     let inside = null;

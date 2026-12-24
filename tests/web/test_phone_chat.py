@@ -35,7 +35,7 @@ def test_old_advice_does_not_reach_the_next_stage(page_game):
     page, _game = page_game
     assert to_attack(page)
     page.get_by_role("button", name="Suggest", exact=True).click()
-    page.locator(".g-advice").wait_for(timeout=8000)
+    page.locator(".g-advice, .g-region").first.wait_for(timeout=8000)  # the second when it would complete a region
     page.get_by_role("button", name="No more attacks", exact=True).click()
     page.get_by_text("Move armies once").wait_for(timeout=8000)
     assert page.locator(".g-advice").count() == 0
