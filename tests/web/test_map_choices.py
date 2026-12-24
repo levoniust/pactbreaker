@@ -483,3 +483,20 @@ def test_a_phone_held_sideways_shows_map_and_buttons_together(gweb, size):
     page.wait_for_timeout(200)
     assert page.evaluate(inside, [".g-map", ".g-chatwrap", ".c-composer"]) == [True] * 3  # the talk beside the map
     assert_clean(gweb)
+
+
+@pytest.mark.parametrize("size", [(820, 1180), (768, 1024), (800, 700), (1000, 640)])
+def test_an_upright_tablet_has_room_to_talk(gweb, size):
+    """The talk was an empty strip there, 20 px high."""
+    game = gweb.new_game(["person", "bot", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.get_by_role("button", name="Suggest").wait_for(timeout=8000)
+    page.wait_for_timeout(300)
+    chat, body, composer = (page.locator(name).bounding_box() for name in (".g-chatwrap", ".c-body", ".c-composer"))
+    assert chat["height"] >= 320 and body["height"] >= 100, (chat, body)
+    assert composer["y"] + composer["height"] <= chat["y"] + chat["height"] + 1
+    assert page.locator(".g-map").bounding_box()["height"] >= 300
+    if size[1] > 1000:  # all of it on one screen
+        assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
+    assert_clean(gweb)

@@ -513,7 +513,7 @@
 @media (max-width: 1023px) {
   .g-root {
     height: auto;
-    min-height: 0;
+    min-height: calc(100dvh - 20px);
   }
 
   .g-main {
@@ -534,8 +534,8 @@
 
   .g-mapwrap,
   .g-map {
-    min-height: 380px;
-    height: 46vh;
+    min-height: 340px;
+    height: calc(100dvh - 670px); /* what the lines above, the turn and the talk leave */
   }
 
   .g-map .pb-map {
@@ -544,7 +544,7 @@
   }
 
   .g-chatwrap {
-    max-height: 320px;
+    flex: 1 0 325px; /* a tablet held upright: the talk takes what the map leaves, never less than it needs */
   }
 }
 
@@ -582,7 +582,7 @@
 
   .g-root[data-phone-tab="chat"] .g-chatwrap {
     display: flex;
-    max-height: none;
+    flex: none;
     height: calc(100dvh - 144px); /* like a messenger: the talk fills the screen, the writing box is at its foot */
     min-height: 320px;
   }
@@ -654,6 +654,7 @@
   }
 
   .g-root {
+    min-height: 0;
     --g-side: clamp(290px, 44vw, 380px);
     display: grid;
     grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr) var(--g-side);
