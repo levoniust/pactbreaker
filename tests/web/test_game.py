@@ -467,3 +467,25 @@ def test_cheat_keys_open_a_dialog(gweb):
     page.keyboard.press("Escape")
     page.wait_for_timeout(300)
     assert_clean(gweb)
+
+
+def test_placing_says_what_stands_next_door(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.locator(".pb-land.pb-pickable").first.wait_for(timeout=8000)
+    status, view, _ = gweb.request("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])
+    assert status == 200
+    lands, names = view["territories"], [land["name"] for land in view["world"]["territories"]]
+    land = int(_pickable_ids(page)[0])
+    page.locator(f'.pb-land[data-id="{land}"]').press("Enter")
+    sentence = page.locator(".g-turn-sentence")
+    sentence.filter(has_text=f"{names[land]} will have {lands[land]['armies'] + 1}.").wait_for(timeout=3000)
+    near = [b if a == land else a for a, b in (edge[:2] for edge in view["world"]["edges"]) if land in (a, b)]
+    enemies = [n for n in near if lands[n]["owner"] == 1]
+    text = sentence.inner_text()
+    if enemies:
+        most = max(lands[n]["armies"] for n in enemies)
+        assert text.endswith(f" with {most}.") and any(f"on {names[n]} with" in text for n in enemies if lands[n]["armies"] == most), text
+    else:
+        assert "safe here" in text or "only empty land" in text, text
+    assert page.locator(f'.pb-land[data-id="{land}"] .pb-land-plus').text_content() == "+1"

@@ -525,6 +525,18 @@ export function show(container, params) {
     return neighboursOf(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat);
   }
 
+  /** One sentence for whoever places armies: what stands next to this land. */
+  function nextDoor(territoryId) {
+    const others = attackTargets(territoryId);
+    if (!others.length) return "Only your own lands are next to it, so it is safe here.";
+    const enemies = others.filter((next) => isInt(ownerOf(next)));
+    const seen = enemies.filter(armiesKnown).sort((a, b) => armiesOf(b) - armiesOf(a));
+    if (!enemies.length) return others.every(armiesKnown) ? "No enemy is next to it, only empty land." : "Nobody can be seen next to it.";
+    if (!seen.length) return "An enemy is next to it.";
+    const top = seen[0];
+    return `${enemies.length > 1 ? "Strongest enemy next to it" : "The enemy next to it"}: ${seatInfo(ownerOf(top)).name} on ${landName(top)} with ${armiesOf(top)}.`;
+  }
+
   function attackSources() {
     const seat = mySeat();
     return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasEnemyNeighbour(entry));
@@ -1117,9 +1129,9 @@ export function show(container, params) {
     const setUp = phaseNow() === "placement"; // once, before round 1; it looks like the new armies of every turn
     const why = setUp ? "Your starting armies, only once. " : view?.round === 1 ? "Every turn begins with new armies. " : "";
     const sentence = remaining === 0
-      ? "All placed. Use Place armies to carry on."
+      ? "You can still change it: Undo takes back the last one."
       : placeSelected !== null && isInt(placeSelected)
-        ? `${landName(placeSelected)} is chosen: each ${CLICK.toLowerCase()} on a land adds 1 army, or put the rest here.`
+        ? `${landName(placeSelected)} will have ${armiesOf(placeSelected) + (placing.get(placeSelected) || 0)}. ${nextDoor(placeSelected)}`
         : matchMedia("(pointer: coarse)").matches ? why + "Each tap on one of your lands adds 1 army. Press and hold adds 5."
           : why + (TOUCH ? "Each tap on one of your lands adds 1 army. Press and hold adds 5." : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.");
     const details = (pickReason || adviceText) ? el("div", { class: "g-turn-details" },

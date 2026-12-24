@@ -474,3 +474,8 @@
   .pb-map-svg:has(.pb-pickable) .pb-region-label { display: none; }
   .pb-has-badges .pb-land-name { visibility: hidden; } /* room for numbers and chances; the panel below names both lands */
 }
+
+.pb-land-plus {
+  font-size: 0.6em;
+  fill: var(--text);
+}
