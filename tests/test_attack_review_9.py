@@ -174,6 +174,7 @@ class _FakeSpeech:
                 with outer.lock:
                     outer.inflight += 1
                     outer.max_inflight = max(outer.max_inflight, outer.inflight)
+                counted = True
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
                     body = self.rfile.read(length)
@@ -186,14 +187,18 @@ class _FakeSpeech:
                         outer.drip(self.wfile)
                         return
                     status, ctype, data = outer.reply(parsed)
+                    with outer.lock:
+                        outer.inflight -= 1  # before the answer leaves: the next request may come at once
+                    counted = False
                     self.send_response(status)
                     self.send_header("Content-Type", ctype)
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     self.wfile.write(data)
                 finally:
-                    with outer.lock:
-                        outer.inflight -= 1
+                    if counted:
+                        with outer.lock:
+                            outer.inflight -= 1
 
             def log_message(self, *args):
                 pass

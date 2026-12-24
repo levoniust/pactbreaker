@@ -1623,6 +1623,8 @@ function modelsScreen(container) {
     root.appendChild(el("h1", { tabindex: -1 }, "AI models"));
     root.appendChild(el("p", { class: "s-help" },
       "AI models are the minds your AI players play with."));
+    root.appendChild(el("p", { class: "row" },
+      el("a", { class: "btn", href: "#/speech" }, "Spoken messages")));
 
     const list = el("div", { class: "grid s-model-list" });
     for (const model of models) list.appendChild(modelCard(model, refresh));
