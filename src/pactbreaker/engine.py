@@ -560,6 +560,7 @@ class Game:
         chance = plague.record_attack(state, defender, free_before, defenders_before, lost, captured)
         if captured:
             pacts.on_captured(state, dst)
+            plague.record_reach(state, seat)  # the new land may lie beside the target of a pact
         emit(
             "attack_ended",
             {

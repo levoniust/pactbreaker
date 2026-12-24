@@ -114,6 +114,11 @@ def start_turn(state, seat) -> None:
     state.turn.captured = False
     state.turn.captured_from = []
     state.turn.fail_by_target = {}
+    record_reach(state, seat, due)
+
+
+def record_reach(state, seat: int, due: int = 0) -> None:
+    """Remember in the joint-target pacts of this seat that it can attack their target now."""
     for pact in state.pacts:
         if pact.status != "active" or seat not in (pact.a, pact.b):
             continue
@@ -133,6 +138,7 @@ def before_attack(state, seat: int, defender: int | None) -> None:
 
     The start of the turn knew no chance against it, so without this no attack on it could count as a real try.
     """
+    record_reach(state, seat)
     if defender is not None and state.turn.best_by_target.get(defender, 0.0) <= 0:
         state.turn.best_by_target[defender] = best_chance(state, seat, 0, target=defender)
 

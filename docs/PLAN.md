@@ -128,7 +128,7 @@ The game never blocks the breaking of a pact. It only records it.
   Territories taken later do not count.
 - Joint target: if you made no real try against the target before the deadline (same meaning as under Black Death, but compared
   with the best chance against that target; if it came within reach only during your turn, the best chance just before your
-  first attack on it). Only attacks after the signing count. This is judged per player. If the target is eliminated before you tried, or was never within your reach, the
+  first attack on it). Only attacks after the signing count. This is judged per player. If the target is eliminated before you tried, or was never within your reach (not even in the middle of one of your turns), the
   pact ends for you as neither kept nor broken.
 
 **Pact yield (setting `pact_yield`, 0 to 3, default 0):** at reinforcement a player gets this many extra armies for every *public* ceasefire that is still active, was signed in an earlier round, and whose partner is still alive — at most one per partner. A broken, ended or secret ceasefire gives nothing, and no yield is paid when only two players are left.

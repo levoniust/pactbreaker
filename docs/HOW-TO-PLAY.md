@@ -237,7 +237,7 @@ A pact is an official deal the game records. It has a promise and what backs it.
   against that target (if it came within reach only during your turn: the best chance just before your first attack on
   it). At the end of the pact, a side that really tried is kept; a side that was close enough to
   attack the target but did not get a real try breaks the pact; and a side whose target was eliminated before it
-  tried, or who was never close enough, is neither kept nor broken. If a target is eliminated before the pact reaches
+  tried, or who was never close enough, not even in the middle of a turn, is neither kept nor broken. If a target is eliminated before the pact reaches
   its end, the pact ends at once for its sides in the same way — with no break at all.
 
 - **Ending a pact early** — if both sides agree, a fourth kind of deal ends an existing pact early. Stakes go back.
