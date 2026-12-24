@@ -19,7 +19,7 @@ def _is_int(value: object) -> bool:
 
 
 def reinforcement(state: GameState, seat: int) -> int:
-    """Armies due for `seat` from territories and regions, without reserve."""
+    """Armies due for `seat` from territories, regions, escalation and pact yield, without reserve."""
     if not _is_int(seat) or not 0 <= seat < len(state.players):
         raise RuleError("bad_seat", f"unknown seat {seat!r}")
     settings = state.settings
@@ -35,6 +35,7 @@ def reinforcement(state: GameState, seat: int) -> int:
     if settings.escalation_start and settings.escalation_start > 0 and state.round >= settings.escalation_start:
         every = settings.escalation_every if settings.escalation_every > 0 else 1
         due += settings.escalation_amount * ((state.round - settings.escalation_start) // every + 1)
+    due += pacts.ceasefire_yield(state, seat)
     return due
 
 

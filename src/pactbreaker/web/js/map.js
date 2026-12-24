@@ -898,12 +898,8 @@ export function createMap(container, worldInput, themeInput) {
       entry.ownerText.textContent = seatName(owner);
       entry.ownerText.setAttribute("fill", owner === null ? theme.css["--dim"] || "#7fb6cc" : colour);
       entry.reservedText.textContent = reserved > 0 ? reserved + " kept" : "";
-<<<<<<< HEAD
       entry.reservedText.style.display = reserved > 0 ? "block" : "none";
       lastState.set(territory.id, { owner, armies, reserved });
-      const parts = [territory.name, seatName(owner), armies + " " + armyWord(armies)];
-=======
-      entry.reservedText.style.display = reserved > 0 ? "" : "none";
       const hidden = !known && owner !== null;
       entry.group.classList.toggle("pb-unknown", hidden);
       entry.hatch.setAttribute("fill", hidden ? "url(#" + hatchId + ")" : "none");
@@ -914,7 +910,6 @@ export function createMap(container, worldInput, themeInput) {
       }
       entry.lastKnown = known;
       const parts = [territory.name, seatName(owner), owner === null ? armies + " " + armyWord(armies) : hidden ? "armies not known" : armies + " " + armyWord(armies)];
->>>>>>> goblin/pactbreaker-web-fog-of-war
       if (reserved > 0) parts.push(reserved + " reserved");
       entry.group.setAttribute("aria-label", parts.join(", "));
       entry.group.dataset.owner = owner === null ? "" : String(owner);

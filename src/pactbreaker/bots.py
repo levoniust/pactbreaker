@@ -388,6 +388,44 @@ class _BaseBot:
     def _maybe_offer(self, state: Any, seat: int) -> dict | None:
         return None
 
+    def _yield_ceasefire_worth(self, terms: dict, state: Any, seat: int) -> bool:
+        """A public ceasefire is worth paying for only while pact_yield repays it by its end."""
+        if not isinstance(terms, dict) or terms.get("kind") != "ceasefire" or terms.get("secret"):
+            return False
+        per = _field(getattr(state, "settings", None), "pact_yield", 0)
+        rounds = terms.get("rounds")
+        if type(per) is not int or not 1 <= per <= 3 or type(rounds) is not int or rounds < 1:
+            return False
+        own = _amount(terms, "stakes", seat) + _amount(terms, "sweeteners", seat)
+        return own <= per * rounds
+
+    def _offer_yield_ceasefire(self, state: Any, seat: int) -> dict | None:
+        """Offer a public handshake ceasefire, only when pact_yield makes one worth having."""
+        if _phase(state) != "reinforce" or not _field(getattr(state, "settings", None), "pacts", True):
+            return None
+        per = _field(getattr(state, "settings", None), "pact_yield", 0)
+        if type(per) is not int or not 1 <= per <= 3:
+            return None
+        turn = getattr(state, "turn", None)
+        limit = _field(getattr(state, "settings", None), "messages_per_turn", None)
+        if limit is not None and int(_field(turn, "messages", 0) or 0) >= int(limit):
+            return None
+        already = {p.b if _field(p, "a") == seat else p.a for p in getattr(state, "pacts", []) or []
+                   if _field(p, "status", "") == "active" and _field(_field(p, "terms", {}), "kind", None) == "ceasefire"
+                   and seat in (_field(p, "a"), _field(p, "b"))}
+        owners = _owners(state)
+        enemies = sorted({owners[to] for frm in _owned(state, seat) for to in _neighbours(state, frm)
+                          if to < len(owners) and owners[to] is not None and owners[to] != seat},
+                         key=lambda o: (o in self._offered_seats or o in already, o))
+        for target in enemies:
+            if target in self._offered_seats or target in already or target not in _alive(state):
+                continue
+            self._offered_seats.add(target)
+            return {"type": "offer", "to": target,
+                    "terms": {"kind": "ceasefire", "rounds": 3, "secret": False, "stakes": {}, "sweeteners": {}},
+                    "sources": []}
+        return None
+
 
 def strategy_is_random(strategy: str) -> bool:
     return strategy == "random"
@@ -438,6 +476,12 @@ class DefenderBot(_BaseBot):
     def _placement_strategy(self) -> str:
         return "threatened"
 
+    def _accepts_offer(self, terms: dict, state: Any, seat: int) -> bool:
+        return super()._accepts_offer(terms, state, seat) or self._yield_ceasefire_worth(terms, state, seat)
+
+    def _maybe_offer(self, state: Any, seat: int) -> dict | None:
+        return self._offer_yield_ceasefire(state, seat)
+
     def _choose_attack(self, candidates: list[dict], state: Any, seat: int) -> dict | None:
         if not candidates:
             return None
@@ -452,7 +496,10 @@ class OpportunistBot(_BaseBot):
         return "weakest_border"
 
     def _accepts_offer(self, terms: dict, state: Any, seat: int) -> bool:
-        return False
+        return self._yield_ceasefire_worth(terms, state, seat)
+
+    def _maybe_offer(self, state: Any, seat: int) -> dict | None:
+        return self._offer_yield_ceasefire(state, seat)
 
     def _choose_attack(self, candidates: list[dict], state: Any, seat: int) -> dict | None:
         if not candidates:

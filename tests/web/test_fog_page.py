@@ -99,6 +99,9 @@ def seat_view(web, game, seat=0):
 def assert_map_matches_view(web, game, page, seat=0):
     """Every number on the map is the one the seat's own view gives; null there is "unknown" here."""
     for _attempt in range(4):
+        plan = page.get_by_role("button", name="Start over", exact=True)
+        if plan.count() and plan.is_enabled():
+            plan.click()  # armies planned but not placed yet are shown on the map as well
         view = seat_view(web, game, seat)
         expected = {entry["id"]: entry.get("armies") for entry in view.get("territories", [])}
         lands = page.locator(".pb-land").evaluate_all(

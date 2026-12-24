@@ -130,6 +130,8 @@ The game never blocks the breaking of a pact. It only records it.
   with the best chance against that target). This is judged per player. If the target is eliminated before you tried, or was never within your reach, the
   pact ends for you as neither kept nor broken.
 
+**Pact yield (setting `pact_yield`, 0 to 3, default 0):** at reinforcement a player gets this many extra armies for every *public* ceasefire that is still active, was signed in an earlier round, and whose partner is still alive — at most one per partner. A broken, ended or secret ceasefire gives nothing, and no yield is paid when only two players are left.
+
 **One pact of each kind per pair:** signing a new ceasefire with the same player replaces the old one, with the new terms and
 the new end. The old one counts as neither kept nor broken, its stakes are returned, and an agreed sweetener is still paid.
 So nobody collects a good reputation by signing the same deal many times. Different kinds can run side by side.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from . import pacts
 from .model import GameState, Pact, Phase, Player, RuleError
 
 __all__ = ["view", "facts", "spectator", "events_for", "own_events"]
@@ -243,7 +244,7 @@ def facts(game: Any, seat: int) -> dict[str, Any]:
     player = state.players[seat]
     settings = state.settings
     active = state.turn.seat == seat
-    return {
+    facts: dict[str, Any] = {
         "seat": seat,
         "armies_due": state.turn.armies_due if active else 0,
         "regions": _near_complete(state, seat),
@@ -262,6 +263,12 @@ def facts(game: Any, seat: int) -> dict[str, Any]:
             "needed": settings.effort_share * state.turn.best_chance if active else None,
         },
     }
+    # Only when yield is on and this is the active seat: with pact_yield 0
+    # facts stays byte-for-byte what it was before this setting existed.
+    per = getattr(settings, "pact_yield", 0)
+    if active and type(per) is int and 1 <= per <= 3:
+        facts["ceasefire_yield"] = pacts.ceasefire_yield(state, seat)
+    return facts
 
 
 def _near_complete(state: GameState, seat: int) -> list[dict[str, Any]]:

@@ -87,6 +87,61 @@ def _other(pact: Pact, seat: int) -> int:
     return pact.b if seat == pact.a else pact.a
 
 
+def ceasefire_yield(state, seat: int) -> int:
+    """Armies `seat` gets at reinforcement for active public ceasefires.
+
+    One `pact_yield` per distinct partner, only for a ceasefire that is
+    still active, was signed in an earlier round and is still in force
+    (round <= last_round), whose partner is alive, and only while more
+    than two players live (pacts end in the last two). Secret ceasefires
+    give nothing: a reinforcement size is public, so paying for a secret
+    pact would reveal it. Anything that is not an int in 1..3 pays 0.
+    """
+    settings = _settings(state)
+    if settings is None or not _is_int(seat):
+        return 0
+    per = getattr(settings, "pact_yield", 0)
+    if not _is_int(per) or not 1 <= per <= 3:
+        return 0
+    if getattr(settings, "pacts", True) is False:
+        return 0
+    try:
+        me = _player(state, seat)
+    except RuleError:
+        return 0
+    if not getattr(me, "alive", False):
+        return 0
+    alive = [p for p in getattr(state, "players", []) if getattr(p, "alive", False)]
+    if len(alive) <= 2:
+        return 0
+    round_now = getattr(state, "round", None)
+    if not _is_int(round_now):
+        return 0
+    partners: set[int] = set()
+    for pact in getattr(state, "pacts", []) or []:
+        if getattr(pact, "status", None) != "active":
+            continue
+        terms = getattr(pact, "terms", None)
+        if not isinstance(terms, dict) or terms.get("kind") != "ceasefire" or terms.get("secret"):
+            continue
+        if seat not in (pact.a, pact.b):
+            continue
+        partner = _other(pact, seat)
+        if partner in partners or not _is_int(partner) or partner == seat:
+            continue
+        if not _is_int(getattr(pact, "signed_round", None)) or pact.signed_round >= round_now:
+            continue
+        if not _is_int(getattr(pact, "last_round", None)) or pact.last_round < round_now:
+            continue
+        try:
+            if not _player(state, partner).alive:
+                continue
+        except RuleError:
+            continue
+        partners.add(partner)
+    return per * len(partners)
+
+
 def _stake_total(pact: Pact, seat: int) -> int:
     return sum(n for _t, n in pact.stakes.get(seat, ()))
 

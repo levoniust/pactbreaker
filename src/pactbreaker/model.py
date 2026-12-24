@@ -116,6 +116,7 @@ class Settings:
     stakes: bool = True
     sweeteners: bool = True
     max_stake: int = 0  # per player and pact, 0 = no maximum
+    pact_yield: int = 0  # extra armies per active public ceasefire signed in an earlier round, at reinforcement
     # Black Death
     black_death: bool = True
     idle_turns: int = 2

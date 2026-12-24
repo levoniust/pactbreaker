@@ -661,7 +661,7 @@ function showReplay(container, id) {
     nowLine, tipEl);
   const prevButton = el("button", { type: "button", class: "btn small", "aria-label": "Previous event", onclick: () => goTo(index - 1) }, "◀ Step back");
   const nextButton = el("button", { type: "button", class: "btn small", "aria-label": "Next event", onclick: () => goTo(index + 1) }, "Step on ▶");
-  const playButton = el("button", { type: "button", class: "btn small primary", "aria-pressed": "false", onclick: () => togglePlay() }, "Play");
+  const playButton = el("button", { type: "button", class: "btn small primary", "aria-pressed": "false", disabled: true, onclick: () => togglePlay() }, "Play");
   const importantButton = el("button", { type: "button", class: "btn small", "aria-label": "Next important moment", onclick: () => { const t = Number(importantButton.dataset.target); if (t >= 0) goTo(t); } }, "Next important");
   const betrayalButton = el("button", { type: "button", class: "btn small", onclick: () => { const t = Number(betrayalButton.dataset.target); if (t >= 0) goTo(t); } }, "Next betrayal");
   const speedGroup = el("div", { class: "a-speed", role: "group", "aria-label": "Play speed" });
@@ -773,6 +773,7 @@ function showReplay(container, id) {
     buildTimeline();
     buildPacts();
     loaded = true;
+    playButton.disabled = false;
     goTo(0, false, true);
     if (store.get("pactbreaker.replay.play", null) === id) { // just started on the new game page
       store.set("pactbreaker.replay.play", null);

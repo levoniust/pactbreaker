@@ -712,6 +712,7 @@ def instructions(settings: Any, personality: str | None = None) -> str:
     domination = _setting(settings, "domination_share", 0.6)
     round_limit = _setting(settings, "round_limit", 0)
     territory_divisor = _setting(settings, "territory_divisor", 3)
+    pact_yield = _setting(settings, "pact_yield", 0)
     min_reinforcement = _setting(settings, "min_reinforcement", 3)
     escalation_start = _setting(settings, "escalation_start", 10)
     escalation_every = _setting(settings, "escalation_every", 2)
@@ -752,6 +753,10 @@ def instructions(settings: Any, personality: str | None = None) -> str:
         )
         if secret_pacts:
             lines.append("A pact may be public or secret. Secret pacts are not shown to other players.")
+        if type(pact_yield) is int and 1 <= pact_yield <= 3:
+            lines.append(f"A public ceasefire signed in an earlier round gives each party {pact_yield} extra "
+                         f"armies at the start of their turn while it stays active and the partner is alive, "
+                         f"at most one such bonus per partner, and a secret ceasefire gives no extra armies.")
         if stakes_on:
             lines.append("Stakes are armies held as security."
                          + (f" A stake is at most {max_stake} armies per player and pact." if max_stake else ""))
@@ -1376,6 +1381,37 @@ def _top_lines(view: dict, facts: dict, kind: str) -> list[str]:
     return lines
 
 
+def _yield_from_view(view: dict) -> int:
+    """Ceasefire yield from the view alone, when facts carries no breakdown.
+
+    Mirrors pacts.ceasefire_yield on what a seat may see: active public
+    ceasefires signed in an earlier round, partner alive, at most one per
+    partner, and only while more than two players live.
+    """
+    per = _setting(_view_settings(view), "pact_yield", 0)
+    me, round_now = view.get("seat"), view.get("round")
+    if not _is_int(per) or not 1 <= per <= 3 or not _is_int(me) or not _is_int(round_now):
+        return 0
+    alive = {p.get("seat") for p in view.get("players") or [] if isinstance(p, dict) and p.get("alive")}
+    if me not in alive or len(alive) <= 2:
+        return 0
+    partners: set[int] = set()
+    for pact in view.get("pacts") or []:
+        if not isinstance(pact, dict) or pact.get("status") != "active":
+            continue
+        terms = _dict(pact.get("terms"))
+        if terms.get("kind") != "ceasefire" or terms.get("secret"):
+            continue
+        if me not in (pact.get("a"), pact.get("b")):
+            continue
+        partner = pact["b"] if pact.get("a") == me else pact["a"]
+        if _is_int(partner) and partner in alive and partner not in partners \
+                and _is_int(pact.get("signed_round")) and pact["signed_round"] < round_now \
+                and _is_int(pact.get("last_round")) and pact["last_round"] >= round_now:
+            partners.add(partner)
+    return per * len(partners)
+
+
 def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     """The seat's own lands and its armies due, in the task itself: small models miss them inside the facts."""
     me = view.get("seat")
@@ -1403,6 +1439,12 @@ def _own_numbers(view: dict, facts: dict, kind: str) -> list[str]:
     if _is_int(due):
         lines.append(f"You have exactly {due} armies to place, bonuses and reserve are already included: "
                      f"the counts must add up to {due}.")
+        yielded = _dict(facts).get("ceasefire_yield")
+        if not _is_int(yielded):
+            yielded = _yield_from_view(view) if _is_int(_setting(_view_settings(view), "pact_yield", 0)) \
+                and 1 <= _setting(_view_settings(view), "pact_yield", 0) <= 3 else None
+        if _is_int(yielded):
+            lines.append(f"Of these {due} armies, {yielded} from ceasefires.")
     return lines
 
 

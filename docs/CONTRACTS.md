@@ -156,6 +156,7 @@ def on_round_end(state, emit) -> None                           # settles pacts 
 def on_eliminated(state, seat, emit) -> None
 def on_last_two(state, emit) -> None
 def end_early(state, pact_id, emit) -> None
+def ceasefire_yield(state, seat) -> int   # `pact_yield` per distinct partner with an active public ceasefire signed in an earlier round, still in force, partner alive, more than two players alive; secret ceasefires give nothing
 ```
 Breaking: status `broken`; the breaker's `pacts_broken` goes up by one. If the armies were not collected yet: the breaker's
 reserved stake and sweetener leave the board and go to the victim's `reserve`; the victim's reservation is lifted. If they were
@@ -225,7 +226,7 @@ class Game:
     def attacks(self, seat: int) -> list[dict]                 # {"from","to","free","defenders","owner","chance"} for every possible attack
     def fallback(self, seat: int, reason: str) -> list[dict]   # open talk -> silence; own turn -> place on the most threatened border, end turn
     def to_dict(self) -> dict;  @classmethod from_dict(cls, d, dice) -> Game
-def reinforcement(state, seat) -> int                          # without `reserve`
+def reinforcement(state, seat) -> int                          # without `reserve`; includes `pact_yield` ceasefire yield
 ```
 Order of a turn: `reserve` + reinforcement -> armies_due; plague.start_turn; player acts; at the end: plague.end_turn,
 pacts.on_turn_end, eliminations, check_end. After the last living player: pacts.on_round_end, check_end(round_end=True),

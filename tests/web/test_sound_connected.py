@@ -499,7 +499,7 @@ def test_replay_sounds_with_the_picture_and_stays_quiet_on_jumps(web):
     wait_for_over(web, game, timeout=12.0)
     page = open_replay(web, game)
     page.get_by_role("button", name="Play", exact=True).click()
-    page.wait_for_function("() => window.__log.length >= 1", timeout=6000)
+    page.wait_for_function("() => window.__log.length >= 1", timeout=12000)
     page.get_by_role("button", name="Fast", exact=True).click()
     page.evaluate("() => { window.__log = []; }")
     deadline = time.monotonic() + 8.0

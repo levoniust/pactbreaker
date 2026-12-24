@@ -155,6 +155,12 @@ def _table() -> list[tuple]:
         ("max_stake", "Politics", "Max stake",
          "The most armies a player may stake in a single pact. 0 means no limit.",
          "int", 0, 1000, None, True),
+        ("pact_yield", "Politics", "Pact yield",
+         "Extra armies each partner gets at the start of their turn for every public ceasefire that was signed "
+         "in an earlier round, is still active, and whose partner is still alive (at most one per partner). "
+         "Secret ceasefires give no extra armies, so others cannot tell from the size of a reinforcement "
+         "that one exists. 0 turns it off.",
+         "int", 0, 3, None, False),
         ("black_death", "Black Death", "Black Death",
          "Whether the Black Death punishes players who sit still.",
          "bool", None, None, None, False),
@@ -441,6 +447,14 @@ def check(settings: Settings) -> list[str]:
         add(f"max_stake must be a whole number, got {max_stake!r}")
     elif max_stake < 0:
         add(f"max_stake may not be negative, got {max_stake}")
+
+    pact_yield = getattr(settings, "pact_yield", 0)
+    if not _is_int(pact_yield):
+        add(f"pact_yield must be a whole number, got {pact_yield!r}")
+    elif pact_yield < 0:
+        add(f"pact_yield may not be negative, got {pact_yield}")
+    elif pact_yield > 3:
+        add(f"pact_yield may not be more than 3, got {pact_yield}")
 
     black_death = settings.black_death
     black_death_valid = isinstance(black_death, bool)
