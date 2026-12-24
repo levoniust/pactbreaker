@@ -151,7 +151,7 @@ def test_turns_of_fast_bots_are_told_and_can_be_skipped(gweb):
       pick.value = 'slow'; pick.dispatchEvent(new Event('change')); }""")
     page.get_by_role("button", name="End turn").click()
     page.locator(".g-turn-title", has_text="turn").wait_for(timeout=4000)  # not mine again at once: the others are shown
-    page.get_by_role("button", name="Skip these moves").click(timeout=8000)
+    page.get_by_role("button", name="Skip ahead to now").click(timeout=8000)
     try:  # mine again, unless the three have knocked me out
         page.locator(".g-turn-title", has_text=re.compile("New armies|You were knocked out|Game over")).wait_for(timeout=8000)
     except Exception:
@@ -545,6 +545,8 @@ def test_lands_under_a_ceasefire_are_marked_while_i_attack(gweb):
     from pactbreaker import pacts
     page, game, source, target, _ = set_board(gweb, 12)
     set_dice(page, "off")
+    lit = page.locator(".pb-land.pb-pickable:not([data-owner='0'])")
+    lit.nth(1).wait_for(timeout=4000)  # both enemy lands in reach are lit before anything is chosen
     state = next(record for record in gweb.httpd.games() if record.id == game["id"]).game.state
     pacts.sign(state, 0, 1, {"kind": "ceasefire", "rounds": 3, "secret": False, "stakes": {}, "sweeteners": {}}, [], [], lambda *a, **k: None)
     page.reload()
@@ -552,6 +554,7 @@ def test_lands_under_a_ceasefire_are_marked_while_i_attack(gweb):
     page.locator(".pb-badge.is-pact").first.wait_for(timeout=8000)
     words = [text for text in page.locator(".pb-badge.is-pact").all_text_contents()]
     assert set(words) == {"pact"} and badge.count() <= 1
+    assert lit.count() == 0 and page.locator(".pb-land.pb-pickable").count() >= 1  # nothing invites to break a promise
     press_land(page, source)
     page.locator(".g-turn-sentence", has_text="can attack").wait_for(timeout=4000)
     page.wait_for_timeout(400)

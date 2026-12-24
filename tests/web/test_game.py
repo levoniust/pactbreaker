@@ -351,8 +351,9 @@ def test_attack_click_changes_from_and_from_again_cancels(gweb):
     for _ in range(4):  # on some worlds the bot leaves me only one land that can attack
         page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
         assert _to_attack_phase(page), "never reached the attack step"
-        ids = _pickable_ids(page)
-        if len(ids) >= 2:
+        own = page.locator(".pb-land.pb-pickable[data-owner='0']").evaluate_all("els => els.map(el => el.getAttribute('data-id'))")
+        ids = own + [land for land in _pickable_ids(page) if land not in own]  # an own land first: an enemy land chooses a pair at once
+        if own and len(ids) >= 2:
             break
     assert len(ids) >= 2, f"need two pickable lands, got {ids}"
     page.locator(f'.pb-land.pb-pickable[data-id="{ids[0]}"]').click()

@@ -597,6 +597,12 @@ export function show(container, params) {
     return "";
   }
 
+  /** What is lit while nothing is chosen: my lands that can attack, and every enemy land they reach without breaking a ceasefire. */
+  function attackChoices() {
+    const mine = attackSources();
+    return new Set([...mine, ...mine.flatMap(attackTargets).filter((land) => !underTruce(land))]);
+  }
+
   function attackSources() {
     const seat = mySeat();
     return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasEnemyNeighbour(entry));
@@ -1195,7 +1201,7 @@ export function show(container, params) {
       turnShell(turnEl,
         isHost() ? "Watching" : mine ? "Your turn" : "Not your turn",
         mine ? "One moment. If you have just written to somebody or offered a pact, the game waits for the answer." : info ? `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}.` : "Waiting...",
-        [...(queue.length > 3 ? [el("button", { type: "button", class: "btn small", onclick: () => { flushQueue(); renderTurn(); } }, "Skip these moves")] : [])]);
+        [...(queue.length > 3 ? [el("button", { type: "button", class: "btn small", onclick: () => { flushQueue(); renderTurn(); } }, "Skip ahead to now")] : [])]);
       if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
         turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
       }
@@ -1345,7 +1351,7 @@ export function show(container, params) {
   function renderAttack(panel) {
     const freeFrom = attackFrom !== null ? freeOf(attackFrom) : 0;
     let heading = "Attack?";
-    let text = CLICK + " the enemy land you want, or first one of your own. You can also stop here.";
+    let text = CLICK + " a bright enemy land to attack it, or first one of your own. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
       text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight and can attack ${targetNames(attackFrom)}. ${CLICK} the one you want: its percentage is your chance to win.`;
@@ -1393,7 +1399,7 @@ export function show(container, params) {
     turnShell(panel, heading, text, actions, details);
     if (attackFrom === null) appendWaited(panel); // the news steps aside while something is chosen
     if (attackFrom === null) {
-      try { map?.select({ choices: new Set(attackSources()), badges: attackTags(), hint: null }); } catch { /* map may not be ready */ }
+      try { map?.select({ choices: attackChoices(), badges: attackTags(), hint: null }); } catch { /* map may not be ready */ }
     } else {
       // enemy neighbours are the targets (badges on them); own sources stay
       // pickable too, so a click can start there instead

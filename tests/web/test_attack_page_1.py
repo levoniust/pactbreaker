@@ -484,7 +484,7 @@ def _click_twice_in_one_tick(page, selector):
 def test_double_click_attack_sends_one_attack(web):
     game = web.new_game([{"kind": "person", "name": "Me"}, {"kind": "bot", "bot": "greedy", "name": "Ben"}])
     page = _person_attack_page(web, game, 0)
-    pickable = page.locator(".pb-land.pb-pickable")
+    pickable = page.locator(".pb-land.pb-pickable[data-owner='0']")
     pickable.first.wait_for(timeout=10000)
     pickable.first.click()
     page.wait_for_timeout(600)
@@ -778,7 +778,7 @@ def test_act_500_shows_plain_words_and_recovers(web):
                       body='{"error": {"code": "boom", "message": "The server met a problem. Please try again."}}')
 
     page.route("**/api/games/*/act", act_500)
-    page.locator(".pb-land.pb-pickable").first.click()
+    page.locator(".pb-land.pb-pickable[data-owner='0']").first.click()
     page.wait_for_timeout(400)
     page.get_by_role("button", name="Place all").click()
     page.wait_for_timeout(300)
@@ -805,7 +805,7 @@ def test_broken_json_answer_shows_plain_words(web):
         route.fulfill(status=200, content_type="application/json", body="not-a-json-body")
 
     page.route("**/api/games/*/act", act_broken)
-    page.locator(".pb-land.pb-pickable").first.click()
+    page.locator(".pb-land.pb-pickable[data-owner='0']").first.click()
     page.wait_for_timeout(400)
     page.get_by_role("button", name="Place all").click()
     page.wait_for_timeout(300)
@@ -823,7 +823,7 @@ def test_slow_answer_says_so_and_recovers(web):
 
     held = []  # the answer waits here until the page has been looked at
     page.route("**/api/games/*/act", lambda route: held.append(route))
-    page.locator(".pb-land.pb-pickable").first.click()
+    page.locator(".pb-land.pb-pickable[data-owner='0']").first.click()
     page.wait_for_timeout(400)
     page.get_by_role("button", name="Place all").click()
     page.wait_for_timeout(300)

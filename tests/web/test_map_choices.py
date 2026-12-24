@@ -79,7 +79,7 @@ def test_placement_title_counts_down_and_preview_shows_plus(page_game):
 def test_setting_up_and_new_armies_look_different(page_game):
     page, _ = page_game
     assert wait_turn_text(page, "Your starting armies, only once.")
-    page.locator(".pb-land.pb-pickable").first.click()
+    page.locator(".pb-land.pb-pickable[data-owner='0']").first.click()
     page.get_by_role("button", name="Place all").click(timeout=5000)
     page.get_by_role("button", name="Place armies", exact=True).click(timeout=5000)
     page.locator(".g-turn-title", has_text="New armies:").wait_for(timeout=8000)
@@ -120,8 +120,9 @@ def test_attack_initial_choices_badges_and_arrow(page_game):
     expected = sorted(tid for tid, entry in enumerate(view["territories"])
                       if entry["owner"] == seat and free_of(view, tid) >= 1
                       and any(view["territories"][n]["owner"] not in (None, seat) for n in neighbours(view, tid)))
-    assert pickable_ids(page) == expected, (pickable_ids(page), expected)
-    assert page.locator(".pb-land.pb-dimmed").count() > 0
+    reached = {n for tid in expected for n in neighbours(view, tid) if view["territories"][n]["owner"] not in (None, seat)}
+    assert set(pickable_ids(page)) == {*expected, *reached}, (pickable_ids(page), expected, reached)
+    assert page.locator(".pb-land.pb-dimmed").count() == len(view["territories"]) - len({*expected, *reached})
     # click the first source
     source = expected[0]
     page.locator(f'.pb-land.pb-pickable[data-id="{source}"]').click()
@@ -419,7 +420,7 @@ def test_the_attack_step_names_the_targets_and_my_own_lands(page_game):
     assert to_attack(page)
     view = view_of(page._web, game)
     names = [land["name"] for land in view["world"]["territories"]]
-    source = pickable_ids(page)[0]
+    source = next(land for land in pickable_ids(page) if view["territories"][land]["owner"] == 0)
     page.locator(f'.pb-land[data-id="{source}"]').press("Enter")
     sentence = page.locator(".g-turn-sentence")
     sentence.filter(has_text="can attack").wait_for(timeout=3000)
