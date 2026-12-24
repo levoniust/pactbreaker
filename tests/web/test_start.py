@@ -326,6 +326,10 @@ def test_new_game_basics_and_problems(web):
     after = page.locator(".s-estimate").text_content()
     assert after != before
     assert page.locator(".s-seats .s-seat-row").count() == 6
+    # six players get a bigger map: the boxes under More settings show the same numbers as the heading
+    heading = page.locator(".s-group[data-group='World'] .s-group-line").text_content()
+    boxes = [page.locator(f"#s-set-{name}").input_value() for name in ("territories", "regions")]
+    assert heading.startswith(f"{boxes[0]} lands, {boxes[1]} groups"), (heading, boxes)
 
     # a problem stands next to its setting, and Start says what is missing
     page.locator("details.s-more > summary").click()
@@ -335,9 +339,18 @@ def test_new_game_basics_and_problems(web):
         "el => { el.value = '5'; el.dispatchEvent(new Event('change')); }")
     expect_problem = territories.locator(".s-problem")
     expect_problem.wait_for(timeout=8000)
-    assert "12" in expect_problem.inner_text()
+    assert expect_problem.inner_text() == "A map needs at least 12 lands, not 5."
     assert page.get_by_role("button", name="Start").is_disabled()
     assert "does not fit yet" in page.locator(".s-problems").inner_text()
+    # from anywhere, also with everything folded, one click leads to it
+    page.evaluate("document.querySelectorAll('details').forEach(box => { box.open = false; }); window.scrollTo(0, 0)")
+    expect_problem.wait_for(state="hidden")
+    web.screenshot_page(page, "problem-bar")
+    page.get_by_role("button", name="Show it").click()
+    expect_problem.wait_for(timeout=3000)
+    assert territories.evaluate("row => row.contains(document.activeElement)")
+    box = territories.bounding_box()
+    assert box["y"] >= 0 and box["y"] + box["height"] <= page.locator(".s-bar").bounding_box()["y"]
 
     # presets and back to default: Quick, then territories back, then everything back
     page.get_by_role("button", name="Quick", exact=True).click()
@@ -351,6 +364,22 @@ def test_new_game_basics_and_problems(web):
     page.wait_for_timeout(400)
     assert page.get_by_label("Number of players").input_value() == "4"
     assert_clean(web)
+
+
+def test_estimate_says_what_it_rests_on(web):
+    add_dead_model(web)
+    model = web.httpd.book.list()[0]
+    line = "document.querySelector('.s-estimate').textContent"
+    for known, words in ((False, "Only a guess"), (True, "Measured in earlier games.")):
+        if known:
+            web.httpd.pace_book.add(model["id"], model["effort"], 40, 4000)
+        page = open_screen(web, "#/new")
+        wait_estimate(page)
+        seat_select(page, 2).select_option("llm")
+        page.get_by_label("Seat 2: which model").select_option(label="Local (xhigh)")
+        page.wait_for_function(f"(words) => {line}.includes('Slowest') && {line}.includes(words)", arg=words, timeout=8000)
+        web.screenshot_page(page, f"estimate-{known}")
+        page.close()
 
 
 def test_a_game_of_only_bots_is_shown_from_its_first_move(web):

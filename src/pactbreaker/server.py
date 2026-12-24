@@ -46,7 +46,7 @@ from .bots import BOTS
 from .dice import SecretDice
 from .elo import Scoreboard, setup_key
 from .engine import Game
-from .estimate import duration
+from .estimate import PaceBook, duration
 from .habits import HabitBook, describe as describe_habits, habits as count_habits
 from .llm import interview as _interview
 from .llm.connect import Budget, ConnectError, NeedsKey, NoModelList, UsedUp, find_models
@@ -234,6 +234,7 @@ class GameRecord:
     room: str | None = None  # the room code of this game, if it has one
     title: str = ""  # the world's name, shown with the room
     freed: set[int] = field(default_factory=set)  # seats given away by the host; saved, so they survive a restart
+    pace_noted: bool = False  # its answer times are in the pace book
     interview_stop: threading.Event = field(default_factory=threading.Event)  # set when the server stops
     interview_lock: threading.RLock = field(default_factory=threading.RLock)  # one interview run per game
     interview_checked: bool = False  # _maybe_interviews has decided for this record
@@ -919,7 +920,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for seat in seats:
                 self._need(isinstance(seat, dict), "each seat must be an object")
             if settings is not None:
-                estimate = duration(settings, seats)
+                # only the owner of the models learns how fast they are
+                timed, measured = self.server.with_pace(seats) if self._admin_ok() else (seats, [])
+                estimate = {**duration(settings, timed), "measured": measured}
         self._json(200, {"problems": problems, "estimate": estimate})
 
     # -- /api/models (admin only) -------------------------------------------------------------
@@ -2445,6 +2448,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         The check and the mark happen under the record lock; a failure is logged, never silent.
         Interviews start here too, after the game is over and saved; they never touch the scoreboard."""
+        if record.over():
+            self.server.note_pace(record)
         try:
             with record.lock:
                 if not record.recorded and record.counted and record.game.state.phase == Phase.OVER:
@@ -2787,6 +2792,7 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.scoreboard = Scoreboard(os.path.join(self.data_dir, "scoreboard.json"))
         self.habits_book = HabitBook(os.path.join(self.data_dir, "habits.json"))
         self.tournaments = Tournaments(os.path.join(self.data_dir, "series"), self._tournament_runner)
+        self.pace_book = PaceBook(os.path.join(self.data_dir, "pace.json"))
         self.tournament_records: dict[str, GameRecord] = {}  # the running games of the series, by id
         self.web_dir = os.fspath(web_dir) if web_dir is not None else None  # None: no static files
         self.lock = threading.RLock()
@@ -2855,6 +2861,37 @@ class GameServer(http.server.ThreadingHTTPServer):
                 if record.id == game_id:
                     return record
         return None
+
+    def _effort(self, spec: dict) -> str:
+        """The thinking level a seat plays with: its own, or the one its model is set to."""
+        if spec.get("effort"):
+            return str(spec["effort"])
+        return next((str(m.get("effort") or "") for m in self.book.list() if m.get("id") == spec.get("model_id")), "")
+
+    def note_pace(self, record: GameRecord) -> None:
+        """Keep how long the models of a finished game took per answer. A fault here never stops a game."""
+        try:
+            with self.lock:
+                if record.pace_noted:
+                    return
+                record.pace_noted = True
+            for spec, stats in zip(record.seats, list(getattr(record.runner, "stats", []))):
+                if spec.get("kind") == "llm" and spec.get("model_id"):
+                    self.pace_book.add(spec["model_id"], self._effort(spec), stats.get("questions"), stats.get("seconds"))
+        except Exception as exc:
+            self.log_lines.append(f"answer times not kept: {type(exc).__name__}")
+
+    def with_pace(self, seats: list[dict]) -> tuple[list[dict], list[int]]:
+        """The seats with the times measured in games in place of guesses, and which seats those are."""
+        out, measured = [], []
+        for number, seat in enumerate(seats):
+            seconds = None
+            if isinstance(seat.get("model_id"), str):
+                seconds = self.pace_book.seconds(seat["model_id"], self._effort(seat))
+            out.append(seat if seconds is None else {**seat, "seconds": seconds})
+            if seconds is not None:
+                measured.append(number)
+        return out, measured
 
     def unregister(self, record: GameRecord) -> None:
         """Take a finished tournament game out of the live list; it is no longer watchable."""
@@ -2936,6 +2973,7 @@ class GameServer(http.server.ThreadingHTTPServer):
         def publish(kind: str, data: Any) -> None:
             record.hub.publish(kind, data)
             if kind == "status" and isinstance(data, dict) and data.get("state") in ("over", "error"):
+                self.note_pace(record)
                 self.unregister(record)
         return publish
 

@@ -414,7 +414,7 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | Call | Meaning |
 |---|---|
 | `GET /api/settings` | `describe()` and presets |
-| `POST /api/settings/check` | problems and time estimate |
+| `POST /api/settings/check` | problems and time estimate. A seat with `model_id` (and `effort`) is timed with what that model took per answer in games finished here, once there are 10 answers (`pace.json`); `estimate.measured` lists those seats (admin only) |
 | `GET/POST /api/models`, `DELETE /api/models/ID`, `POST /api/models/ID/test` | model book |
 | `GET /api/games`, `POST /api/games` | list; create `{settings, seats, world_code?, open_minds?}` -> `{id, host_token, seat_tokens}` |
 | `GET /api/games/ID` | view for the caller's token: seat, host (watching) or none |

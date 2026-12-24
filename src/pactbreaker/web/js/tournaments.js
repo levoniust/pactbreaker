@@ -433,6 +433,7 @@ function showNewForm(container) {
       if (entry && entry.model) {
         const seconds = modelSeconds(entry.model.id);
         if (seconds !== undefined) item.seconds = seconds;
+        item.model_id = entry.model.id; // the server knows its times from earlier games
       }
       return item;
     });

@@ -185,7 +185,7 @@ export const api = {
       body = { changes: s || {} };
     }
     if (seats !== undefined) body.seats = seats;
-    return call("POST", "/api/settings/check", body);
+    return call("POST", "/api/settings/check", body, adminToken()); // the owner also gets measured times
   },
   models() {
     return call("GET", "/api/models", undefined, adminToken());

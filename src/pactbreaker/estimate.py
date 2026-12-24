@@ -7,7 +7,12 @@ the estimate shorter. Measured games, when there are any, replace the guesses vi
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import tempfile
+import threading
+from pathlib import Path
 from typing import Any
 
 from .model import Settings
@@ -18,7 +23,57 @@ TURN_LOW, TURN_HIGH = 0.7, 1.5  # turns differ too, even when the number of roun
 LOW_FACTOR = 0.5
 HIGH_FACTOR = 2.0
 
-__all__ = ["decisions", "duration"]
+PACE_MIN = 10  # so many answers make a measured time worth more than the short test
+PACE_KEEP = 500  # beyond this older answers fade, so a faster computer shows soon
+
+__all__ = ["PaceBook", "decisions", "duration"]
+
+
+class PaceBook:
+    """How long each model really took per answer in games played here, by thinking level: one JSON file.
+
+    A missing or broken file starts empty, and a write that fails is no trouble: only an estimate depends on it."""
+
+    def __init__(self, path: str | os.PathLike[str]):
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self._data: dict[str, list[float]] = {}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            raw = None
+        for key, value in raw.items() if isinstance(raw, dict) else []:
+            if isinstance(value, list) and len(value) == 2 and all(map(self._usable, value)):
+                self._data[key] = [float(value[0]), float(value[1])]
+
+    @staticmethod
+    def _usable(value: Any) -> bool:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value < 1e12
+
+    def add(self, model_id: str, effort: str, questions: Any, seconds: Any) -> None:
+        if not (self._usable(questions) and self._usable(seconds) and questions >= 1):
+            return
+        with self._lock:
+            old = self._data.get(f"{model_id}|{effort}", [0.0, 0.0])
+            asked, took = old[0] + questions, old[1] + seconds
+            fade = min(1.0, PACE_KEEP / asked)
+            self._data[f"{model_id}|{effort}"] = [asked * fade, took * fade]
+            tmp = None
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(self._data, handle, indent=1, sort_keys=True)
+                os.replace(tmp, self.path)
+            except OSError:
+                if tmp is not None and os.path.exists(tmp):
+                    os.unlink(tmp)
+
+    def seconds(self, model_id: str, effort: str) -> float | None:
+        """Seconds per answer at this thinking level, or None before there are enough answers."""
+        with self._lock:
+            asked, took = self._data.get(f"{model_id}|{effort}", (0.0, 0.0))
+        return took / asked if asked >= PACE_MIN else None
 
 
 def _size_factor(territories: int) -> float:

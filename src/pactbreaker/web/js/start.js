@@ -142,6 +142,11 @@ function saveTest(modelId, result) {
   }
 }
 
+function knowsSeconds(modelId) {
+  const seconds = store.get(SECONDS_KEY, {});
+  return Boolean(seconds) && typeof seconds === "object" && Number.isFinite(seconds[modelId]);
+}
+
 function modelSeconds(modelId) {
   const seconds = store.get(SECONDS_KEY, {});
   const value = seconds && typeof seconds === "object" ? seconds[modelId] : null;
@@ -593,7 +598,8 @@ function newGameScreen(container) {
     "Working out how long this game takes…");
   const missingBox = el("p", { class: "s-problems", role: "status" });
   const startButton = el("button", { type: "button", class: "primary s-start", onclick: () => startGame() }, "Start");
-  bar.appendChild(el("div", { class: "s-bar-text" }, estimateBox, missingBox));
+  const showProblem = el("button", { type: "button", class: "quiet s-show-problem", hidden: true, onclick: () => goToProblem() }, "Show it");
+  bar.appendChild(el("div", { class: "s-bar-text" }, estimateBox, el("div", { class: "s-missing" }, missingBox, showProblem)));
   bar.appendChild(startButton);
   const cloudStepper = makeStepper(null, CLOUD_LIMIT_DEFAULT, (value) => {
     state.cloudLimit = Math.max(1, Math.min(CLOUD_LIMIT_MAX, Math.round(value)));
@@ -921,6 +927,7 @@ function newGameScreen(container) {
       state.ownGroups = groupsFor(lands);
       state.changes.regions = state.ownGroups;
     }
+    for (const name of ["territories", "regions"]) controlSyncs.get(name)?.(effective(name)); // their boxes under More settings
   }
 
   function setLands(lands) {
@@ -1241,7 +1248,7 @@ function newGameScreen(container) {
       state.worldError = "";
     } catch (error) {
       if (gen !== worldGen) return;
-      state.worldError = error.message;
+      state.worldError = plainProblem(error.message);
     }
     renderWorld();
   }
@@ -1472,7 +1479,11 @@ function newGameScreen(container) {
   function seatPayload() {
     return state.seats.map((seat) => {
       const item = { name: seatTitle(seat), kind: seat.kind === "me" || seat.kind === "friend" ? "person" : seat.kind };
-      if (seat.kind === "llm") item.seconds = modelSeconds(seat.model_id);
+      if (seat.kind === "llm") {
+        item.seconds = modelSeconds(seat.model_id); // the server prefers what it measured in games
+        if (seat.model_id) item.model_id = seat.model_id;
+        if (seat.effort) item.effort = seat.effort;
+      }
       return item;
     });
   }
@@ -1499,8 +1510,18 @@ function newGameScreen(container) {
     return pattern.test(problem);
   }
 
+  /** The server's words for somebody who never saw a setting's inner name; several problems, several sentences. */
   function plainProblem(text) {
-    let out = String(text);
+    return String(text).replace(/^(invalid settings \([^)]*\)|the settings have problems):\s*/i, "")
+      .split("; ").map(plainSentence).join(" ");
+  }
+
+  function plainSentence(text) {
+    let out = text
+      .replace(/^too many players for the map: (\d+) players need at least 3 territories each \((\d+)\), but the map has (\d+)/,
+        "$1 players need at least $2 lands, 3 each, but the map has $3")
+      .replace(/^(a map\b.*?)\bterritories, got\b/, "$1lands, not")
+      .replace(/, got (\S+)$/, ", not $1");
     const names = state.specs.map((spec) => spec.name).sort((a, b) => b.length - a.length);
     for (const name of names) {
       const spec = specOf(name);
@@ -1508,7 +1529,7 @@ function newGameScreen(container) {
     }
     for (const [value, label] of Object.entries(WIN_LABELS)) out = out.replaceAll(value, label);
     for (const [value, label] of Object.entries(SHAPE_WORDS)) out = out.replaceAll(value, label);
-    return out;
+    return capFirst(out).replace(/([^.!?])$/, "$1.");
   }
 
   function renderProblems() {
@@ -1586,7 +1607,13 @@ function newGameScreen(container) {
       return;
     }
     const slowest = estimate.slowest ? ` Slowest: ${estimate.slowest}.` : "";
-    estimateBox.textContent = `${capFirst(duration(estimate.expected))}.${slowest}${cloudSummary()}`;
+    // say what the number rests on: earlier games, a test, or nothing yet
+    const measured = Array.isArray(estimate.measured) ? estimate.measured : [];
+    const ai = state.seats.map((seat, index) => ({ seat, index })).filter(({ seat }) => seat.kind === "llm");
+    const unknown = ai.filter(({ seat, index }) => !measured.includes(index) && !knowsSeconds(seat.model_id));
+    const basis = unknown.length > 0 ? " Only a guess: not every AI has answered here before."
+      : ai.every(({ index }) => measured.includes(index)) ? " Measured in earlier games." : "";
+    estimateBox.textContent = `${capFirst(duration(estimate.expected))}.${slowest}${basis}${cloudSummary()}`;
   }
 
   function missingThings() {
@@ -1604,9 +1631,33 @@ function newGameScreen(container) {
     return missing;
   }
 
+  /** The marks at settings that do not fit now; the same setting can stand on the page twice. */
+  function problemMarks() {
+    return Object.values(problemSpans).flat().filter((span) => span.isConnected && !span.hidden);
+  }
+
+  /** Open whatever is folded around the first marked setting and put the cursor into it. */
+  function goToProblem() {
+    if (state.search.trim()) {
+      const search = moreBody.querySelector("input[type=search]");
+      if (search) {
+        search.value = "";
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+    const marks = problemMarks();
+    const mark = marks.find((span) => span.closest(".s-setting")) || marks[0]; // there it can be changed
+    if (!mark) return;
+    for (let box = mark.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
+    const row = mark.closest(".s-setting") || mark.parentElement;
+    row.scrollIntoView({ block: "center" });
+    (row.querySelector("input, select, textarea") || row.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
+  }
+
   function renderStart() {
     const missing = missingThings();
     clear(missingBox);
+    showProblem.hidden = problemMarks().length === 0;
     if (missing.length) {
       missingBox.textContent = `Before starting: ${missing.join(" ")}`;
     }

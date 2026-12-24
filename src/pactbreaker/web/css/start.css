@@ -798,3 +798,10 @@ body.has-cloud-box .s-new {
 .s-model-name { overflow-wrap: anywhere; min-width: 0; }
 .s-model-list > * { min-width: 0; }
 .s-card-sub { overflow-wrap: anywhere; }
+
+.s-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}

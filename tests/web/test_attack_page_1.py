@@ -332,8 +332,8 @@ def test_secret_pact_is_not_leaked_to_a_third_seat(web):
 def test_fog_hides_army_counts_of_other_seats(web):
     settings = {
         "players": 3,
-        "territories": 16,
-        "regions": 3,
+        "territories": 48,  # on a small map one player can by chance touch, and so see, everything
+        "regions": 8,
         "fog": True,
         "round_limit": 4,
     }

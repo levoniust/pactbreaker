@@ -61,28 +61,37 @@ def test_the_pure_functions(gweb):
     assert found["short"] == [[2, 0]]
 
 
+def pairs_behind_mountains(view):
+    """(own land, enemy land) with mountains between them, where the own land has another target."""
+    lands, edges = view["territories"], {tuple(edge) for edge in view["world"]["edges"]}
+
+    def joined(a, b):
+        return tuple(sorted((a, b))) in edges
+
+    return [(a, b) for pair in closed_pairs(view["world"]) for a, b in (pair, pair[::-1])
+            if lands[a]["owner"] == 0 and lands[a]["armies"] >= 2 and lands[b]["owner"] == 1
+            and any(lands[n]["owner"] == 1 and joined(a, n) for n in range(len(lands)))
+            and not any(lands[n]["owner"] == 0 and lands[n]["armies"] >= 2 and joined(b, n) for n in range(len(lands)))]
+
+
 def test_the_page_says_that_mountains_are_in_the_way(gweb):
-    for _ in range(8):  # the map is random: a start and an enemy with mountains between them are needed
+    opened = 0
+    for _ in range(150):  # the map is random: look for a fitting one first, that is quick without a page
         game = gweb.new_game(["person", "bot"], settings=quick_settings())
+        if not pairs_behind_mountains(view_of(gweb, game)):
+            continue
+        opened += 1
         page = open_game(gweb, game)
         page._web = gweb
-        if not to_attack(page):
-            continue
-        view = view_of(gweb, game)
-        lands, edges = view["territories"], {tuple(edge) for edge in view["world"]["edges"]}
-        joined = lambda a, b: tuple(sorted((a, b))) in edges
-        pairs = [(a, b) for pair in closed_pairs(view["world"]) for a, b in (pair, pair[::-1])
-                 if lands[a]["owner"] == 0 and lands[a]["armies"] >= 2 and lands[b]["owner"] == 1
-                 and any(lands[n]["owner"] == 1 and joined(a, n) for n in range(len(lands)))
-                 and not any(lands[n]["owner"] == 0 and lands[n]["armies"] >= 2 and joined(b, n) for n in range(len(lands)))]
+        pairs = pairs_behind_mountains(view_of(gweb, game)) if to_attack(page) else []
         if not pairs:
+            page.close()
             continue
-        source, target = pairs[0]
-        for land in (source, target):
+        for land in pairs[0]:
             page.locator(f'.pb-land[data-id="{land}"]').focus()
             page.keyboard.press("Enter")
             page.wait_for_timeout(200)
         page.locator(".g-turn", has_text="Mountains stand between").wait_for(timeout=4000)
         assert_clean(gweb)
         return
-    raise AssertionError("eight random games had no such pair")
+    raise AssertionError(f"150 random games had no such pair, {opened} looked good at first")
