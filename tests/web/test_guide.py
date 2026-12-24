@@ -185,6 +185,22 @@ def test_the_introduction_can_be_skipped(browser, site):
         ctx.close()
 
 
+@pytest.mark.parametrize("width, height", [(390, 844), (360, 640), (320, 480), (844, 390)])
+def test_the_buttons_of_the_introduction_never_leave_the_screen(browser, site, width, height):
+    ctx, page, errors = open_page(browser, site, width, height)
+    try:
+        page.evaluate("""async () => { (await import("/js/guide.js")).startGuide(document.getElementById("app"), {}); }""")
+        for step in range(6):
+            box = page.locator(".gu-primary").bounding_box()
+            assert box["y"] >= 0 and box["y"] + box["height"] <= height, (step, box)
+            assert page.locator(".gu-step-body").evaluate("n => n.clientHeight") > 40, step
+            page.locator(".gu-primary").click()
+        assert page.locator(".gu-overlay").count() == 0
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 # --- odd inputs -----------------------------------------------------------------------------
 
 

@@ -137,7 +137,8 @@
   max-width: 30rem;
   width: 100%;
   max-height: 90vh;
-  overflow-y: auto;
+  display: flex; /* the text scrolls, the buttons under it never leave the screen */
+  flex-direction: column;
   padding: 1rem 1.25rem;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }
@@ -155,6 +156,7 @@
 
 .gu-step-body {
   min-height: 3rem;
+  overflow-y: auto;
 }
 
 .gu-step-buttons {
@@ -212,7 +214,7 @@
 /* on a phone the guide sits at the foot: the map it talks about stays in view */
 @media (max-width: 640px) {
   .gu-overlay { align-items: flex-end; padding: 0.5rem; background: linear-gradient(transparent 20%, rgba(10, 12, 24, 0.75) 65%); }
-  .gu-dialog { max-height: 48vh; }
+  .gu-dialog { max-height: 64vh; }
 }
 
 .gu-skip {
