@@ -936,21 +936,36 @@ def test_saves_screen_lists_and_opens(web):
 
 
 def test_join_screen_normalizes_the_code_and_joins(web):
-    game = web.new_game(seats=["person", "person"], open_seats=[1])
+    for _ in range(60):  # one where the host begins: the friend has to wait
+        game = web.new_game(seats=["person", "person"], open_seats=[1])
+        if next(r for r in web.httpd.games() if r.id == game["id"]).game.state.turn.seat == 0:
+            break
     code = game["room"]
     messy = f"  {code.lower()}  "  # spaces and small letters do not matter
 
     page = open_screen(web, f"#/join/{messy.strip()}")
-    page.get_by_label("Room code").wait_for(timeout=5000)
-    assert page.get_by_label("Room code").input_value() == code
-    page.get_by_text("The seats still free").wait_for(timeout=8000)
-    page.get_by_label("Your seat").select_option(value="1")
-    page.get_by_label("Your name").fill("Robin")
-    page.get_by_role("button", name="Join the game").click()
+    join = page.get_by_role("button", name="Join the game")
+    join.wait_for(timeout=8000)
+    page.get_by_role("heading", name="You are invited").wait_for(timeout=3000)
+    # the link brought the code and there is one free seat: only the name is asked
+    assert page.get_by_label("Room code").is_hidden() and page.get_by_label("Your seat").count() == 0
+    join.click()
+    page.get_by_text("Type the name the others will see.").wait_for(timeout=3000)
+    name = page.get_by_label("Your name")
+    assert name.evaluate("e => e === document.activeElement")
+    name.fill("Robin")
+    name.press("Enter")
 
     page.wait_for_url(re.compile(rf"#/game/{game['id']}"), timeout=8000)
     entry = page.evaluate("id => JSON.parse(localStorage.getItem('pactbreaker.tokens'))[id]", game["id"])
     assert entry["seat"] == 1 and entry["token"]
+
+    page.get_by_text("Your lands are the bright ones with ◆.").wait_for(timeout=8000)
+
+    # a link that does not work shows the place for the code
+    page3 = open_screen(web, "#/join/QQQQQQQQ")
+    page3.get_by_text("No game with that code.").wait_for(timeout=8000)
+    assert page3.get_by_label("Room code").input_value() == "QQQQQQQQ" and page3.get_by_label("Room code").is_visible()
 
     # a code that is not there says so
     page2 = open_screen(web, "#/join")

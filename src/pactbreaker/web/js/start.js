@@ -2573,9 +2573,10 @@ function joinScreen(container, presetCode) {
   loadCss("start.css");
   const root = el("main", { class: "s-join stack stack--loose" });
   container.appendChild(root);
-  root.appendChild(pageHead("Join a friend"));
-  root.appendChild(el("p", { class: "s-help" },
-    "The person who made the game gives you the code. Spaces and small letters do not matter."));
+  root.appendChild(pageHead(presetCode ? "You are invited" : "Join a friend"));
+  const codeHelp = el("p", { class: "s-help" },
+    "The person who made the game gives you the code. Spaces and small letters do not matter.");
+  root.appendChild(codeHelp);
 
   const codeInput = el("input", {
     type: "text",
@@ -2587,9 +2588,14 @@ function joinScreen(container, presetCode) {
     oninput: (event) => {
       event.target.value = normalizeCode(event.target.value);
     },
+    onkeydown: (event) => { if (event.key === "Enter") lookup(); },
   });
   const lookButton = el("button", { type: "button", class: "primary", onclick: () => lookup() }, "Look it up");
-  root.appendChild(el("div", { class: "row s-join-code-row" }, codeInput, lookButton));
+  const codeRow = el("div", { class: "row s-join-code-row" }, codeInput, lookButton);
+  root.appendChild(codeRow);
+  /** Who comes by the link has nothing to do with the code; it shows only when it does not work. */
+  const showCode = (shown) => { codeHelp.hidden = !shown; codeRow.hidden = !shown; };
+  showCode(!presetCode);
   const resultBox = el("div", { class: "stack" });
   root.appendChild(resultBox);
 
@@ -2600,6 +2606,7 @@ function joinScreen(container, presetCode) {
   async function lookup() {
     const code = normalizeCode(codeInput.value);
     if (code.length < 8) {
+      showCode(true);
       toast("A room code is eight letters.", "error");
       return;
     }
@@ -2609,6 +2616,7 @@ function joinScreen(container, presetCode) {
     try {
       room = await api.room(code);
     } catch (error) {
+      showCode(true);
       clear(resultBox);
       resultBox.appendChild(el("p", { class: "s-problem" }, error.status === 404 ? "No game with that code." : error.message));
       return;
@@ -2619,6 +2627,7 @@ function joinScreen(container, presetCode) {
   function renderRoom(code, room) {
     clear(resultBox);
     resultBox.appendChild(el("h2", {}, String(room.title || "A game")));
+    resultBox.appendChild(el("p", { class: "s-tagline s-join-words" }, "Conquer the map. Make pacts. Break them."));
     const free = Array.isArray(room.free) ? room.free : [];
     if (!free.length) {
       resultBox.appendChild(el("p", { class: "s-problem" }, "Every seat is taken. Ask your friend to free one."));
@@ -2629,8 +2638,10 @@ function joinScreen(container, presetCode) {
       seatSelect.appendChild(el("option", { value: String(seat.seat) },
         `Seat ${Number(seat.seat) + 1}${seat.name ? `, ${seat.name}` : ""}`));
     }
-    resultBox.appendChild(el("div", { class: "stack stack--tight" },
-      el("label", {}, "The seats still free"), seatSelect));
+    if (free.length > 1) { // one free seat is no choice
+      resultBox.appendChild(el("div", { class: "stack stack--tight" },
+        el("label", {}, "The seats still free"), seatSelect));
+    }
     const nameInput = el("input", {
       type: "text",
       maxlength: 40,
@@ -2639,28 +2650,36 @@ function joinScreen(container, presetCode) {
       oninput: (event) => {
         const value = event.target.value.trim();
         if (value) store.set(NAME_KEY, value);
+        nameProblem.hidden = true;
       },
+      onkeydown: (event) => { if (event.key === "Enter") joinButton.click(); },
     });
-    resultBox.appendChild(field({ label: "Your name", help: "Up to 40 letters. Remembered on this device.", input: nameInput }));
-    resultBox.appendChild(el("button", {
+    const nameProblem = el("p", { class: "s-problem", role: "alert", hidden: true }, "Type the name the others will see.");
+    resultBox.append(field({ label: "Your name", help: "The others will see it.", input: nameInput }), nameProblem);
+    const joinButton = el("button", {
       type: "button",
-      class: "primary",
+      class: "primary q-play",
       onclick: async () => {
         const seat = Number(seatSelect.value);
         const name = nameInput.value.trim();
         if (!name) {
-          toast("Please give a name.", "error");
+          nameProblem.hidden = false;
+          nameInput.focus();
           return;
         }
+        joinButton.disabled = true; // a second click would ask for a seat that is taken now
         try {
           const joined = await api.join(code, seat, name);
           tokens.save(joined.game, { seat: joined.seat, token: joined.token });
           location.hash = `#/game/${joined.game}`;
         } catch (error) {
+          joinButton.disabled = false;
           toast(error.message, "error");
         }
       },
-    }, "Join the game"));
+    }, "Join the game");
+    resultBox.appendChild(joinButton);
+    if (!nameInput.value) nameInput.focus({ preventScroll: true });
   }
 
   if (presetCode) lookup();

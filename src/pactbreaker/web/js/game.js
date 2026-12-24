@@ -1189,6 +1189,10 @@ export function show(container, params) {
       if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
         turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
       }
+      if (!isHost() && !mine && view.round === 1 && isInt(mySeat())) { // somebody new waits for the very first time
+        turnEl.append(el("p", { class: "g-first-wait" },
+          `Your lands are the bright ones with ${seatInfo(mySeat()).mark}. When it is your turn, this box shows you what to do.`));
+      }
       if (recentLines.length) {
         turnEl.append(el("ul", { class: "g-feed", "aria-label": "What happened last" },
           ...recentLines.slice(0, 3).map((entry) => el("li", {

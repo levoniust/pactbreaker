@@ -758,6 +758,8 @@ body.has-cloud-box .s-new {
   align-self: flex-start;
 }
 
+.s-join-words { margin: 0; }
+.s-join-code-row[hidden] { display: none; }
 .s-join-code-row {
   gap: 10px;
   align-items: stretch;
