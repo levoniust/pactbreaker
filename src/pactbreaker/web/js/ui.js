@@ -75,18 +75,6 @@ export function pageHead(title, { back = "#/", label = "Back", titleClass = null
 }
 
 /** The page a guest sees where only the host may go. True when it is shown; `what` says who needs the link. */
-export function hostOnly(root, isHost, what) {
-  if (isHost) return false;
-  clear(root);
-  root.appendChild(el("main", { class: "panel stack" },
-    el("h1", { tabindex: -1 }, "This screen needs the admin link"),
-    el("p", {}, `${what} the admin link. Ask the person who runs this server for the link that starts with #admin=.`),
-    el("div", { class: "row" }, el("a", { class: "btn", href: "#/" }, "Back to the start menu")),
-  ));
-  root.querySelector("h1")?.focus?.();
-  return true;
-}
-
 export function loadCss(name) {
   if (loadedCss.has(name) || document.querySelector(`link[href$="css/${name}"]`)) return;
   loadedCss.add(name);

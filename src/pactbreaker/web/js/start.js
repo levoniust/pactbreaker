@@ -5,7 +5,8 @@
 
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
-import { clear, confirmDialog, dialog, duration, el, field, hostOnly, loadCss, pageHead, store, toast } from "./ui.js";
+import { hostOnly } from "./hostkey.js";
+import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, store, toast } from "./ui.js";
 import * as turnbell from "./turnbell.js";
 
 // --- fixed word lists -------------------------------------------------------
@@ -243,9 +244,6 @@ async function goOn(id) {
 }
 
 const HOST_THINGS = "Play now, new games, the model book and saved games need";
-function adminSentence() {
-  return `${HOST_THINGS} the admin link. Ask the person who runs this server for the link that starts with #admin=.`;
-}
 
 // --- the menu (#/) ----------------------------------------------------------
 
@@ -280,6 +278,12 @@ function menuScreen(container) {
       el("span", { class: "s-card-sub" }, "Choose everything"),
     ));
   }
+  if (!isAdmin) {
+    choices.appendChild(el("a", { class: "s-card s-card--main", href: "#/new" },
+      el("span", { class: "s-card-title" }, "Start a game"),
+      el("span", { class: "s-card-sub" }, "Against AIs, bots or friends"),
+    ));
+  }
   choices.appendChild(el("a", { class: "s-card", href: "#/join" },
     el("span", { class: "s-card-title" }, "Join a friend"),
     el("span", { class: "s-card-sub" }, "With a room code"),
@@ -296,8 +300,6 @@ function menuScreen(container) {
   links.appendChild(link("#/rules", "Rules"));
   links.appendChild(el("button", { type: "button", class: "s-link", onclick: () => lookDialog() }, "Look"));
   root.appendChild(links);
-
-  if (!isAdmin) root.appendChild(el("p", { class: "s-note" }, adminSentence()));
 
   container.appendChild(root);
   root.querySelector("h1")?.focus?.();

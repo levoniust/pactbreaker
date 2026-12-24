@@ -117,7 +117,7 @@ def test_list_shows_name_state_progress_and_delete(web):
 
 def test_list_needs_admin(web):
     page = open_screen(web, "#/tournaments", admin=False)
-    page.get_by_text("Tournaments need the admin link").first.wait_for(timeout=5000)
+    page.get_by_text("Tournaments need the host link").first.wait_for(timeout=5000)
     assert_clean(web)
 
 

@@ -42,7 +42,7 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 
 ## Addresses (hash)
 `#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/watch/ID/TOKEN`, `#/replay/ID`, `#/scores`, `#/rules`, `#/editor` and `#/editor/MAPID`, `#/tournaments` and `#/tournaments/ID`, `#/speech`.
-`#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar. `#/watch/ID/TOKEN` opens the game page as a watcher: the token is stored like the other tokens and taken out of the address bar, the header says "You are watching", and there is no turn panel, no field to write in and no host buttons.
+`#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar. Without it, screens for the host show `hostkey.js`: a place to paste the link, checked with `GET /api/models` before it is kept. `#/watch/ID/TOKEN` opens the game page as a watcher: the token is stored like the other tokens and taken out of the address bar, the header says "You are watching", and there is no turn panel, no field to write in and no host buttons.
 
 ## Server additions
 | Call | Meaning |

@@ -19,7 +19,8 @@ pip install .
 python -m pactbreaker.server
 ```
 
-Open the address it prints and press **Play now**. Without a language model you play against simple bots. Under **AI
+Open the address it prints, the whole line with `#admin=` in it, and press **Play now**. That is your host link: each
+browser needs it once and remembers it. The game runs in the browser, so other computers and phones install nothing. Without a language model you play against simple bots. Under **AI
 models** you connect any server that speaks the OpenAI chat format, such as llama.cpp, LM Studio, Ollama or vLLM, or a
 cloud service with your own key.
 

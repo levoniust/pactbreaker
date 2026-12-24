@@ -6,7 +6,8 @@
 // server goes in with textContent through el().
 
 import { admin, api } from "./api.js";
-import { clear, confirmDialog, el, field, hostOnly, loadCss, toast } from "./ui.js";
+import { hostOnly } from "./hostkey.js";
+import { clear, confirmDialog, el, field, loadCss, toast } from "./ui.js";
 
 const FIRST_SIX = 6; // voices ticked by themselves when a program lists them
 

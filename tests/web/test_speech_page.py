@@ -253,7 +253,7 @@ def test_dead_address_shows_plain_words_and_keeps_the_model_field(web):
 
 def test_guest_needs_the_admin_link(web):
     page = open_screen(web, "#/speech", admin=False)
-    page.get_by_role("heading", name="This screen needs the admin link").wait_for(timeout=5000)
+    page.get_by_role("heading", name="Are you the host?").wait_for(timeout=5000)
     assert_clean(web)
 
 

@@ -159,12 +159,31 @@ def square_map(name="Test Map", cols=3, rows=3):
 # --- the menu -------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("whole", [True, False])
+def test_somebody_without_the_host_link_can_paste_it_and_start(web, whole):
+    page = web.new_page()
+    page.get_by_role("link", name="Start a game").click()
+    page.get_by_role("heading", name="Are you the host?").wait_for(timeout=5000)
+    use = page.get_by_role("button", name="Use this link")
+    use.click()
+    page.get_by_text("Paste the host link first").wait_for(timeout=3000)
+    page.get_by_label("Host link").fill(web.base_url + "#admin=wrong")
+    use.click()
+    page.get_by_text("This link does not fit this server").wait_for(timeout=5000)
+    assert page.evaluate("localStorage.getItem('pactbreaker.admin')") is None  # a wrong key is not kept
+    page.get_by_label("Host link").fill((web.base_url + "#admin=" if whole else " ") + web.admin_token + " ")
+    page.get_by_label("Host link").press("Enter")
+    page.get_by_role("button", name="Start", exact=True).wait_for(timeout=8000)
+    page.goto(web.base_url)
+    page.get_by_role("button", name="Play now").wait_for(timeout=5000)
+
+
 def test_menu_shows_the_right_choices(web):
     guest = web.new_page()
     guest.get_by_role("link", name="Join a friend").wait_for(timeout=5000)
     assert guest.get_by_role("button", name="Play now").count() == 0
     assert guest.get_by_role("link", name="New game").count() == 0
-    assert "#admin=" in guest.locator(".s-note").inner_text()
+    assert guest.get_by_role("link", name="Start a game").count() == 1  # leads to the place for the host link
     assert guest.locator(".s-go-on").inner_text() == ""  # no game on this device: no card, no empty box
 
     admin = open_screen(web, "#/")

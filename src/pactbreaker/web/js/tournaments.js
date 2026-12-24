@@ -5,7 +5,8 @@
 // games, Start — everything else sits in one closed "More settings" group.
 
 import { admin, api, tokens, ApiError } from "./api.js";
-import { clear, el, pageHead, svg, hostOnly, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
+import { hostOnly } from "./hostkey.js";
+import { clear, el, pageHead, svg, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
 
 const STATE_WORDS = { running: "Running", stopped: "Stopped", done: "Done", error: "Error" };
 // The same bots the server knows (its book refuses any other name).
@@ -93,7 +94,7 @@ function showList(container) {
   function showError(error) {
     clear(listBox);
     const message = error instanceof ApiError && error.status === 403
-      ? "Tournaments need the admin token. Open the address the server printed at its start — it begins with #admin= — and try again."
+      ? "Tournaments need the host link. Open the address the server printed at its start (it has #admin= in it) and try again."
       : (error && error.message) || "The tournaments could not be loaded.";
     listBox.appendChild(el("p", { class: "t-problem", role: "alert" }, message));
     listBox.appendChild(el("button", { type: "button", class: "btn", onclick: () => load() }, "Try again"));
