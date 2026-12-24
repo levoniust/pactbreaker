@@ -6,6 +6,11 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// fog of war: null is "not known", never 0; a land stays unknown until a view or an event says its number
+function knownNumber(value) {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 function clone(value) {
   if (Array.isArray(value)) {
     return value.map(clone);
@@ -126,8 +131,15 @@ function territoryPairs(value) {
 
 function changeArmies(board, id, delta) {
   if (isInt(id) && id >= 0 && id < board.armies.length && typeof delta === "number") {
+    if (!knownNumber(board.armies[id])) return; // unknown stays unknown
     board.armies[id] += delta;
   }
+}
+
+function loseArmies(board, id, value) {
+  if (!isInt(id) || id < 0 || id >= board.armies.length) return;
+  if (knownNumber(value)) changeArmies(board, id, -value);
+  else board.armies[id] = null; // a redacted number: not known
 }
 
 function classifyTurnStarted(board, data, round) {
@@ -165,7 +177,7 @@ export function boardFromView(view) {
       .filter((entry) => isPlainObject(entry) && isInt(entry.id))
       .sort((a, b) => a.id - b.id);
     board.owner = territories.map((entry) => (entry.owner === undefined ? null : entry.owner));
-    board.armies = territories.map((entry) => (typeof entry.armies === "number" ? entry.armies : 0));
+    board.armies = territories.map((entry) => (knownNumber(entry.armies) ? entry.armies : null));
     board.reserved = territories.map((entry) => (typeof entry.reserved === "number" ? entry.reserved : 0));
   } else if (Array.isArray(view.owner)) {
     board.owner = view.owner.slice();
@@ -252,7 +264,7 @@ export function apply(board, event) {
         next.owner = data.owner.slice();
       }
       if (Array.isArray(data.armies)) {
-        next.armies = data.armies.slice();
+        next.armies = data.armies.map((count) => (knownNumber(count) ? count : null));
       }
       next.reserved = next.owner.map(() => 0);
       next.pacts = new Map();
@@ -271,8 +283,9 @@ export function apply(board, event) {
     }
     case "placed": {
       for (const entry of Array.isArray(data.placements) ? data.placements : []) {
-        if (isPlainObject(entry) && isInt(entry.territory) && typeof entry.armies === "number") {
-          changeArmies(next, entry.territory, entry.armies);
+        if (isPlainObject(entry) && isInt(entry.territory)) {
+          if (entry.armies === null) next.armies[entry.territory] = null; // a redacted number: not known
+          else changeArmies(next, entry.territory, entry.armies);
         }
       }
       if (next.phase === "reinforce") {
@@ -285,21 +298,19 @@ export function apply(board, event) {
     case "attack_ended": {
       next.phase = "attack";
       if (event.type === "roll") {
-        if (typeof data.attack_loss === "number") {
-          changeArmies(next, data.from, -data.attack_loss);
-        }
-        if (typeof data.defend_loss === "number") {
-          changeArmies(next, data.to, -data.defend_loss);
-        }
+        loseArmies(next, data.from, data.attack_loss);
+        loseArmies(next, data.to, data.defend_loss);
       }
       break;
     }
     case "conquered": {
-      if (isInt(data.armies)) {
+      if (knownNumber(data.armies)) {
         changeArmies(next, data.from, -data.armies);
-        if (isInt(data.to)) {
-          next.armies[data.to] = data.armies;
-        }
+      } else {
+        loseArmies(next, data.from, data.armies);
+      }
+      if (isInt(data.to)) {
+        next.armies[data.to] = knownNumber(data.armies) ? data.armies : null;
       }
       if (isInt(data.to) && data.to >= 0 && data.to < next.owner.length) {
         next.owner[data.to] = isInt(event.seat) ? event.seat : isInt(data.attacker) ? data.attacker : next.owner[data.to];
@@ -308,9 +319,12 @@ export function apply(board, event) {
       break;
     }
     case "moved": {
-      if (typeof data.armies === "number") {
+      if (knownNumber(data.armies)) {
         changeArmies(next, data.from, -data.armies);
         changeArmies(next, data.to, data.armies);
+      } else {
+        loseArmies(next, data.from, data.armies);
+        loseArmies(next, data.to, data.armies);
       }
       next.phase = "move";
       break;
@@ -482,11 +496,16 @@ export function describe(event, board, themeNames) {
     case "placed": {
       const placements = Array.isArray(data.placements) ? data.placements : [];
       const total = placements.reduce(
-        (sum, entry) => sum + (isPlainObject(entry) && typeof entry.armies === "number" ? entry.armies : 0),
+        (sum, entry) => sum + (isPlainObject(entry) && knownNumber(entry.armies) ? entry.armies : 0),
         0,
       );
       if (!placements.length) {
         return `${name(event.seat)} places no armies.`;
+      }
+      if (placements.some((entry) => !isPlainObject(entry) || entry.armies === null)) {
+        return placements.length === 1 && isPlainObject(placements[0]) && isInt(placements[0].territory)
+          ? `${name(event.seat)} places armies on ${land(placements[0].territory)}.`
+          : `${name(event.seat)} places armies on ${placements.length} lands.`;
       }
       if (placements.length === 1 && isPlainObject(placements[0]) && isInt(placements[0].territory)) {
         return `${name(event.seat)} places ${armiesWord(total)} on ${land(placements[0].territory)}.`;
@@ -502,13 +521,18 @@ export function describe(event, board, themeNames) {
       return from === "empty land" ? `${name(event.seat)} walked into empty ${land(data.to)}.` : `${name(event.seat)} took ${land(data.to)} from ${from}.`;
     }
     case "attack_ended": {
-      const lost = isInt(data.lost) ? data.lost : 0;
-      const killed = isInt(data.killed) ? data.killed : 0;
+      const lost = data.lost === null ? null : (isInt(data.lost) ? data.lost : 0);
+      const killed = data.killed === null ? null : (isInt(data.killed) ? data.killed : 0);
       if (data.captured) return ""; // "conquered" has said it
+      if (lost === null || killed === null) {
+        const defender = Array.isArray(safeBoard?.owner) ? safeBoard.owner[data.to] : null;
+        return `${name(event.seat)} fought ${name(defender)} for ${land(data.to)}.`;
+      }
       return `${name(event.seat)} attacked ${land(data.to)} and did not take it (lost ${lost}, beat ${killed}).`;
     }
     case "moved": {
-      return `${name(event.seat)} moves ${armiesWord(isInt(data.armies) ? data.armies : 0)} from ${land(data.from)} to ${land(data.to)}.`;
+      const count = data.armies === null ? null : (isInt(data.armies) ? data.armies : 0);
+      return `${name(event.seat)} moves ${count === null ? "armies" : armiesWord(count)} from ${land(data.from)} to ${land(data.to)}.`;
     }
     case "talked":
       return `${name(data.from)} talked privately with ${name(data.to)}.`;
@@ -546,8 +570,11 @@ export function describe(event, board, themeNames) {
     case "pact_conflict":
       return `${name(event.seat)} now has two pacts that contradict each other.`;
     case "armies_left": {
-      const total = territoryPairs(data.territories).reduce((sum, pair) => sum + pair[1], 0);
-      return `${name(isInt(data.seat) ? data.seat : event.seat)} took ${armiesWord(total)} off the map.`;
+      const pairs = territoryPairs(data.territories);
+      const total = pairs.reduce((sum, pair) => sum + pair[1], 0);
+      return pairs.length
+        ? `${name(isInt(data.seat) ? data.seat : event.seat)} took ${armiesWord(total)} off the map.`
+        : `${name(isInt(data.seat) ? data.seat : event.seat)} took armies off the map.`;
     }
     case "pact_broken": {
       const why = data.why === "attack" ? " by attacking" : data.why === "shared_border" ? " over a shared border" : data.why === "joint_target" ? " without trying against the target" : "";
@@ -561,13 +588,17 @@ export function describe(event, board, themeNames) {
       return `A pact ended: ${reasonWord(data.reason)}.`;
     }
     case "black_death": {
-      const loss = isInt(data.loss) ? data.loss : territoryPairs(data.territories).reduce((sum, pair) => sum + pair[1], 0);
-      return `${name(isInt(data.seat) ? data.seat : event.seat)} loses ${armiesWord(loss)} to the Black Death.`;
+      const who = name(isInt(data.seat) ? data.seat : event.seat);
+      const loss = data.loss === null ? null : (isInt(data.loss) ? data.loss : territoryPairs(data.territories).reduce((sum, pair) => sum + pair[1], 0));
+      return loss === null ? `${who} loses armies to the Black Death.` : `${who} loses ${armiesWord(loss)} to the Black Death.`;
     }
     case "final_plague": {
-      const total = isPlainObject(data.losses) ? Object.values(data.losses).reduce((sum, value) => sum + (typeof value === "number" ? value : 0), 0) : 0;
+      const values = isPlainObject(data.losses) ? Object.values(data.losses) : [];
+      const total = values.reduce((sum, value) => sum + (knownNumber(value) ? value : 0), 0);
       const round = isInt(data.round) ? data.round : isInt(event.round) ? event.round : 1;
-      return `The Final Plague takes ${armiesWord(total)} in round ${round}.`;
+      return values.some((value) => value === null)
+        ? `The Final Plague takes armies in round ${round}.`
+        : `The Final Plague takes ${armiesWord(total)} in round ${round}.`;
     }
     case "eliminated": {
       if (isInt(data.by)) {

@@ -234,7 +234,7 @@ function normalizeBoard(board, world) {
     let ownerValue = owner ? owner[territory.id] : fromList?.owner ?? null;
     ownerValue = normId(ownerValue);
     let armyValue = armies ? armies[territory.id] : fromList?.armies;
-    armyValue = isNum(armyValue) && armyValue > 0 ? Math.floor(armyValue) : 0;
+    armyValue = armyValue === null ? null : isNum(armyValue) && armyValue > 0 ? Math.floor(armyValue) : 0; // null: not known
     let reservedValue = reserved ? reserved[territory.id] : fromList?.reserved;
     reservedValue = isNum(reservedValue) && reservedValue > 0 ? Math.floor(reservedValue) : 0;
     outOwner.push(ownerValue);
@@ -338,6 +338,9 @@ export function createMap(container, worldInput, themeInput) {
   const regionLabelLayer = svgEl("g", { class: "pb-region-labels" });
   const defs = svgEl("defs");
   const clipBase = "pb-clip-" + (mapCounter += 1) + "-";
+  const hatchId = "pb-hatch-" + mapCounter;
+  const hatchPattern = svgEl("pattern", { id: hatchId, width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
+  defs.appendChild(hatchPattern);
   const effectsLayer = svgEl("g", { class: "pb-effects" });
   const diceLayer = svgEl("g", { class: "pb-dice" });
   svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, regionLabelLayer, effectsLayer, diceLayer);
@@ -389,11 +392,12 @@ export function createMap(container, worldInput, themeInput) {
     defs.appendChild(svgEl("clipPath", { id: clipBase + territory.id }, svgEl("polygon", { points: pointsString(territory.polygon) })));
     const shape = svgEl("polygon", { class: "pb-land-shape", points: pointsString(territory.polygon), "clip-path": "url(#" + clipBase + territory.id + ")" });
     const inner = svgEl("polygon", { class: "pb-land-inner", points: pointsString(insetPoints(territory.polygon, centre, 0.86)) });
+    const hatch = svgEl("polygon", { class: "pb-land-hatch", points: pointsString(territory.polygon), fill: "none" });
     const nameText = svgEl("text", { class: "pb-land-name", x: centre.x, y: centre.y - 22 }, territory.name);
     const armyText = svgEl("text", { class: "pb-land-army", x: centre.x, y: centre.y + 8 }, "");
     const ownerText = svgEl("text", { class: "pb-land-owner", x: centre.x, y: centre.y + 30 }, "");
     const reservedText = svgEl("text", { class: "pb-land-reserved", x: centre.x, y: centre.y + 48 }, "");
-    group.append(hit, glow, shape, inner, nameText, armyText, ownerText, reservedText);
+    group.append(hit, glow, shape, inner, hatch, nameText, armyText, ownerText, reservedText);
     group.addEventListener("keydown", (event) => onLandKey(event, territory.id));
     group.addEventListener("pointerenter", () => setHover(territory.id));
     group.addEventListener("pointerleave", () => { if (hoveredId === territory.id) setHover(null); });
@@ -405,7 +409,7 @@ export function createMap(container, worldInput, themeInput) {
       .reduce((best, o) => Math.min(best, Math.hypot(o.x - territory.x, o.y - territory.y)), Infinity);
     landMeta.set(territory.id, { width: Math.max(1, Math.max(...xs) - Math.min(...xs)), height: Math.max(1, Math.max(...ys) - Math.min(...ys)), nearest: Number.isFinite(nearest) ? nearest : 1000 });
     landsLayer.appendChild(group);
-    landById.set(territory.id, { group, hit, glow, shape, inner, nameText, armyText, ownerText, reservedText, territory });
+    landById.set(territory.id, { group, hit, glow, shape, inner, hatch, nameText, armyText, ownerText, reservedText, territory });
   }
 
   // the border between two regions: a bright line, because a whole region gives a bonus
@@ -524,6 +528,8 @@ export function createMap(container, worldInput, themeInput) {
     for (const [key, value] of Object.entries(theme.css || {})) {
       container.style.setProperty(key, value);
     }
+    while (hatchPattern.firstChild) hatchPattern.removeChild(hatchPattern.firstChild);
+    hatchPattern.appendChild(svgEl("line", { x1: 0, y1: 0, x2: 0, y2: 7, stroke: theme.css["--dim"] || "#7fb6cc", "stroke-width": 1.3 }));
     applyThemeToDom.previous = theme.id;
   }
   applyThemeToDom.previous = theme.id;
@@ -867,7 +873,9 @@ export function createMap(container, worldInput, themeInput) {
     for (const entry of landById.values()) {
       const territory = entry.territory;
       const owner = board.owner[territory.id] ?? null;
-      const armies = board.armies[territory.id] ?? 0;
+      const rawArmies = board.armies[territory.id];
+      const known = isNum(rawArmies); // fog of war: null is "not known", never 0
+      const armies = known ? rawArmies : 0;
       const reserved = board.reserved[territory.id] ?? 0;
       const colour = seatColour(owner);
       const tint = regionColour(territory.region);
@@ -885,18 +893,32 @@ export function createMap(container, worldInput, themeInput) {
       entry.inner.setAttribute("stroke", tint);
       entry.inner.setAttribute("stroke-width", "1");
       entry.inner.setAttribute("fill", "none");
-      entry.armyText.textContent = owner === null ? (armies ? String(armies) : "") : seatMark(board, owner) + " " + armies;
+      entry.armyText.textContent = owner === null ? (armies ? String(armies) : "") : seatMark(board, owner) + " " + (known ? armies : "?");
       entry.armyText.setAttribute("fill", owner === null ? theme.css["--text"] || "#e8f6ff" : colour);
       entry.ownerText.textContent = seatName(owner);
       entry.ownerText.setAttribute("fill", owner === null ? theme.css["--dim"] || "#7fb6cc" : colour);
       entry.reservedText.textContent = reserved > 0 ? reserved + " kept" : "";
+<<<<<<< HEAD
       entry.reservedText.style.display = reserved > 0 ? "block" : "none";
       lastState.set(territory.id, { owner, armies, reserved });
       const parts = [territory.name, seatName(owner), armies + " " + armyWord(armies)];
+=======
+      entry.reservedText.style.display = reserved > 0 ? "" : "none";
+      const hidden = !known && owner !== null;
+      entry.group.classList.toggle("pb-unknown", hidden);
+      entry.hatch.setAttribute("fill", hidden ? "url(#" + hatchId + ")" : "none");
+      if (entry.lastKnown !== undefined && entry.lastKnown !== known && !reducedMotion()) {
+        entry.armyText.classList.remove("pb-fade");
+        void entry.armyText.getBoundingClientRect();
+        entry.armyText.classList.add("pb-fade");
+      }
+      entry.lastKnown = known;
+      const parts = [territory.name, seatName(owner), owner === null ? armies + " " + armyWord(armies) : hidden ? "armies not known" : armies + " " + armyWord(armies)];
+>>>>>>> goblin/pactbreaker-web-fog-of-war
       if (reserved > 0) parts.push(reserved + " reserved");
       entry.group.setAttribute("aria-label", parts.join(", "));
       entry.group.dataset.owner = owner === null ? "" : String(owner);
-      entry.group.dataset.armies = String(armies);
+      entry.group.dataset.armies = known ? String(armies) : "unknown";
     }
     applySelection();
   }
@@ -906,8 +928,8 @@ export function createMap(container, worldInput, themeInput) {
     for (const territory of world.territories) {
       const oldOwner = prev.owner[territory.id] ?? null;
       const newOwner = next.owner[territory.id] ?? null;
-      const oldArmies = prev.armies[territory.id] ?? 0;
-      const newArmies = next.armies[territory.id] ?? 0;
+      const oldArmies = prev.armies[territory.id];
+      const newArmies = next.armies[territory.id];
       const entry = landById.get(territory.id);
       if (!entry) continue;
       if (oldOwner !== newOwner && newOwner !== null) {
@@ -920,10 +942,10 @@ export function createMap(container, worldInput, themeInput) {
           entry.group.classList.remove("pb-conquest");
           if (sweep.parentNode) sweep.parentNode.removeChild(sweep);
         });
-      } else if (oldOwner === newOwner && newOwner !== null && newArmies > oldArmies) {
+      } else if (oldOwner === newOwner && newOwner !== null && isNum(newArmies) && isNum(oldArmies) && newArmies > oldArmies) {
         entry.group.classList.add("pb-pulse");
         later(560, () => entry.group.classList.remove("pb-pulse"));
-      } else if ((oldOwner === newOwner && newArmies < oldArmies - 1) || (oldOwner !== null && newOwner === null)) {
+      } else if ((oldOwner === newOwner && isNum(newArmies) && isNum(oldArmies) && newArmies < oldArmies - 1) || (oldOwner !== null && newOwner === null)) {
         entry.group.classList.add("pb-plague");
         later(600, () => entry.group.classList.remove("pb-plague"));
       }

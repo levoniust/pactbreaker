@@ -527,8 +527,13 @@ export function show(container, params) {
     const onTurn = turnSeatNow();
     for (const player of view?.players || []) {
       const info = seatInfo(player.seat);
-      const lands = ownedLands(player.seat).length;
-      const armies = ownedLands(player.seat).reduce((sum, territoryId) => sum + armiesOf(territoryId), 0);
+      const ownLands = ownedLands(player.seat);
+      const lands = ownLands.length;
+      const armies = ownLands.reduce((sum, territoryId) => sum + armiesOf(territoryId), 0);
+      const someUnknown = ownLands.some((territoryId) => !isInt(territories()[territoryId]?.armies));
+      const armiesText = someUnknown
+        ? `at least ${armies} ${armies === 1 ? "army" : "armies"}`
+        : `${armies} ${armies === 1 ? "army" : "armies"}`;
       const onTurnNow = info.alive && onTurn === player.seat;
       const parts = info.name.split(/\s+/).filter(Boolean);
       const shortName = parts.length > 1 && /^\d+$/.test(parts[1])
@@ -543,7 +548,7 @@ export function show(container, params) {
       if (!info.alive) head.push(el("span", { class: "g-player-rank" }, `rank ${isInt(info.rank) ? info.rank : "?"}`));
       const facts = [
         el("span", { class: "g-player-lands" }, `${lands} ${lands === 1 ? "land" : "lands"}`),
-        el("span", { class: "g-player-armies" }, `${armies} ${armies === 1 ? "army" : "armies"}`),
+        el("span", { class: "g-player-armies" }, armiesText),
         el("span", { class: "g-player-pacts" }, `pacts: ${info.kept} kept, ${info.broken} broken`),
       ];
       if (info.alive && info.idle > 0) {
@@ -553,7 +558,7 @@ export function show(container, params) {
         facts.push(el("span", { class: "g-player-out" }, "knocked out"));
       }
       const row = el("li", { class: `g-player g-seat-${player.seat}${info.alive ? "" : " g-out"}${onTurnNow ? " g-on-turn" : ""}`,
-        "aria-label": `${info.mark} ${info.name}${player.seat === mySeat() ? " (you)" : ""}, ${lands} lands, ${armies} armies, pacts ${info.kept} kept, ${info.broken} broken${info.alive ? "" : `, knocked out, rank ${isInt(info.rank) ? info.rank : "?"}`}` },
+        "aria-label": `${info.mark} ${info.name}${player.seat === mySeat() ? " (you)" : ""}, ${lands} lands, ${armiesText}, pacts ${info.kept} kept, ${info.broken} broken${info.alive ? "" : `, knocked out, rank ${isInt(info.rank) ? info.rank : "?"}`}` },
         el("div", { class: "g-player-main" }, ...head),
         el("div", { class: "g-player-facts" }, ...facts));
       list.appendChild(row);
@@ -973,7 +978,7 @@ export function show(container, params) {
     try {
       const result = await api.act(id, action, currentNumber());
       const returned = Array.isArray(result?.events) ? result.events : [];
-      const rolls = returned.filter((entry) => entry?.type === "roll");
+      const rolls = returned.filter((entry) => entry?.type === "roll" && (Array.isArray(entry.data?.attack) || Array.isArray(entry.data?.defend)));
       for (const entry of returned) applyEvent(entry, true);
       if (rolls.length && diceValue === "show") {
         try { await map?.showAttack(rolls.slice(0, 4)); } catch { /* dice are decoration */ }
@@ -1163,7 +1168,7 @@ export function show(container, params) {
     } catch {
       return;
     }
-    if (entry.type === "roll" && diceValue === "show" && !immediate) {
+    if (entry.type === "roll" && Array.isArray(entry.data?.attack) && diceValue === "show" && !immediate) {
       try { map?.showAttack([entry]); } catch { /* dice are decoration */ }
     }
     if (entry.type === "black_death" || entry.type === "final_plague") {

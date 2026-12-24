@@ -359,3 +359,27 @@
     transition: none !important;
   }
 }
+
+/* fog of war: a land whose army count is not known: owner's colour and mark, darker, fine hatch, "?" */
+.pb-land-hatch {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 350ms ease;
+}
+
+.pb-land.pb-unknown .pb-land-hatch {
+  opacity: 0.55;
+}
+
+.pb-land.pb-unknown {
+  filter: brightness(0.72);
+}
+
+.pb-land-army.pb-fade {
+  animation: pb-fade-in 350ms ease;
+}
+
+@keyframes pb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
