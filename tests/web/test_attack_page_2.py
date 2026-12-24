@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -513,6 +514,7 @@ def test_attack_stop_number_and_odds_belong_to_pair(web):
     page.wait_for_timeout(600)
     odds1 = _odds_text(page)
     assert "Chance to take it:" in odds1, odds1
+    assert re.search(r"On average you lose (about \d+|almost none), they lose (about \d+|almost none)\.$", odds1), odds1
     status, expected, _ = web.request("POST", "/api/odds", {
         "attackers": free(src), "defenders": terrs[tgt]["armies"],
         "max_loss": min(free(src), terrs[src]["armies"] - 1)})

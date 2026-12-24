@@ -525,6 +525,11 @@ export function show(container, params) {
     return neighboursOf(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat);
   }
 
+  /** Nobody loses 0.4 of an army. */
+  function wholeArmies(average) {
+    return average > 0 && average < 0.5 ? "almost none" : `about ${Math.round(average)}`;
+  }
+
   /** One sentence for whoever places armies: what stands next to this land. */
   function nextDoor(territoryId) {
     const others = attackTargets(territoryId);
@@ -1325,7 +1330,7 @@ export function show(container, params) {
       if (attackFrom !== from || attackTo !== to || stopWhen !== stop || !document.contains(line)) return;
       const text = defenders === 0
         ? "Empty land: taken without dice."
-        : `Chance to take it: ${percentOf(result.chance)}. About ${result.lose_attackers.toFixed(1)} of your armies and ${result.lose_defenders.toFixed(1)} of theirs are expected to be lost.`;
+        : `Chance to take it: ${percentOf(result.chance)}. On average you lose ${wholeArmies(result.lose_attackers)}, they lose ${wholeArmies(result.lose_defenders)}.`;
       oddsCache.set(key, text);
       oddsShown = text;
       line.textContent = text;
