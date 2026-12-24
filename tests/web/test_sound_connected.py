@@ -366,7 +366,9 @@ def test_whole_bot_game_sounds_in_order(web, slow_bots):
     for a, b in zip(log, log[1:]):
         if a == b:
             assert a in {"dice", "place"}, f"doubled {a} in {log}"
-    assert "conquer" in log, "the greedy bot conquers and that must sound"
+    events = web.request("GET", f"/api/games/{game['id']}", token=game["host_token"])[1]["events"]
+    if any(event["type"] == "conquered" for event in events):  # two rounds with bad dice may have none
+        assert "conquer" in log, f"a land was taken and that must sound: {log}"
     assert_clean_console(web)
 
 

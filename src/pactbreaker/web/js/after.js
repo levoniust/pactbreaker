@@ -263,6 +263,15 @@ function showReplay(container, id) {
   }
 
   function currentSentence() {
+    const now = events[index];
+    if (now?.type === "attack_started" || now?.type === "roll") { // the dice are on the map: say whose they are
+      const start = events.slice(Math.max(0, index - 200), index + 1).reverse().find((entry) => entry?.type === "attack_started");
+      const nameOf = (id) => gameWorld?.territories?.find((land) => land.id === id)?.name;
+      const who = currentBoard?.seats?.[now.seat]?.name;
+      const from = nameOf(start?.data?.from);
+      const to = nameOf(start?.data?.to);
+      if (who && from && to) return `${who} attacks ${to} from ${from}.`;
+    }
     for (let j = index; j >= Math.max(0, index - 12); j -= 1) {
       const s = sentenceFor(j);
       if (s) return s;

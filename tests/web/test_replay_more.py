@@ -396,3 +396,19 @@ def test_replay_screenshots_two_themes(web):
             made.append(web.screenshot_page(page, f"highlights-{theme}-{width}x{height}"))
     assert len(made) == 4
     assert_clean_console(web)
+
+def test_the_sentence_says_who_attacks_while_the_dice_roll(web):
+    """It still told the move before."""
+    game = finished_game(web)
+    view = web.request("GET", f"/api/games/{game['id']}", token=game["host_token"])[1]
+    number = next(i for i, event in enumerate(view["events"]) if event["type"] == "roll")
+    start = next(event for event in reversed(view["events"][:number]) if event["type"] == "attack_started")
+    names = {land["id"]: land["name"] for land in view["world"]["territories"]}
+    open_replay(web, game, host=True)
+    step = web.page.get_by_role("button", name="Next event")
+    for _ in range(number):
+        step.click()
+    who = view["players"][start["seat"]]["name"]
+    wanted = f"{who} attacks {names[start['data']['to']]} from {names[start['data']['from']]}."
+    assert web.page.get_by_text(wanted, exact=True).count() >= 1, web.page.locator("main").inner_text()[:600]
+    assert_clean_console(web)
