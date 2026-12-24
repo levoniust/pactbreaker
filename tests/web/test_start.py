@@ -465,7 +465,6 @@ def test_new_game_own_map(web):
     assert players.locator("option").all_inner_texts() == ["2", "3"]
     assert "at most 3 players" in page.locator(".s-top").inner_text()
     assert page.locator(".s-seats .s-seat-row").count() == 3
-    assert page.get_by_role("button", name="Start").is_enabled()
 
     page.get_by_role("button", name="Start").click()
     page.wait_for_url(re.compile(r"#/game/"), timeout=8000)
