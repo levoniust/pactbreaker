@@ -8,6 +8,7 @@
 .a-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .a-map { position: relative; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
 .a-map svg { display: block; width: 100%; height: 100%; }
+.a-map.pb-map, .a-map .pb-map, .a-map .pb-map-svg { min-height: 0; height: 100%; } /* never taller than the room there is: the lowest lands were cut off */
 .a-big-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 180px; min-height: 56px; font-size: 1.3rem; z-index: 3; }
 .a-end { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--radius); padding: 16px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .a-end[hidden] { display: none; }
@@ -85,7 +86,8 @@
   .a { height: auto; }
   .a-layout { grid-template-columns: 1fr; }
   .a-map { min-height: 420px; flex: none; }
-  .a-side { min-height: 420px; }
+  .a-map.pb-map, .a-map .pb-map, .a-map .pb-map-svg { height: 420px; }
+  .a-side { height: 560px; box-sizing: border-box; }
 }
 
 @media (max-width: 640px) {
@@ -93,7 +95,7 @@
   .a-layout { display: flex; flex-direction: column; flex: 1; min-height: 0; }
   .a-main { height: calc(100dvh - 32px - 104px); flex: none; }
   .a-tl-row { grid-template-columns: 96px minmax(0, 1fr); }
-  .a-side { min-height: 0; }
+  .a-side { min-height: 0; height: 75dvh; flex: none; box-sizing: border-box; }
   .a-score-helps { display: block; color: var(--dim); padding-left: 1.2rem; }
   .a-table thead { display: none; }
   .a-table, .a-table tbody, .a-table tr, .a-table td { display: block; width: 100%; }
@@ -123,6 +125,7 @@
 .a-highlights { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-2); padding: 6px 10px 8px; }
 .a-highlights > summary { cursor: pointer; font-weight: 700; font-size: 0.95rem; min-height: 32px; }
 .a-highlights > summary:hover { color: var(--accent); }
+.a-highlights { flex: 0 1 auto; max-height: 50%; overflow-y: auto; box-sizing: border-box; }
 .a-hl-play { margin: 8px 0; min-height: 32px; padding: 4px 10px; font-size: 0.88rem; }
 .a-hl-play[hidden] { display: none; }
 .a-hl-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }

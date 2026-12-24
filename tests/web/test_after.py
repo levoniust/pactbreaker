@@ -453,3 +453,21 @@ def test_after_files_no_innerhtml_no_hex_colours():
     css = (WEB_DIR / "css" / "after.css").read_text()
     assert "#" not in css.replace("attr(data-label)", ""), "colours only from theme variables"
     assert "http" not in css.lower() and "cdn" not in css.lower()
+
+
+def test_replay_shows_the_whole_map_in_a_low_window(web):
+    game = finished_game(web)
+    for size in ((1280, 720), (1280, 800), (900, 800), (390, 844)):
+        page = web.new_page(viewport=size, path=None)
+        page.goto(web.base_url + "/")
+        page.evaluate("([id, host]) => localStorage.setItem('pactbreaker.tokens', JSON.stringify({[id]: {seat: null, token: null, host}}))",
+                      [game["id"], game["host_token"]])
+        page.goto(web.base_url + f"/#/replay/{game['id']}")
+        page.reload()
+        page.locator(".pb-map-svg").wait_for(timeout=8000)
+        room, drawn = page.locator(".a-map").bounding_box(), page.locator(".pb-map-svg").bounding_box()
+        assert drawn["y"] + drawn["height"] <= room["y"] + room["height"] + 1, (size, room, drawn)
+        assert drawn["height"] >= 150, (size, drawn)
+        # highlights open: the story below keeps its room
+        page.evaluate("document.querySelector('.a-highlights').open = true")
+        assert page.locator(".a-tabpanel:visible").bounding_box()["height"] >= 100, size
