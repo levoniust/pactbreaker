@@ -151,7 +151,7 @@ def test_turns_of_fast_bots_are_told_and_can_be_skipped(gweb):
       pick.value = 'slow'; pick.dispatchEvent(new Event('change')); }""")
     page.get_by_role("button", name="End turn").click()
     page.locator(".g-turn-title", has_text="turn").wait_for(timeout=4000)  # not mine again at once: the others are shown
-    page.get_by_role("button", name="Skip to now").click(timeout=8000)
+    page.get_by_role("button", name="Skip these moves").click(timeout=8000)
     try:  # mine again, unless the three have knocked me out
         page.locator(".g-turn-title", has_text=re.compile("New armies|You were knocked out|Game over")).wait_for(timeout=8000)
     except Exception:

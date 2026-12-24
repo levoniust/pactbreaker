@@ -1158,7 +1158,7 @@ export function show(container, params) {
       turnShell(turnEl,
         isHost() ? "Watching" : "Not your turn",
         info ? `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}.` : "Waiting...",
-        [...(queue.length > 3 ? [el("button", { type: "button", class: "btn small", onclick: () => { flushQueue(); renderTurn(); } }, "Skip to now")] : [])]);
+        [...(queue.length > 3 ? [el("button", { type: "button", class: "btn small", onclick: () => { flushQueue(); renderTurn(); } }, "Skip these moves")] : [])]);
       if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
         turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
       }
