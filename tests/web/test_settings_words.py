@@ -115,20 +115,21 @@ def test_no_inside_name_on_the_page(web):
     assert_clean(web)
 
 
-def test_top_only_settings_are_not_shown_twice(web):
+def test_the_number_of_players_is_only_at_the_top_and_the_end_in_both_places(web):
     page = open_screen(web, "#/new")
     wait_ready(page)
     open_more(page)
     open_all_groups(page)
-    for name in ("players", "win_mode", "domination_share", "round_limit"):
-        assert row(page, name).count() == 0, name
+    assert row(page, "players").count() == 0
+    for name in ("win_mode", "domination_share", "round_limit"):  # a newcomer looked for them in the section
+        assert row(page, name).count() == 1, name
     # the way to win needs a number: it shows at the top, in per cent
-    page.get_by_label("The way to win").select_option("domination")
+    page.get_by_label("How the game ends").select_option("domination")
     top = page.locator(".s-top")
     assert top.locator("input[type='number']").input_value() == "60"
     assert "%" in top.inner_text()
     assert "Rounds before the best score wins" not in top.inner_text()
-    page.get_by_label("The way to win").select_option("round_limit")
+    page.get_by_label("How the game ends").select_option("round_limit")
     assert "Rounds before the best score wins" in top.inner_text()
     assert "%" not in top.locator(".s-stepper").first.inner_text()
     assert_clean(web)
@@ -268,7 +269,7 @@ def test_odd_inputs_do_not_break_the_page(web):
     page.get_by_label("Search settings").fill("zzzqqq")
     assert page.locator(".s-setting").filter(has_text="Lands on the map").is_hidden()
     page.get_by_label("Search settings").fill("")
-    page.get_by_label("The way to win").select_option("domination")
+    page.get_by_label("How the game ends").select_option("domination")
     page.locator(".s-top .s-stepper input[type='number']").evaluate(
         "(el) => { el.value = '0'; el.dispatchEvent(new Event('change')); }")
     page.wait_for_function("() => document.querySelector('button.s-start').disabled", timeout=8000)
@@ -351,3 +352,25 @@ def test_saves_screenshot_on_a_phone(web):
     page.wait_for_timeout(150)
     assert web.screenshot_page(page, "start-saves-390x844")
     assert_clean(web)
+
+
+def test_the_end_of_the_game_is_found_in_the_section_and_by_the_search(web):
+    page = open_screen(web, "#/new")
+    page.get_by_text("More settings", exact=True).click()
+    page.get_by_label("Search settings").fill("rounds")
+    section = page.locator('[data-group="Ending"]')
+    choice = section.locator('[data-setting="win_mode"] select')
+    choice.select_option("round_limit", timeout=5000)
+    rounds = section.locator('[data-setting="round_limit"] input')
+    page.get_by_label("Search settings").fill("")
+    rounds.wait_for(timeout=4000)
+    assert rounds.input_value() == "12"  # a number that works
+    rounds.fill("10")
+    rounds.press("Enter")
+    # the top of the page and the line beside Start say the same
+    page.locator(".s-now", has_text="ends after 10 rounds").wait_for(timeout=4000)
+    top = page.get_by_label("How the game ends")
+    assert top.input_value() == "round_limit"
+    assert "Ends after 10 rounds" in section.locator(".s-group-line").inner_text()
+    top.select_option("last_standing")
+    assert choice.input_value() == "last_standing" and rounds.is_hidden()

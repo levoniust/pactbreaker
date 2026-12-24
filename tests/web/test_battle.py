@@ -579,3 +579,13 @@ def test_while_an_answer_is_awaited_the_turn_is_still_mine(gweb):
     page.get_by_text("the game waits for the answer").wait_for(timeout=6000)
     assert page.locator(".g-turn-title").inner_text() == "Your turn"
     assert_clean(gweb)
+
+
+def test_placing_on_a_foreign_land_says_which_ones_are_mine(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.locator(".pb-land.pb-pickable").first.wait_for(timeout=10000)
+    foreign = next(i for i, land in enumerate(view_of(gweb, game)["territories"]) if land["owner"] == 1)
+    press_land(page, foreign)
+    page.get_by_text("belongs to Bot 2. Yours are the bright ones with ●.").wait_for(timeout=4000)
+    assert_clean(gweb)

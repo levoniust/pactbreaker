@@ -2136,7 +2136,7 @@ export function show(container, params) {
     const owner = ownerOf(territoryId);
     const notYours = owner === null ? `${name} belongs to nobody.` : `${name} belongs to ${seatInfo(owner).name}.`;
     if (view.phase === "placement" || view.phase === "reinforce") {
-      return owner === seat ? null : notYours;
+      return owner === seat ? null : `${notYours} Yours are the bright ones with ${seatInfo(seat).mark}.`;
     }
     if (view.phase === "attack") {
       if (attackFrom === null) {

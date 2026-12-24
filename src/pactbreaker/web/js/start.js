@@ -72,6 +72,12 @@ const WIN_LABELS = {
   domination: "Domination",
   round_limit: "Round limit",
 };
+// in the lists: what happens, not the name of a mode
+const WIN_CHOICES = {
+  last_standing: "Last one standing",
+  domination: "Somebody holds most of the map",
+  round_limit: "After a number of rounds",
+};
 const WIN_HELP = {
   last_standing: "Play until one player holds every land.",
   domination: "End a round holding enough of the map.",
@@ -89,11 +95,11 @@ const SHAPE_HELP = {
   ring: "Lands around a hole in the middle.",
   two_fronts: "Two sides facing each other across a gap.",
 };
-const CHOICE_WORDS = { shape: SHAPE_WORDS, win_mode: WIN_LABELS };
+const CHOICE_WORDS = { shape: SHAPE_WORDS, win_mode: WIN_CHOICES };
 const CHOICE_HELP = { shape: SHAPE_HELP, win_mode: WIN_HELP };
-// settings shown only at the top of the new-game page, never again in More settings
 const USUAL_ROUNDS = 12; // as in the quick game
-const TOP_ONLY = new Set(["players", "win_mode", "domination_share", "round_limit"]);
+// shown only at the top of the new-game page; how the game ends stands in both places, people look for it in both
+const TOP_ONLY = new Set(["players"]);
 // a 0 that means off or no limit, shown with a switch instead of a bare number
 const ZERO_WORDS = {
   escalation_start: "Off",
@@ -741,6 +747,7 @@ function newGameScreen(container) {
     if (name === "win_mode") { // the way to win brings a number that works, instead of an error to repair
       if (value === "round_limit" && !(effective("round_limit") >= 1)) state.changes.round_limit = USUAL_ROUNDS;
       else if (value !== "round_limit" && state.changes.round_limit === USUAL_ROUNDS) delete state.changes.round_limit;
+      controlSyncs.get("round_limit")?.(effective("round_limit"));
     }
     if (name === "players") {
       adjustSeats();
@@ -907,13 +914,13 @@ function newGameScreen(container) {
       state.ownMap ? el("p", { class: "s-help" }, `This map has ${(state.ownMap.lands || []).length} lands, so at most ${Math.min(6, playerCap())} players.`) : null));
 
     const winSelect = el("select", {
-      "aria-label": "The way to win",
+      "aria-label": "How the game ends",
       onchange: (event) => setValue("win_mode", event.target.value),
     });
-    for (const [value, label] of Object.entries(WIN_LABELS)) winSelect.appendChild(el("option", { value }, label));
+    for (const [value, label] of Object.entries(WIN_CHOICES)) winSelect.appendChild(el("option", { value }, label));
     winSelect.value = effective("win_mode");
     topBox.appendChild(el("div", { class: "stack stack--tight" },
-      el("label", {}, "The way to win"), winSelect, problemSpan("win_mode"),
+      el("label", {}, "How the game ends"), winSelect, problemSpan("win_mode"),
       el("p", { class: "s-help" }, WIN_HELP[effective("win_mode")] || "")));
 
     if (effective("win_mode") === "domination") {
@@ -1408,6 +1415,10 @@ function newGameScreen(container) {
       else parts.push("Off");
       parts.push(Number(v("final_plague_round")) > 0 ? `Final Plague in round ${v("final_plague_round")}` : "no Final Plague");
       return parts.join(", ");
+    }
+    if (group === "Ending") {
+      return { last_standing: "Last one standing wins", round_limit: `Ends after ${v("round_limit")} rounds`,
+        domination: `${Math.round(v("domination_share") * 100)}% of the map wins` }[v("win_mode")] + `, interviews ${v("interviews") ? "on" : "off"}`;
     }
     if (group === "World") {
       return `${v("territories")} lands, ${v("regions")} groups, ${plainChoice(specOf("shape") || { name: "shape" }, v("shape"))}, fog ${v("fog") ? "on" : "off"}`;

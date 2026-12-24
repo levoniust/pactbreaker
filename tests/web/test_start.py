@@ -323,7 +323,7 @@ def test_new_game_basics_and_problems(web):
 
     # the top three, in order
     labels = page.locator(".s-top label").all_inner_texts()
-    assert labels[0] == "Map size" and labels[1] == "Players" and labels[2] == "The way to win"
+    assert labels[0] == "Map size" and labels[1] == "Players" and labels[2] == "How the game ends"
     assert page.get_by_role("button", name=re.compile("Medium")).get_attribute("aria-pressed") == "true"
 
     # more settings start closed

@@ -206,7 +206,7 @@ def test_the_estimate_line_comes_from_rounds_and_paid_seats(web):
         seat_as_llm(page, 2, model_id)
         # the settings only give a round count when the way to win is a round limit
         expect(page.locator(".s-cloud-estimate")).to_be_hidden()
-        page.get_by_label("The way to win").select_option("round_limit")
+        page.get_by_label("How the game ends").select_option("round_limit")
         set_rounds(page, 10)
         line = page.locator(".s-cloud-estimate")
         expect(line).to_contain_text(

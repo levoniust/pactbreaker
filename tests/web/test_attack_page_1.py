@@ -1007,7 +1007,7 @@ def test_new_game_what_is_sent_is_what_is_shown(web):
     players = page.get_by_label("Number of players")
     players.select_option("4")
     page.wait_for_timeout(300)
-    win = page.get_by_label("The way to win")
+    win = page.get_by_label("How the game ends")
     win.select_option("domination")
     page.wait_for_timeout(600)
 
