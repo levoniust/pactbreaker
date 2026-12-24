@@ -1,7 +1,7 @@
-"""Tests for the tournament screens: the list (#/tournaments), the new form and one
+"""Tests for the tournament screens: the list (#/tournaments), the short new form and one
 tournament (#/tournaments/ID). Headless Chromium against the real server (the `web`
-fixture) at 1280x800, 820x1180 and 390x844. Bot tournaments on small quick maps only:
-each test stays well under 15 s."""
+fixture). Bot tournaments on small quick maps only: each test stays well under 15 s.
+Screenshots are taken at 1280x800 and 390x844 in the grid and light themes."""
 
 from __future__ import annotations
 
@@ -14,11 +14,15 @@ import pytest
 pytestmark = pytest.mark.timeout(15)
 
 
-def open_screen(web, hash_path, viewport=(1280, 800), admin=True):
+def open_screen(web, hash_path, viewport=(1280, 800), admin=True, theme=None):
     """A page on `web` showing `hash_path`, with the admin token in place unless asked not to."""
     page = web.new_page(viewport, path="#/")
     if admin:
         page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", web.admin_token)
+    if theme:
+        page.evaluate("t => localStorage.setItem('pactbreaker-theme', t)", theme)
+        page.reload()  # main.js applies the saved look on load
+        page.wait_for_load_state("domcontentloaded")
     if hash_path and hash_path != "#/":
         page.evaluate("h => { location.hash = h; }", hash_path)
     else:
@@ -61,12 +65,18 @@ def wait_state(web, series_id, state, timeout=12000):
 def open_new_form(page):
     page.get_by_role("button", name="New tournament").click()
     page.get_by_role("button", name="Start tournament").wait_for(timeout=5000)
+    page.locator(".t-pick input[type=checkbox]").first.wait_for(timeout=5000)
     return page
 
 
-def create_enabled(page):
+def tick(page, name):
+    """Tick one player by its visible name."""
+    page.get_by_label(name, exact=False).first.click()
+
+
+def start_enabled(page):
     return page.wait_for_function(
-        "() => { const b = document.querySelector('.t-form-actions .btn.primary'); return b ? !b.disabled : false; }",
+        "() => { const b = document.querySelector('.t-start'); return b ? !b.disabled : false; }",
         timeout=8000)
 
 
@@ -111,55 +121,125 @@ def test_list_needs_admin(web):
     assert_clean(web)
 
 
-# --- the new form ------------------------------------------------------------------------
+# --- the new form: the short first screen ------------------------------------------------
 
 
-def test_new_form_counts_games_and_estimates(web):
+def test_first_screen_is_short_and_filled_in(web):
     page = open_screen(web, "#/tournaments")
     open_new_form(page)
-    count = page.locator(".t-count-line")
-    count.filter(has_text=re.compile(r"That makes 8 games")).first.wait_for(timeout=8000)
-    # the estimate is filled in by the server: in words, with a range
-    count.filter(has_text=re.compile(r"between|no time estimate")).first.wait_for(timeout=8000)
-    # the neutral-names sentence is there
-    assert page.get_by_text("plain names").count() == 1
+    # the name is filled in, after the tournaments that already are
+    name = page.locator("[data-focus=name]")
+    assert name.input_value() == "Tournament 1"
+    # the first screen holds only: who plays (ticks), the games slider, and Start
+    assert page.locator(".t-pick input[type=checkbox]").count() >= 7  # the seven bots at least
+    assert page.locator(".t-slider-row input[type=range]").count() == 1
+    assert page.get_by_role("button", name="Start tournament").is_disabled()
+    # the reason for the lock stands next to Start
+    reason = page.locator(".t-reason")
+    assert reason.is_visible()
+    assert "at least two players" in reason.inner_text()
+    # at 1280x800 the first screen needs no scrolling
+    overflow = page.evaluate("() => document.documentElement.scrollHeight - window.innerHeight")
+    assert overflow <= 2, f"the first screen scrolls by {overflow}px"
     assert_clean(web)
 
 
-def test_new_form_problems_next_to_the_field(web):
+def test_two_ticks_make_games_and_the_server_estimate(web):
     page = open_screen(web, "#/tournaments")
     open_new_form(page)
-    # a map too small: the problem stands next to the map size field
-    page.get_by_label("Map size").fill("5")
-    page.get_by_label("Map size").dispatch_event("change")
-    page.locator(".t-problem").filter(has_text="at least 12 territories").first.wait_for(timeout=8000)
-    # the start button is held back while a problem stands
-    assert page.get_by_role("button", name="Start tournament").is_disabled()
-    # a fixed map is still held back by the missing name, then free
-    page.get_by_label("Map size").fill("24")
-    page.get_by_label("Map size").dispatch_event("change")
-    assert page.get_by_role("button", name="Start tournament").is_disabled()
-    page.get_by_label("Name", exact=True).fill("Odd names")
-    create_enabled(page)
+    tick(page, "Greedy")
+    tick(page, "Defender")
+    # Fair is the middle stop: 3 maps per pairing, so 6 games with two players
+    line = page.locator(".t-games-line")
+    line.filter(has_text=re.compile(r"Fair: 3 maps per pairing, 6 games in all")).first.wait_for(timeout=5000)
+    estimate = page.locator(".t-estimate")
+    estimate.filter(has_text=re.compile(r"That makes 6 games")).first.wait_for(timeout=5000)
+    # bots have no thinking time: no number is invented, and there is no model to test first
+    estimate.filter(has_text=re.compile(r"Bots play without thinking time")).first.wait_for(timeout=8000)
+    assert page.locator(".t-estimate a").count() == 0
+    start_enabled(page)
     assert not page.get_by_role("button", name="Start tournament").is_disabled()
+    assert page.locator(".t-reason").is_hidden()
     assert_clean(web)
 
 
-def test_new_form_players_change_rows(web):
+def test_slider_stops_count_games(web):
     page = open_screen(web, "#/tournaments")
     open_new_form(page)
-    assert page.locator(".t-entrant").count() == 2
-    page.get_by_label("Players").select_option("4")
-    page.wait_for_timeout(200)
-    assert page.locator(".t-entrant").count() == 4
-    assert page.locator(".t-count-line").filter(has_text=re.compile(r"That makes 16 games")).count() == 1
-    page.get_by_label("Players").select_option("2")
-    page.wait_for_timeout(200)
-    assert page.locator(".t-entrant").count() == 2
+    tick(page, "Random")
+    tick(page, "Pacifist")
+    # Quick look: 1 map per pairing
+    page.get_by_role("button", name=re.compile(r"Quick look")).click()
+    page.locator(".t-games-line").filter(has_text=re.compile(r"2 games in all")).first.wait_for(timeout=5000)
+    assert page.locator(".t-slider-row input[type=range]").input_value() == "0"
+    # Thorough: 8 maps per pairing
+    page.get_by_role("button", name=re.compile(r"Thorough")).click()
+    page.locator(".t-games-line").filter(has_text=re.compile(r"16 games in all")).first.wait_for(timeout=5000)
+    assert page.locator(".t-slider-row input[type=range]").input_value() == "2"
+    # the slider itself works with the keyboard too
+    page.locator(".t-slider-row input[type=range]").focus()
+    page.keyboard.press("ArrowLeft")
+    page.locator(".t-games-line").filter(has_text=re.compile(r"Fair: 3 maps")).first.wait_for(timeout=5000)
     assert_clean(web)
 
 
-def test_new_form_bot_player_can_become_a_model(web):
+def test_more_settings_group_defaults_and_diff_sentence(web):
+    page = open_screen(web, "#/tournaments")
+    open_new_form(page)
+    more = page.locator("details.t-more")
+    assert more.get_attribute("open") is None  # closed at first
+    assert page.locator(".t-more-diff").inner_text() == "All at the defaults"
+    more.locator("> summary").click()
+    # the present defaults
+    assert page.locator("[data-focus=territories]").input_value() == "24"
+    assert page.locator("[data-focus=rounds]").input_value() == "12"
+    assert page.locator("[data-focus=parallel]").input_value() == "1"
+    # a short sentence next to the title says what differs from the default
+    page.locator("[data-focus=rounds]").fill("60")
+    page.locator("[data-focus=rounds]").dispatch_event("change")
+    page.locator(".t-more-diff").filter(has_text=re.compile(r"60 rounds")).first.wait_for(timeout=5000)
+    page.locator("[data-focus=territories]").fill("48")
+    page.locator("[data-focus=territories]").dispatch_event("change")
+    page.locator(".t-more-diff").filter(has_text=re.compile(r"Large map, 60 rounds")).first.wait_for(timeout=5000)
+    assert_clean(web)
+
+
+def test_locked_start_reason_opens_the_group_and_focuses(web):
+    page = open_screen(web, "#/tournaments")
+    open_new_form(page)
+    tick(page, "Greedy")
+    tick(page, "Defender")
+    more = page.locator("details.t-more")
+    more.locator("> summary").click()
+    # a map too small: the server's words stand as the reason next to Start
+    page.locator("[data-focus=territories]").fill("5")
+    page.locator("[data-focus=territories]").dispatch_event("change")
+    reason = page.locator(".t-reason")
+    reason.filter(has_text=re.compile(r"at least 12 territories")).first.wait_for(timeout=8000)
+    assert page.get_by_role("button", name="Start tournament").is_disabled()
+    # the reason is a button: it puts the focus on the setting
+    reason.click()
+    focused = page.evaluate("() => document.activeElement.getAttribute('data-focus')")
+    assert focused == "territories"
+    # and a fixed map is free again
+    page.locator("[data-focus=territories]").fill("24")
+    page.locator("[data-focus=territories]").dispatch_event("change")
+    start_enabled(page)
+    assert_clean(web)
+
+
+def test_reason_button_finds_the_players_without_the_group(web):
+    page = open_screen(web, "#/tournaments")
+    open_new_form(page)
+    # nothing is ticked: the reason points at the list, not at the closed group
+    page.locator(".t-reason").click()
+    focused = page.evaluate("() => document.activeElement.getAttribute('data-focus')")
+    assert focused == "entrants"
+    assert page.locator("details.t-more").get_attribute("open") is None
+    assert_clean(web)
+
+
+def test_model_tick_gets_a_thinking_level(web):
     # a dead model in the book: an entrant may be an AI, the server accepts it here
     status, data, _ = web.request("POST", "/api/models",
                                   {"name": "Dead", "url": "http://127.0.0.1:9/v1", "model": "m", "cloud": False},
@@ -167,11 +247,16 @@ def test_new_form_bot_player_can_become_a_model(web):
     assert status == 201, data
     page = open_screen(web, "#/tournaments")
     open_new_form(page)
-    page.get_by_label("What plays here").first.select_option("model")
     page.wait_for_function(
-        "() => Array.from(document.querySelectorAll('select')).some(s => Array.from(s.options).some(o => o.textContent === 'Dead'))",
+        "() => Array.from(document.querySelectorAll('.t-pick-name')).some(n => n.textContent === 'Dead')",
         timeout=5000)
-    assert page.get_by_label("Thinking level").first.count() == 1
+    tick(page, "Dead")
+    page.locator("details.t-more > summary").click()
+    level = page.locator(".t-efforts select")
+    level.first.wait_for(timeout=5000)
+    assert level.first.input_value() == ""  # as the model is set
+    level.first.select_option("high")
+    page.locator(".t-more-diff").filter(has_text=re.compile(r"thinking level set")).first.wait_for(timeout=5000)
     assert_clean(web)
 
 
@@ -181,19 +266,26 @@ def test_new_form_bot_player_can_become_a_model(web):
 def test_create_with_bots_and_follow(web):
     page = open_screen(web, "#/tournaments")
     open_new_form(page)
-    page.get_by_label("Name", exact=True).fill("Bot duel")
-    page.get_by_label("Worlds").fill("1")
-    page.get_by_label("Rounds").fill("6")
-    create_enabled(page)
+    tick(page, "Greedy")
+    tick(page, "Defender")
+    # Quick look, and short rounds in the group
+    page.get_by_role("button", name=re.compile(r"Quick look")).click()
+    page.locator("details.t-more > summary").click()
+    page.locator("[data-focus=rounds]").fill("6")
+    page.locator("[data-focus=rounds]").dispatch_event("change")
+    start_enabled(page)
     page.get_by_role("button", name="Start tournament").click()
     page.wait_for_url(re.compile(r"#/tournaments/[a-z0-9]+"), timeout=8000)
     page.locator(".t-rank-section").wait_for(timeout=8000)
     # the sentence on top: a leader, level players, or the honest words
     page.locator(".t-sentence").filter(
-        has_text=re.compile(r"leads with|level|Too few|No games")).first.wait_for(timeout=8000)
+        has_text=re.compile(r"leads with|won|level|Too few|No games|No results")).first.wait_for(timeout=8000)
+    # then the table, then the games
+    sections = page.locator("main.t-panel > section, main.t-panel > p.t-sentence")
+    assert sections.count() >= 3
     assert page.locator(".t-table").count() >= 1
-    # the bar chart is drawn with SVG
-    page.locator("svg.t-chart-svg rect").first.wait_for(timeout=12000)
+    games = page.locator(".t-games-section")
+    assert games.locator(".t-bar[role=progressbar]").count() == 1
     # the little tournament finishes quickly, then the state is done
     series_id = page.url.split("/tournaments/")[1]
     wait_state(web, series_id, "done")
@@ -204,18 +296,18 @@ def test_create_with_bots_and_follow(web):
     assert_clean(web)
 
 
-def test_stop_and_go_on(web):
-    # 64 games: enough to have a window to stop in
+def test_pause_and_go_on(web):
+    # 64 games: enough to have a window to pause in
     series_id = make_tournament(web, worlds=16, players=4, rounds=30, name="Long duel")
     page = open_screen(web, f"#/tournaments/{series_id}")
-    stop = page.get_by_role("button", name="Stop")
-    stop.wait_for(timeout=8000)
-    stop.click()
+    pause = page.get_by_role("button", name="Pause")
+    pause.wait_for(timeout=8000)
+    pause.click()
     page.get_by_role("button", name="Go on").wait_for(timeout=8000)
     page.get_by_role("button", name="Go on").click()
-    stop.wait_for(timeout=8000)  # running again
-    stop.click()
-    page.get_by_role("button", name="Go on").wait_for(timeout=8000)  # and stopped again
+    pause.wait_for(timeout=8000)  # running again
+    pause.click()
+    page.get_by_role("button", name="Go on").wait_for(timeout=8000)  # and paused again
     wait_state(web, series_id, "stopped", timeout=8000)
     assert_clean(web)
 
@@ -239,7 +331,7 @@ def test_watch_opens_the_game_with_the_host_token(web):
     saved = page.evaluate(
         "id => (JSON.parse(localStorage.getItem('pactbreaker.tokens') || '{}')[id] || {}).host", game_id)
     assert saved, "host token was not saved for the watched game"
-    # stop the tournament so it does not linger in the background
+    # pause the tournament so it does not linger in the background
     web.request("POST", f"/api/series/{series_id}/stop", token=web.admin_token)
     assert_clean(web)
 
@@ -271,33 +363,67 @@ def test_edge_six_players_sixty_lands_long_names(web):
     # the page itself does not overflow sideways; the table scrolls inside its box
     overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 2, f"horizontal overflow of {overflow}px"
-    # the new form at six players fits too
-    form = open_screen(web, "#/tournaments")
+    # the new form at six players fits too, at the phone width
+    form = open_screen(web, "#/tournaments", (390, 844))
     open_new_form(form)
-    form.get_by_label("Players").select_option("6")
-    form.wait_for_timeout(200)
-    assert form.locator(".t-entrant").count() == 6
-    form_overflow = form.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
-    assert form_overflow <= 2, f"form horizontal overflow of {form_overflow}px"
+    for name in ("Greedy", "Defender", "Random", "Opportunist", "Pacifist", "Faker"):
+        tick(form, name)
+    form.locator(".t-games-line").filter(has_text=re.compile(r"18 games in all")).first.wait_for(timeout=5000)
+    # long model names wrap: no sideways overflow anywhere
+    overflow = form.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 2, f"form horizontal overflow of {overflow}px"
+    assert_clean(web)
+
+
+def test_edge_too_many_ticks_are_refused(web):
+    page = open_screen(web, "#/tournaments")
+    open_new_form(page)
+    for name in ("Greedy", "Defender", "Random", "Opportunist", "Pacifist", "Faker", "Traitor"):
+        tick(page, name)
+    page.locator(".t-reason").filter(has_text=re.compile(r"At most 6 players")).first.wait_for(timeout=5000)
+    assert page.get_by_role("button", name="Start tournament").is_disabled()
+    # untick one and it is free again
+    page.get_by_label("Traitor").first.click()
+    start_enabled(page)
+    assert_clean(web)
+
+
+def test_edge_model_book_unreachable_keeps_bots(web):
+    # the model book cannot be read: the page says so and bots still work
+    page = web.new_page((1280, 800), path="#/")
+    page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", web.admin_token)
+    page.route("**/api/models*", lambda route: route.abort())
+    page.evaluate("() => { location.hash = '#/tournaments'; }")
+    page.get_by_role("button", name="New tournament").wait_for(timeout=5000)
+    page.get_by_role("button", name="New tournament").click()
+    page.get_by_text("model book could not be read").wait_for(timeout=5000)
+    tick(page, "Greedy")
+    tick(page, "Defender")
+    start_enabled(page)
+    assert not page.get_by_role("button", name="Start tournament").is_disabled()
     assert_clean(web)
 
 
 def test_screenshots(web):
     series_id = make_tournament(web, worlds=2, name="Picture duel")
     made = []
-    for viewport in ((1280, 800), (820, 1180), (390, 844)):
-        page = open_screen(web, "#/tournaments", viewport)
-        page.locator(".t-item").first.wait_for(timeout=5000)
-        page.wait_for_timeout(150)
-        made.append(web.screenshot_page(page, f"tournaments-list-{viewport[0]}x{viewport[1]}"))
-        p = open_screen(web, "#/tournaments", viewport)
-        open_new_form(p)
-        p.locator(".t-count-line").filter(has_text=re.compile(r"between|no time estimate")).first.wait_for(timeout=8000)
-        p.wait_for_timeout(150)
-        made.append(web.screenshot_page(p, f"tournaments-new-{viewport[0]}x{viewport[1]}"))
-        q = open_screen(web, f"#/tournaments/{series_id}", viewport)
-        q.locator(".t-table").first.wait_for(timeout=5000)
-        q.wait_for_timeout(150)
-        made.append(web.screenshot_page(q, f"tournaments-one-{viewport[0]}x{viewport[1]}"))
-    assert len(made) == 9
+    for theme in ("grid", "light"):
+        for viewport in ((1280, 800), (390, 844)):
+            page = open_screen(web, "#/tournaments", viewport, theme=theme)
+            page.locator(".t-item").first.wait_for(timeout=5000)
+            page.wait_for_timeout(150)
+            made.append(web.screenshot_page(page, f"tournaments-list-{theme}-{viewport[0]}x{viewport[1]}"))
+            p = open_screen(web, "#/tournaments", viewport, theme=theme)
+            open_new_form(p)
+            tick(p, "Greedy")
+            tick(p, "Defender")
+            p.locator(".t-estimate").filter(
+                has_text=re.compile(r"That makes 6 games")).first.wait_for(timeout=8000)
+            p.wait_for_timeout(150)
+            made.append(web.screenshot_page(p, f"tournaments-new-{theme}-{viewport[0]}x{viewport[1]}"))
+            q = open_screen(web, f"#/tournaments/{series_id}", viewport, theme=theme)
+            q.locator(".t-table").first.wait_for(timeout=5000)
+            q.wait_for_timeout(150)
+            made.append(web.screenshot_page(q, f"tournaments-one-{theme}-{viewport[0]}x{viewport[1]}"))
+    assert len(made) == 12
     assert_clean(web)

@@ -1,22 +1,34 @@
 // tournaments.js — tournaments between models and bots (#/tournaments list, the new
 // tournament form, #/tournaments/ID one tournament). Plain words, theme colours only.
-// The screen never decides a rule: it asks the server (/api/series) and shows the answer.
+// The screen never decides a rule: it asks the server (/api/series, /api/settings/check)
+// and shows the answer. The new form is as short as the start page: who plays, how many
+// games, Start — everything else sits in one closed "More settings" group.
 
 import { api, tokens, ApiError } from "./api.js";
 import { clear, el, svg, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
 
 const STATE_WORDS = { running: "Running", stopped: "Stopped", done: "Done", error: "Error" };
+// The same bots the server knows (its book refuses any other name).
 const BOTS = [
-  ["random", "Random — plays without a plan"],
-  ["greedy", "Greedy — attacks whenever it can"],
-  ["defender", "Defender — stays home and builds"],
-  ["opportunist", "Opportunist — waits for a weak spot"],
-  ["pacifist", "Pacifist — never attacks"],
-  ["faker", "Faker — makes promises it does not keep"],
-  ["traitor", "Traitor — breaks pacts first"],
+  ["random", "Plays without a plan"],
+  ["greedy", "Attacks whenever it can"],
+  ["defender", "Stays home and builds"],
+  ["opportunist", "Waits for a weak spot"],
+  ["pacifist", "Never attacks"],
+  ["faker", "Makes promises it does not keep"],
+  ["traitor", "Breaks pacts first"],
 ];
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const SECONDS_KEY = "pactbreaker.model-seconds"; // the same key start.js writes: seconds per model test
+// The three stops of the games slider: worlds played per pairing, in plain words.
+const STOPS = [
+  { worlds: 1, name: "Quick look", maps: "1 map per pairing", good: "a first glance: it shows whether the players answer at all" },
+  { worlds: 3, name: "Fair", maps: "3 maps per pairing", good: "a fair first comparison between the players" },
+  { worlds: 8, name: "Thorough", maps: "8 maps per pairing", good: "the surest answer; it takes the longest" },
+];
+// The defaults of "More settings"; the sentence next to its title names what differs.
+const DEFAULTS = { territories: 24, rounds: 12, parallel: 1 };
+const MAX_PLAYERS = 6;
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
 function isObj(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -25,6 +37,7 @@ function truncate(text, max) {
   const value = String(text == null ? "" : text);
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
+function plural(count, word) { return `${count} ${count === 1 ? word : `${word}s`}`; }
 
 function botLabel(bot) {
   const found = BOTS.find(([name]) => name === bot);
@@ -45,6 +58,12 @@ function modelSeconds(modelId) {
   if (typeof seconds !== "object" || seconds === null) return undefined;
   const value = seconds[modelId];
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function mapWord(territories) {
+  if (territories <= 20) return "Small";
+  if (territories <= 40) return "Medium";
+  return "Large";
 }
 
 // --- the list -------------------------------------------------------------------------
@@ -158,10 +177,6 @@ function showList(container) {
 
 // --- the new tournament form ------------------------------------------------------------
 
-function newEntrant(index) {
-  return { name: `Player ${index + 1}`, kind: "bot", bot: "greedy", model_id: "", effort: "" };
-}
-
 function showNewForm(container) {
   loadCss("tournaments.css");
   clear(container);
@@ -169,114 +184,242 @@ function showNewForm(container) {
   let checkTimer = null;
 
   const state = {
-    name: "",
-    players: 2,
-    entrants: [newEntrant(0), newEntrant(1)],
-    territories: 24,
-    rounds: 12,
-    worlds: 4,
-    parallel: 1,
+    name: "Tournament 1",   // filled in at once, corrected once the list is known
+    filledName: "Tournament 1",
+    nameEdited: false,
+    checked: new Set(), // keys of the ticked players: "model:<id>" or "bot:<name>"
+    stop: 1,           // the middle stop, Fair
+    territories: DEFAULTS.territories,
+    rounds: DEFAULTS.rounds,
+    parallel: DEFAULTS.parallel,
+    efforts: {},       // model key -> thinking level, "" means as the model is set
     models: [],
     modelsNote: "",
-    problems: [],
+    problems: [],      // what the server says is wrong
     estimate: null,
     checking: false,
     checkingDone: false,
     creating: false,
   };
 
-  const root = el("main", { class: "panel stack t-panel" });
+  const root = el("main", { class: "panel stack t-panel t-newpanel" });
+  const head = el("div", { class: "t-head" });
   const h1 = el("h1", { tabindex: -1, class: "t-title" }, "New tournament");
-  const intro = el("p", { class: "t-intro" },
-    "The same players meet on the same maps in every seating, so neither the map nor the turn order decides.");
-  const form = el("div", { class: "t-form" });
-  root.appendChild(h1);
-  root.appendChild(intro);
-  root.appendChild(form);
-  container.appendChild(root);
-  h1.focus?.();
+  const back = el("a", { class: "btn quiet t-back", href: "#/tournaments" }, "All tournaments");
+  head.appendChild(h1);
+  head.appendChild(back);
 
-  // -- the pieces that change on their own ------------------------------------------
+  // -- who plays: one tick per model and bot the server knows ----------------------------
+  const pickNote = el("p", { class: "t-players-note" },
+    "The table names are for this screen only: during the games the server calls the players plain names like “Ada” and “Ben”, so no model learns who it plays against.");
+  const pickBox = el("div", { class: "t-picks", role: "group", "aria-label": "Who plays" });
+  const pickProblem = el("p", { class: "t-problem", role: "status" });
+
+  // -- how many games: a slider in plain words -------------------------------------------
+  const slider = el("input", {
+    type: "range", min: 0, max: STOPS.length - 1, step: 1, value: state.stop,
+    "aria-label": "How many games",
+    oninput: (event) => {
+      const value = parseInt(event.target.value, 10);
+      if (Number.isFinite(value) && value >= 0 && value < STOPS.length) setStop(value);
+    },
+  });
+  const stopButtons = STOPS.map((stop, index) => el("button", {
+    type: "button", class: "btn t-stop", "aria-pressed": String(index === state.stop),
+    onclick: () => setStop(index),
+  }, stop.name, el("span", { class: "t-stop-maps" }, stop.maps)));
+  const gamesLine = el("p", { class: "t-games-line", role: "status", "aria-live": "polite" });
+
+  // -- start bar: the count, the server's time estimate, Start and the reason --------------
+  const estimateLine = el("p", { class: "t-estimate", role: "status", "aria-live": "polite" });
+  const reasonButton = el("button", { type: "button", class: "btn t-reason", hidden: true, onclick: () => focusFirstProblem() });
+  const startButton = el("button", { type: "button", class: "btn primary t-start", onclick: () => create() }, "Start tournament");
+  const startBar = el("div", { class: "t-start-bar" }, estimateLine, el("div", { class: "t-start-side" }, reasonButton, startButton));
+
+  // -- more settings: one closed group with the defaults -----------------------------------
+  const moreBox = el("details", { class: "t-more panel panel--flat" });
+  const moreSummaryText = el("span", { class: "t-more-diff" });
+  const moreSummary = el("summary", {}, el("span", { class: "t-more-title" }, "More settings"), moreSummaryText);
+  const moreBody = el("div", { class: "stack stack--tight" });
+  moreBox.appendChild(moreSummary);
+  moreBox.appendChild(moreBody);
 
   const nameInput = el("input", {
-    type: "text", maxlength: 100, placeholder: "For example: autumn duel",
-    oninput: (event) => { state.name = event.target.value; renderProblems(); renderActions(); },
+    type: "text", maxlength: 100, value: state.name, "data-focus": "name",
+    oninput: (event) => { state.name = event.target.value; state.nameEdited = true; renderProblems(); renderStart(); renderMoreSummary(); },
   });
   const nameProblem = el("p", { class: "t-problem", role: "status" });
   const nameField = field({ label: "Name", help: "A short name for this tournament.", input: nameInput });
   nameField.appendChild(nameProblem);
 
-  const playersSelect = el("select", {
-    onchange: (event) => {
-      const value = parseInt(event.target.value, 10);
-      if (!Number.isFinite(value) || value < 2 || value > 6) return;
-      state.players = value;
-      while (state.entrants.length < value) state.entrants.push(newEntrant(state.entrants.length));
-      state.entrants.length = value;
-      renderEntrants();
-      renderProblems();
-      renderCount();
-      checkSoon();
-    },
-  }, ...[2, 3, 4, 5, 6].map((n) => el("option", { value: n }, String(n))));
-  playersSelect.value = 2;
-  const playersField = field({ label: "Players", help: "From 2 to 6. Each one is an AI model or a simple bot.", input: playersSelect });
-  const playersNote = el("p", { class: "t-players-note" },
-    "The table names are for this screen only: during the games the server calls the players plain names like “Ada” and “Ben”, so no model learns who it plays against.");
-  const playersProblem = el("p", { class: "t-problem", role: "status" });
-
   const territoriesInput = el("input", {
-    type: "number", min: 12, max: 60, step: 1, value: 24,
+    type: "number", min: 12, max: 60, step: 1, value: DEFAULTS.territories, "data-focus": "territories",
     onchange: (event) => {
       const value = parseInt(event.target.value, 10);
-      state.territories = Number.isFinite(value) ? value : state.territories;
+      if (Number.isFinite(value)) state.territories = value;
+      renderMoreSummary();
       renderProblems();
       checkSoon();
     },
   });
-  const territoriesField = field({ label: "Map size", help: "How many territories the map has, from 12 to 60.", input: territoriesInput });
   const territoriesProblem = el("p", { class: "t-problem", role: "status" });
+  const territoriesField = field({ label: "Map size", help: "How many territories the map has, from 12 to 60.", input: territoriesInput });
+  territoriesField.appendChild(territoriesProblem);
 
   const roundsInput = el("input", {
-    type: "number", min: 1, max: 1000, step: 1, value: 12,
+    type: "number", min: 1, max: 1000, step: 1, value: DEFAULTS.rounds, "data-focus": "rounds",
     onchange: (event) => {
       const value = parseInt(event.target.value, 10);
-      state.rounds = Number.isFinite(value) ? value : state.rounds;
+      if (Number.isFinite(value)) state.rounds = value;
+      renderMoreSummary();
       renderProblems();
       checkSoon();
     },
   });
-  const roundsField = field({ label: "Rounds", help: "The game ends after this many rounds; the highest score wins.", input: roundsInput });
   const roundsProblem = el("p", { class: "t-problem", role: "status" });
-
-  const worldsInput = el("input", {
-    type: "number", min: 1, max: 50, step: 1, value: 4,
-    onchange: (event) => {
-      const value = parseInt(event.target.value, 10);
-      if (Number.isFinite(value)) state.worlds = value;
-      renderCount();
-    },
-  });
-  const worldsField = field({ label: "Worlds", help: "How many different maps, from 1 to 50. Every world is played in every seating.", input: worldsInput });
+  const roundsField = field({ label: "Rounds", help: "The game ends after this many rounds; the highest score wins.", input: roundsInput });
+  roundsField.appendChild(roundsProblem);
 
   const parallelSelect = el("select", {
+    "data-focus": "parallel",
     onchange: (event) => {
       const value = parseInt(event.target.value, 10);
       if (Number.isFinite(value) && value >= 1 && value <= 4) state.parallel = value;
-      renderCount();
+      renderMoreSummary();
+      renderStart();
+      checkSoon();
     },
   }, ...[1, 2, 3, 4].map((n) => el("option", { value: n }, String(n))));
-  parallelSelect.value = 1;
+  parallelSelect.value = String(DEFAULTS.parallel);
   const parallelField = field({ label: "Games at the same time", help: "From 1 to 4 games played side by side.", input: parallelSelect });
 
-  const entrantsBox = el("div", { class: "t-entrants", "aria-label": "Who plays" });
-  const countLine = el("p", { class: "t-count-line", role: "status", "aria-live": "polite" });
+  const effortBox = el("div", { class: "t-efforts", "aria-label": "Thinking levels" });
   const problemsBox = el("div", { class: "t-form-problems" });
-  const actions = el("div", { class: "t-form-actions" });
+
+  root.appendChild(head);
+  root.appendChild(el("section", { class: "t-section", "aria-label": "Who plays" },
+    el("h2", { class: "t-section-title" }, "Who plays"), pickBox, pickNote, pickProblem));
+  root.appendChild(el("section", { class: "t-section", "aria-label": "How many games" },
+    el("h2", { class: "t-section-title" }, "How many games"),
+    el("div", { class: "t-slider-row" }, slider),
+    el("div", { class: "t-stops", role: "group", "aria-label": "Stops of the games slider" }, ...stopButtons),
+    gamesLine));
+  root.appendChild(startBar);
+  root.appendChild(moreBox);
+  container.appendChild(root);
+  h1.focus?.();
+
+  function playersCount() { return state.checked.size; }
+  function gamesCount() { return STOPS[state.stop].worlds * playersCount(); }
+
+  // The order of the ticks: models first (as the book lists them), then the bots.
+  function pickList() {
+    const models = state.models.filter((m) => m && !m.cloud).map((model) => ({
+      key: `model:${model.id}`,
+      name: model.name || model.id,
+      note: "AI model",
+      model,
+    }));
+    const bots = BOTS.map(([name, note]) => ({ key: `bot:${name}`, name: botLabel(name), note, bot: name }));
+    return [...models, ...bots];
+  }
+
+  function entrantByKey(key) {
+    return pickList().find((entry) => entry.key === key) || null;
+  }
+
+  function renderPicks() {
+    clear(pickBox);
+    if (!state.models.length && state.modelsNote) {
+      pickBox.appendChild(el("p", { class: "t-empty" }, state.modelsNote));
+    }
+    pickList().forEach((entry, index) => {
+      const box = el("input", {
+        type: "checkbox",
+        checked: state.checked.has(entry.key),
+        onchange: (event) => {
+          if (event.target.checked) state.checked.add(entry.key);
+          else state.checked.delete(entry.key);
+          // The tick keeps the focus; only what depends on it is redrawn.
+          renderEfforts();
+          renderGamesLine();
+          renderProblems();
+          renderStart();
+          checkSoon();
+        },
+      });
+      if (index === 0) box.setAttribute("data-focus", "entrants");
+      pickBox.appendChild(el("label", { class: "t-pick" }, box,
+        el("span", { class: "t-pick-text" },
+          el("span", { class: "t-pick-name" }, entry.name),
+          el("span", { class: "t-pick-note" }, entry.note))));
+    });
+  }
+
+  function renderEfforts() {
+    clear(effortBox);
+    for (const key of state.checked) {
+      if (!key.startsWith("model:")) continue;
+      const entry = entrantByKey(key);
+      if (!entry || !entry.model) continue;
+      const select = el("select", {
+        "data-focus": `effort:${key}`,
+        onchange: (event) => {
+          state.efforts[key] = event.target.value;
+          renderMoreSummary();
+          checkSoon();
+        },
+      }, el("option", { value: "" }, "As the model is set"),
+        ...EFFORTS.map((level) => el("option", { value: level }, capFirst(level))));
+      select.value = state.efforts[key] || "";
+      effortBox.appendChild(field({
+        label: `Thinking level for ${truncate(entry.name, 40)}`,
+        help: "How much the AI thinks before each move.",
+        input: select,
+      }));
+    }
+  }
+
+  function renderMoreSummary() {
+    const parts = [];
+    if (state.territories !== DEFAULTS.territories) {
+      parts.push(mapWord(state.territories) === mapWord(DEFAULTS.territories)
+        ? `${state.territories} lands` : `${mapWord(state.territories)} map`);
+    }
+    if (state.rounds !== DEFAULTS.rounds) parts.push(plural(state.rounds, "round"));
+    if (state.parallel !== DEFAULTS.parallel) parts.push(`${state.parallel} games at once`);
+    const setEfforts = Object.values(state.efforts).filter(Boolean).length;
+    if (setEfforts) parts.push(plural(setEfforts, "thinking level set"));
+    if (String(state.name).trim() && String(state.name).trim() !== state.filledName) parts.push("a different name");
+    moreSummaryText.textContent = parts.length ? parts.join(", ") : "All at the defaults";
+  }
+
+  function renderGamesLine() {
+    const stop = STOPS[state.stop];
+    slider.value = String(state.stop);
+    slider.setAttribute("aria-valuetext", `${stop.name}: ${stop.maps}`);
+    for (const [index, button] of stopButtons.entries()) {
+      button.classList.toggle("t-stop--on", index === state.stop);
+      button.setAttribute("aria-pressed", String(index === state.stop));
+    }
+    const games = gamesCount();
+    clear(gamesLine);
+    if (!playersCount()) {
+      gamesLine.append(`${stop.name}: ${stop.maps}.`);
+      return;
+    }
+    gamesLine.append(`${stop.name}: ${stop.maps}, ${plural(games, "game")} in all. Good for ${stop.good}.`);
+  }
+
+  function setStop(index) {
+    state.stop = index;
+    renderGamesLine();
+    renderStart();
+  }
 
   function changes() {
     return {
-      players: state.players,
+      players: playersCount(),
       territories: state.territories,
       win_mode: "round_limit",
       round_limit: state.rounds,
@@ -284,10 +427,11 @@ function showNewForm(container) {
   }
 
   function seatsPayload() {
-    return state.entrants.map((entrant) => {
-      const item = { name: entrant.name, kind: entrant.kind === "model" ? "llm" : "bot" };
-      if (entrant.kind === "model") {
-        const seconds = modelSeconds(entrant.model_id);
+    return [...state.checked].map((key) => {
+      const entry = entrantByKey(key);
+      const item = { name: entry ? truncate(entry.name, 100) : key, kind: key.startsWith("model:") ? "llm" : "bot" };
+      if (entry && entry.model) {
+        const seconds = modelSeconds(entry.model.id);
         if (seconds !== undefined) item.seconds = seconds;
       }
       return item;
@@ -297,30 +441,22 @@ function showNewForm(container) {
   function clientProblems() {
     const out = [];
     if (!String(state.name).trim()) out.push({ field: "name", text: "Give the tournament a name." });
-    const seen = new Set();
-    state.entrants.forEach((entrant, index) => {
-      const name = String(entrant.name || "").trim();
-      if (!name) out.push({ field: `entrant-${index}`, text: `Player ${index + 1}: give the table a name.` });
-      else if (seen.has(name.toLowerCase())) out.push({ field: `entrant-${index}`, text: `Two players have the table name “${name}”.` });
-      else seen.add(name.toLowerCase());
-      if (entrant.kind === "model" && !entrant.model_id) {
-        out.push({ field: `entrant-${index}`, text: `Player ${index + 1}: choose a model, or make the player a bot.` });
-      }
-    });
+    if (playersCount() < 2) out.push({ field: "entrants", text: "Tick at least two players in the list." });
+    else if (playersCount() > MAX_PLAYERS) out.push({ field: "entrants", text: `At most ${MAX_PLAYERS} players play at one table: untick one.` });
     return out;
   }
 
   function problemFieldFor(text) {
     const lowered = String(text).toLowerCase();
     if (lowered.includes("territories") || lowered.includes("regions")) return "territories";
-    if (lowered.includes("players")) return "players";
+    if (lowered.includes("players")) return "entrants";
     if (lowered.includes("round")) return "rounds";
     return null;
   }
 
   function renderProblems() {
     const client = clientProblems();
-    const byField = { name: [], players: [], territories: [], rounds: [] };
+    const byField = { name: [], entrants: [], territories: [], rounds: [] };
     for (const problem of client) {
       if (byField[problem.field]) byField[problem.field].push(problem.text);
     }
@@ -331,122 +467,77 @@ function showNewForm(container) {
       else unmatched.push(String(problem));
     }
     nameProblem.textContent = byField.name.join(" ");
-    playersProblem.textContent = byField.players.join(" ");
+    pickProblem.textContent = byField.entrants.join(" ");
     territoriesProblem.textContent = byField.territories.join(" ");
     roundsProblem.textContent = byField.rounds.join(" ");
-    renderEntrantProblems(client);
     clear(problemsBox);
     for (const text of unmatched) problemsBox.appendChild(el("p", { class: "t-problem", role: "status" }, text));
   }
 
-  function renderCount() {
-    const games = state.worlds * state.players;
-    const estimate = state.estimate;
-    clear(countLine);
-    countLine.appendChild(el("strong", {}, `That makes ${games} ${games === 1 ? "game" : "games"}.`));
+  function allProblems() {
+    return [...clientProblems().map((problem) => problem), ...state.problems.map((text) => ({ field: problemFieldFor(text) || "", text: String(text) }))];
+  }
+
+  function focusFirstProblem() {
+    const problems = allProblems();
+    if (!problems.length) return;
+    const field = problems[0].field;
+    if (field && field !== "entrants") moreBox.open = true;
+    const target = document.querySelector(`[data-focus="${CSS.escape(field || "")}"]`)
+      || (field === "entrants" ? pickBox.querySelector("input") : moreBox.querySelector("input, select"));
+    if (target) {
+      target.focus();
+      target.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function renderStart() {
+    const problems = allProblems();
+    startButton.disabled = problems.length > 0 || state.creating;
+    startButton.textContent = state.creating ? "Starting…" : "Start tournament";
+    if (problems.length) {
+      reasonButton.hidden = false;
+      reasonButton.textContent = truncate(problems[0].text, 90);
+      reasonButton.setAttribute("aria-label", `Why Start is locked: ${problems[0].text}`);
+    } else {
+      reasonButton.hidden = true;
+      reasonButton.textContent = "";
+    }
+    renderEstimate();
+  }
+
+  function renderEstimate() {
+    clear(estimateLine);
+    const games = gamesCount();
+    if (playersCount() < 2) {
+      estimateLine.textContent = "";
+      return;
+    }
+    estimateLine.append(`That makes ${plural(games, "game")}.`);
     if (state.checking) {
-      countLine.append(" Working out how long this takes…");
-    } else if (estimate && isObj(estimate) && typeof estimate.expected === "number" && estimate.expected > 0) {
+      estimateLine.append(" Working out how long this takes…");
+      return;
+    }
+    const estimate = state.estimate;
+    if (isObj(estimate) && typeof estimate.expected === "number" && estimate.expected > 0) {
       const parallel = Math.max(1, state.parallel);
       const total = (estimate.expected * games) / parallel;
       const low = typeof estimate.low === "number" ? (estimate.low * games) / parallel : null;
       const high = typeof estimate.high === "number" ? (estimate.high * games) / parallel : null;
-      countLine.append(` ${capFirst(duration(total))} in total`);
-      if (low !== null && high !== null) countLine.append(` (between ${duration(low)} and ${duration(high)})`);
-      countLine.append(`, about ${duration(estimate.expected)} per game.`);
+      estimateLine.append(` ${capFirst(duration(total))} in total`);
+      if (low !== null && high !== null) estimateLine.append(` (between ${duration(low)} and ${duration(high)})`);
+      estimateLine.append(`, about ${duration(estimate.expected)} per game.`);
+    } else if (state.checkingDone && ![...state.checked].some((key) => key.startsWith("model:"))) {
+      estimateLine.append(" Bots play without thinking time, so this goes fast.");
     } else if (state.checkingDone) {
-      countLine.append(" The server has no time estimate for these settings.");
-    }
-  }
-
-  function renderActions() {
-    clear(actions);
-    const problems = [...clientProblems(), ...state.problems.map(String)];
-    const createButton = el("button", {
-      type: "button", class: "btn primary",
-      disabled: problems.length > 0 || state.creating,
-      onclick: () => create(),
-    }, state.creating ? "Starting…" : "Start tournament");
-    actions.appendChild(createButton);
-    actions.appendChild(el("button", {
-      type: "button", class: "btn",
-      onclick: () => { if (!destroyed) showList(container); },
-    }, "Back to tournaments"));
-  }
-
-  function renderEntrantProblems(client) {
-    const boxes = form.querySelectorAll("[data-entrant-problem]");
-    for (const box of boxes) {
-      const index = Number(box.dataset.entrantProblem);
-      box.textContent = client.find((p) => p.field === `entrant-${index}`)?.text || "";
-    }
-  }
-
-  function renderEntrants() {
-    clear(entrantsBox);
-    state.entrants.forEach((entrant, index) => {
-      entrantsBox.appendChild(renderEntrantCard(entrant, index));
-    });
-  }
-
-  function renderEntrantCard(entrant, index) {
-    const card = el("div", { class: "t-entrant" });
-    card.appendChild(el("div", { class: "t-entrant-head" }, `Player ${index + 1}`));
-
-    const nameInput2 = el("input", {
-      type: "text", maxlength: 100, value: entrant.name,
-      oninput: (event) => { entrant.name = event.target.value; renderProblems(); renderActions(); },
-    });
-    card.appendChild(field({ label: "Table name", input: nameInput2 }));
-
-    const kindSelect = el("select", {
-      onchange: (event) => {
-        entrant.kind = event.target.value === "model" ? "model" : "bot";
-        renderEntrants();
-        renderProblems();
-        renderActions();
-        checkSoon();
-      },
-    },
-      el("option", { value: "bot" }, "Bot"),
-      el("option", { value: "model" }, "AI model"),
-    );
-    kindSelect.value = entrant.kind;
-    card.appendChild(field({ label: "What plays here", input: kindSelect }));
-
-    if (entrant.kind === "model") {
-      const options = state.models.filter((m) => m && !m.cloud);
-      const modelSelect = el("select", {
-        onchange: (event) => { entrant.model_id = event.target.value; renderProblems(); renderActions(); checkSoon(); },
-      });
-      if (!options.length) {
-        modelSelect.appendChild(el("option", { value: "" }, state.modelsNote || "No models in the book"));
-        modelSelect.disabled = true;
-      } else {
-        modelSelect.appendChild(el("option", { value: "" }, "Choose a model"));
-        for (const model of options) {
-          modelSelect.appendChild(el("option", { value: model.id }, model.name || model.id));
-        }
-      }
-      modelSelect.value = options.some((m) => m.id === entrant.model_id) ? entrant.model_id : "";
-      card.appendChild(field({ label: "Model", input: modelSelect }));
-
-      const effortSelect = el("select", {
-        onchange: (event) => { entrant.effort = event.target.value; checkSoon(); },
-      }, ...EFFORTS.map((level) => el("option", { value: level }, capFirst(level))));
-      effortSelect.prepend(el("option", { value: "" }, "As the model is set"));
-      effortSelect.value = EFFORTS.includes(entrant.effort) ? entrant.effort : "";
-      card.appendChild(field({ label: "Thinking level", help: "How much the AI thinks before each move.", input: effortSelect }));
+      // The server gave no usable time: say so, and point to the models page. Never invent a number.
+      estimateLine.append(" ");
+      estimateLine.append(document.createTextNode("No time estimate yet: "));
+      estimateLine.appendChild(el("a", { href: "#/models" }, "test the model first"));
+      estimateLine.append(".");
     } else {
-      const botSelect = el("select", {
-        onchange: (event) => { entrant.bot = event.target.value; renderActions(); },
-      }, ...BOTS.map(([name, label]) => el("option", { value: name }, capFirst(name))));
-      botSelect.value = BOTS.some(([name]) => name === entrant.bot) ? entrant.bot : "greedy";
-      card.appendChild(field({ label: "Bot", help: "A simple program that plays without thinking.", input: botSelect }));
+      estimateLine.append(" Working out how long this takes…");
     }
-
-    card.appendChild(el("p", { class: "t-problem", role: "status", "data-entrant-problem": String(index) }));
-    return card;
   }
 
   function checkSoon() {
@@ -456,8 +547,18 @@ function showNewForm(container) {
 
   async function refreshChecks() {
     if (destroyed) return;
+    if (playersCount() < 2 || playersCount() > MAX_PLAYERS) {
+      // The server cannot say anything useful here; the client problems stand.
+      state.checking = false;
+      state.checkingDone = false;
+      state.problems = [];
+      state.estimate = null;
+      renderProblems();
+      renderStart();
+      return;
+    }
     state.checking = true;
-    renderCount();
+    renderEstimate();
     try {
       const data = await api.checkSettings({ preset: "standard", changes: changes() }, seatsPayload());
       if (destroyed) return;
@@ -471,34 +572,35 @@ function showNewForm(container) {
     state.checking = false;
     state.checkingDone = true;
     renderProblems();
-    renderCount();
-    renderActions();
+    renderStart();
   }
 
   async function create() {
     if (state.creating || destroyed) return;
-    const problems = [...clientProblems(), ...state.problems.map(String)];
+    const problems = allProblems();
     if (problems.length) {
-      toast(problems[0], "error");
+      toast(problems[0].text, "error");
       return;
     }
     state.creating = true;
-    renderActions();
+    renderStart();
     try {
       const body = {
         name: String(state.name).trim(),
         settings: changes(),
-        entrants: state.entrants.map((entrant) => {
-          const item = { name: String(entrant.name).trim() };
-          if (entrant.kind === "model") {
-            item.model_id = entrant.model_id;
-            if (entrant.effort) item.effort = entrant.effort;
+        entrants: [...state.checked].map((key) => {
+          const entry = entrantByKey(key);
+          const item = { name: entry ? truncate(entry.name, 100) : key };
+          if (key.startsWith("model:")) {
+            item.model_id = key.slice("model:".length);
+            const effort = state.efforts[key];
+            if (effort) item.effort = effort;
           } else {
-            item.bot = entrant.bot;
+            item.bot = key.slice("bot:".length);
           }
           return item;
         }),
-        worlds: state.worlds,
+        worlds: STOPS[state.stop].worlds,
         parallel: state.parallel,
       };
       const data = await api.createSeries(body);
@@ -509,50 +611,53 @@ function showNewForm(container) {
       if (destroyed) return;
       toast(error.message, "error");
       state.creating = false;
-      renderActions();
+      renderStart();
     }
   }
 
-  function render() {
-    clear(form);
-    form.appendChild(nameField);
-    form.appendChild(playersField);
-    form.appendChild(playersNote);
-    form.appendChild(playersProblem);
-    renderEntrants();
-    form.appendChild(entrantsBox);
-    const worldRow = el("div", { class: "grid grid--2" }, territoriesField, roundsField);
-    form.appendChild(worldRow);
-    form.appendChild(territoriesProblem);
-    form.appendChild(roundsProblem);
-    const countRow = el("div", { class: "grid grid--2" }, worldsField, parallelField);
-    form.appendChild(countRow);
-    form.appendChild(countLine);
-    form.appendChild(problemsBox);
-    form.appendChild(actions);
-    renderProblems();
-    renderCount();
-    renderActions();
+  // The name is filled in: the number after the tournaments that already are.
+  function fillName(count) {
+    if (state.nameEdited) return; // what is typed stands
+    state.filledName = `Tournament ${count + 1}`;
+    state.name = state.filledName;
+    nameInput.value = state.name;
+    renderMoreSummary();
   }
 
-  render();
-  refreshChecks();
+  api.series().then((data) => {
+    if (destroyed) return;
+    fillName(Array.isArray(data.series) ? data.series.length : 0);
+  }).catch(() => {
+    if (destroyed) return;
+    fillName(0);
+  });
+
   api.models().then((data) => {
     if (destroyed) return;
     state.models = Array.isArray(data.models) ? data.models : [];
-    state.modelsNote = "No models in the book";
+    state.modelsNote = "No models in the book — bots still work";
     const hasLocal = state.models.some((m) => m && !m.cloud);
     if (!hasLocal) state.modelsNote = "No local models in the book — add one on the models page, or use bots";
-    // re-render the entrant cards so a model select gets its options
-    renderEntrants();
-    renderProblems();
-    renderActions();
+    renderPicks();
   }).catch(() => {
     if (destroyed) return;
     state.models = [];
     state.modelsNote = "The model book could not be read — bots still work";
-    renderEntrants();
+    renderPicks();
   });
+
+  moreBody.appendChild(nameField);
+  moreBody.appendChild(el("div", { class: "grid grid--2" }, territoriesField, roundsField));
+  moreBody.appendChild(parallelField);
+  moreBody.appendChild(effortBox);
+  moreBody.appendChild(problemsBox);
+
+  renderPicks();
+  renderEfforts();
+  renderGamesLine();
+  renderMoreSummary();
+  renderProblems();
+  renderStart();
 
   return {
     destroy() {
@@ -574,18 +679,23 @@ function leaderSentence(summary) {
   if (!rows.length) return "No games are finished yet.";
   const differences = isObj(summary.differences) && Array.isArray(summary.differences.entrants)
     ? summary.differences.entrants : [];
+  // Certainty comes from the server's own report only: with no differences at all,
+  // no lead is ever called sure.
   const enough = differences.some((d) => isObj(d) && d.insufficient === false);
-  if (!enough) return "Too few games to be sure.";
   const topWins = rows[0][1].wins || 0;
+  const word = done === 1 ? "game" : "games";
   const level = rows.filter(([, stats]) => (stats.wins || 0) === topWins);
   const namesOf = (list) => list.length === 1 ? list[0][0]
     : `${list.slice(0, -1).map(([name]) => name).join(", ")} and ${list[list.length - 1][0]}`;
-  if (level.length > 1) return `${namesOf(level)} are level with ${topWins} ${topWins === 1 ? "win" : "wins"} each.`;
-  const [first, second] = [rows[0][0], rows[1]?.[0]];
+  if (level.length > 1) {
+    return `${namesOf(level)} are level with ${topWins} ${word} each.`
+      + (enough ? "" : " Too few games to be sure who is best.");
+  }
+  const first = rows[0][0];
+  const second = rows[1]?.[0];
   const sure = !second || differences.some((d) => isObj(d) && d.winner === first && [d.a, d.b].includes(second));
   const verb = done >= (summary.total || Infinity) ? "won" : "leads with";
-  return `${first} ${verb} ${topWins} of ${done} ${done === 1 ? "game" : "games"}.`
-    + (sure ? "" : ` That may still be luck: the lead over ${second} is too small to be sure.`);
+  return `${first} ${verb} ${topWins} of ${done} ${word}` + (sure ? "." : "; too few games to be sure.");
 }
 
 function ratingChanges(summary) {
@@ -670,8 +780,9 @@ function renderChart(box, summary) {
   }
   const max = Math.max(...rows.map(({ stats }) => stats.wins || 0), 0);
   const rowHeight = 30;
-  const labelWidth = 150;
-  const barMax = 420;
+  const narrow = window.innerWidth < 640;
+  const labelWidth = narrow ? 110 : 150;
+  const barMax = narrow ? 130 : 420;
   const height = rows.length * rowHeight + 8;
   const chart = svg("svg", {
     viewBox: `0 0 ${labelWidth + barMax + 56} ${height}`,
@@ -682,7 +793,7 @@ function renderChart(box, summary) {
     const wins = stats.wins || 0;
     const y = index * rowHeight + 4;
     const width = max > 0 ? Math.round((wins / max) * barMax) : 0;
-    chart.appendChild(svg("text", { x: 0, y: y + 15, class: "t-chart-label" }, truncate(name, 22)));
+    chart.appendChild(svg("text", { x: 0, y: y + 15, class: "t-chart-label" }, truncate(name, narrow ? 14 : 22)));
     if (width > 0) {
       chart.appendChild(svg("rect", { x: labelWidth, y, width, height: rowHeight - 10, rx: 2, class: "t-chart-bar" }));
     }
@@ -738,21 +849,24 @@ function showOne(container, id) {
   head.appendChild(h1);
   head.appendChild(chipBox);
   head.appendChild(back);
+  // One sentence with the result so far, then the table, then the games.
   const sentence = el("p", { class: "t-sentence", role: "status", "aria-live": "polite" });
-  const progressBox = el("div", { class: "t-progress" });
-  const failedBox = el("div");
-  const controls = el("div", { class: "row t-controls" });
-  const liveBox = el("section", { class: "t-live", "aria-label": "Games running now" });
   const rankBox = el("section", { class: "t-rank-section", "aria-label": "Ranking" });
+  const gamesBox = el("section", { class: "t-games-section", "aria-label": "The games" });
+  const progressBox = el("div", { class: "t-progress" });
+  const controls = el("div", { class: "row t-controls" });
+  const liveBox = el("div", { class: "t-live", "aria-label": "Games running now" });
+  const failedBox = el("div");
   const chartBox = el("section", { class: "t-chart-section", "aria-label": "Wins per player" });
   const h2hBox = el("section", { class: "t-h2h-section", "aria-label": "Who is surely better?" });
   root.appendChild(head);
   root.appendChild(sentence);
-  root.appendChild(progressBox);
-  root.appendChild(failedBox);
-  root.appendChild(controls);
-  root.appendChild(liveBox);
   root.appendChild(rankBox);
+  gamesBox.appendChild(progressBox);
+  gamesBox.appendChild(controls);
+  gamesBox.appendChild(liveBox);
+  gamesBox.appendChild(failedBox);
+  root.appendChild(gamesBox);
   root.appendChild(chartBox);
   root.appendChild(h2hBox);
   container.appendChild(root);
@@ -794,13 +908,13 @@ function showOne(container, id) {
         onclick: async () => {
           try {
             await api.stopSeries(id);
-            toast("Tournament stopped.", "good");
+            toast("Tournament paused.", "good");
             await refresh(true);
           } catch (error) {
             toast(error.message, "error");
           }
         },
-      }, "Stop"));
+      }, "Pause"));
     } else if (data.state !== "done") {
       controls.appendChild(el("button", {
         type: "button", class: "btn primary",
@@ -829,6 +943,7 @@ function showOne(container, id) {
       "aria-label": `Games done of all in ${data.name || "this tournament"}`,
     }, el("div", { class: "t-bar-fill" }));
     bar.firstChild.style.width = `${pct}%`;
+    progressBox.appendChild(el("h2", {}, "The games"));
     progressBox.appendChild(bar);
     progressBox.appendChild(el("span", { class: "t-bar-text" }, `${done} of ${total} ${total === 1 ? "game" : "games"} done`));
 
@@ -852,10 +967,10 @@ function showOne(container, id) {
     clear(chipBox);
     chipBox.appendChild(stateChip(data.state));
     sentence.textContent = leaderSentence(data.summary);
+    renderRanking(rankBox, data.summary);
     renderProgress(data);
     renderControls(data);
     renderLive(data);
-    renderRanking(rankBox, data.summary);
     renderChart(chartBox, data.summary);
     if (!renderHeadToHead(h2hBox, data.summary)) clear(h2hBox);
   }

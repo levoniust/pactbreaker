@@ -106,18 +106,190 @@
   white-space: nowrap;
 }
 
-/* --- the new form --------------------------------------------------------------- */
+/* --- the new form: as short as the start page ----------------------------------------- */
 
-.t-form {
+.t-newpanel {
+  gap: 12px;
+}
+
+.t-section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 6px;
+}
+
+.t-section-title {
+  font-size: 1.15rem;
+  margin: 0;
+}
+
+.t-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 5px 10px;
+}
+
+.t-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  padding: 4px 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.t-pick:has(input:checked) {
+  border-color: var(--accent);
+}
+
+.t-pick input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.t-pick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.t-pick-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.t-pick-note {
+  color: var(--dim);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.t-slider-row {
+  max-width: 560px;
+}
+
+.t-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.t-stops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.t-stop {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: 5px 12px;
+  min-height: 0;
+}
+
+.t-stop--on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.t-stop-maps {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--dim);
+}
+
+.t-games-line {
+  max-width: 70ch;
 }
 
 .t-players-note {
   color: var(--dim);
   font-size: 0.92rem;
   max-width: 70ch;
+}
+
+.t-start-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+
+.t-estimate {
+  flex: 1 1 320px;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.t-start-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.t-reason {
+  color: var(--danger);
+  border-color: var(--danger);
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 46ch;
+}
+
+.t-start {
+  font-size: 1.05rem;
+  padding: 10px 20px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.t-more {
+  padding: 10px 16px;
+}
+
+.t-more > summary {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-weight: 600;
+}
+
+.t-more-diff {
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 0.92rem;
+}
+
+.t-more[open] > summary {
+  margin-bottom: 10px;
+}
+
+.t-efforts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .t-entrants {
@@ -171,11 +343,10 @@
   max-width: 70ch;
 }
 
-.t-progress {
+.t-games-section {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .t-failed {
@@ -195,11 +366,19 @@
 }
 
 .t-live h2,
+.t-progress h2,
 .t-rank-section h2,
 .t-chart-section h2,
 .t-h2h-section h2 {
   font-size: 1.1rem;
   margin-bottom: 6px;
+}
+
+.t-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
 }
 
 .t-live-row {
@@ -292,4 +471,13 @@
   .t-back {
     margin-left: 0;
   }
+
+  .t-start-side {
+    margin-left: 0;
+  }
+
+  .t-reason {
+    max-width: none;
+  }
 }
+.t-picks > .t-empty { grid-column: 1 / -1; margin: 0; }
