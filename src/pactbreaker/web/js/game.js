@@ -648,8 +648,12 @@ export function show(container, params) {
     view.events.slice(start, current).forEach((entry, offset) => {
       const data = entry?.data || {};
       if (entry?.type === "conquered" && data.previous_owner === seat) {
-        out.push({ no: isInt(entry.no) ? entry.no : null, priority: 0, order: offset,
-          text: `${seatInfo(entry.seat).name} took ${landName(data.to)} from you.` });
+        const known = out.find((line) => line.by === entry.seat); // one sentence for everything one player took
+        if (known) {
+          if (!known.lands.includes(data.to)) known.lands.push(data.to);
+        } else {
+          out.push({ no: isInt(entry.no) ? entry.no : null, priority: 0, order: offset, by: entry.seat, lands: [data.to] });
+        }
       } else if (entry?.type === "pact_broken" && data.victim === seat) {
         const word = pactKindWord(data.terms);
         out.push({ no: isInt(entry.no) ? entry.no : null, priority: 1, order: offset,
@@ -663,7 +667,22 @@ export function show(container, params) {
         out.push({ no: isInt(entry.no) ? entry.no : null, priority: 4, order: offset, text: "The Black Death took armies from you." });
       }
     });
+    for (const line of out) {
+      if (!line.lands) continue;
+      const names = line.lands.map((id) => landName(id));
+      const last = names.pop();
+      line.text = `${seatInfo(line.by).name} took ${names.length ? `${names.join(", ")} and ${last}` : last} from you.`;
+    }
     return out.sort((a, b) => a.priority - b.priority || a.order - b.order);
+  }
+
+  /** The lands taken from this player since the last turn and not won back: a small tag on the map. */
+  function lostTags() {
+    const tags = new Map();
+    for (const line of waitedLines()) {
+      for (const id of line.lands || []) if (territories().find((entry) => entry.id === id)?.owner !== mySeat()) tags.set(id, "lost");
+    }
+    return tags;
   }
 
   function showWaitedAll(lines) {
@@ -1204,7 +1223,7 @@ export function show(container, params) {
     previewPlacing();
     appendWaited(panel);
     try {
-      map?.select({ from: placeSelected ?? undefined, choices: new Set(ownedLands(mySeat())), hint: null });
+      map?.select({ from: placeSelected ?? undefined, choices: new Set(ownedLands(mySeat())), badges: lostTags(), hint: null });
     } catch { /* map may not be ready */ }
   }
 
@@ -1310,7 +1329,7 @@ export function show(container, params) {
     turnShell(panel, heading, text, actions, details);
     if (attackFrom === null) appendWaited(panel); // the news steps aside while something is chosen
     if (attackFrom === null) {
-      try { map?.select({ choices: new Set(attackSources()), hint: null }); } catch { /* map may not be ready */ }
+      try { map?.select({ choices: new Set(attackSources()), badges: lostTags(), hint: null }); } catch { /* map may not be ready */ }
     } else {
       // enemy neighbours are the targets (badges on them); own sources stay
       // pickable too, so a click can start there instead

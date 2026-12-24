@@ -331,6 +331,14 @@ def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
             lines = page.locator(".g-waited-list li").all()
             assert 1 <= len(lines) <= 3
             assert "took" in page.locator(".g-waited").inner_text() or "broke" in page.locator(".g-waited").inner_text()
+            texts = [line.inner_text() for line in lines]
+            takers = [text.split(" took ")[0] for text in texts if " took " in text]
+            assert len(takers) == len(set(takers))  # one sentence for each attacker
+            tags = page.locator(".pb-badge.is-lost:visible")
+            assert (tags.count() > 0) == bool(takers)
+            for tag in tags.all():  # every tagged land is named in the news
+                name = page.locator(f'.pb-land[data-id="{tag.get_attribute("data-land")}"]').get_attribute("aria-label").split(",")[0]
+                assert any(name in text for text in texts), (name, texts)
             found = True
             page.close()
             break

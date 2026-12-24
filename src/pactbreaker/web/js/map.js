@@ -672,7 +672,7 @@ export function createMap(container, worldInput, themeInput) {
   }
 
   function isOwnerVisible(entry) {
-    if (selection.badges.size > 0) return false; // the chance stands there now
+    if (hasChances()) return false; // the chance stands there now
     const id = entry.territory.id;
     return hoveredId === id || focusedId === id || chosenIds().includes(id);
   }
@@ -918,15 +918,22 @@ export function createMap(container, worldInput, themeInput) {
   }
   wholeMapButton.addEventListener("click", () => resetView());
 
+  /** Chances take the place of names; the few "lost" tags do not. */
+  function hasChances() {
+    return [...selection.badges.values()].some((text) => text !== "lost");
+  }
+
   function refreshBadges() {
-    svg.classList.toggle("pb-has-badges", selection.badges.size > 0);
+    svg.classList.toggle("pb-has-badges", hasChances());
     for (const entry of landById.values()) {
       const id = entry.territory.id;
       const state = lastState.get(id);
       const unknown = state ? !isNum(prevBoard ? prevBoard.armies[id] : undefined) : false;
-      const show = selection.badges.has(id) && !unknown
-        && (selection.choices.has(id) || selection.to === id);
+      const lost = selection.badges.get(id) === "lost";
+      const show = lost || (selection.badges.has(id) && !unknown
+        && (selection.choices.has(id) || selection.to === id));
       entry.badge.style.display = show ? "" : "none";
+      entry.badge.classList.toggle("is-lost", lost);
       if (show && entry.badgeText) entry.badgeText.textContent = selection.badges.get(id);
     }
   }
