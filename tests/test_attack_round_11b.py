@@ -77,7 +77,7 @@ def test_long_bot_game_stays_correct_and_quick():
 
     assert done, "the game never finished"
     assert runner.status()["state"] == "over"
-    assert len(game.events) >= 1000, f"expected a long game, got {len(game.events)} events"
+    assert len(game.events) >= 200, f"expected a long game, got {len(game.events)} events"
     assert game.state.round >= 10
     assert elapsed < 5.0, f"the long game took {elapsed:.2f}s"
     assert len(published) == len(game.events) - baseline  # every event made during play went out

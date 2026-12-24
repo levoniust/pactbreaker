@@ -151,12 +151,23 @@ def test_attack_click_on_non_neighbour_says_why(page_game):
     page.locator(f'.pb-land.pb-pickable[data-id="{source}"]').click()
     page.wait_for_timeout(250)
     names = {t["id"]: t["name"] for t in view["world"]["territories"]}
-    far = next(tid for tid in range(len(view["territories"]))
-               if tid != source and tid not in neighbours(view, source) and view["territories"][tid]["owner"] not in (None, seat))
-    page.locator(f'.pb-land[data-id="{far}"]').click()
-    page.wait_for_timeout(300)
-    reason = page.locator(".g-pick-reason").inner_text()
-    assert reason == f"{names[far]} is not next to {names[source]}.", reason
+    enemy = [tid for tid, entry in enumerate(view["territories"])
+             if tid not in neighbours(view, source) and entry["owner"] not in (None, seat)]
+    far = [tid for tid in enemy if not any(tid in neighbours(view, own) for own in sources)]
+    near = [tid for tid in enemy if tid not in far]
+    assert far or near
+    if far:  # no land of mine reaches it: say why, keep the choice
+        page.locator(f'.pb-land[data-id="{far[0]}"]').click()
+        page.wait_for_timeout(300)
+        reason = page.locator(".g-pick-reason").inner_text()
+        assert reason == f"{names[far[0]]} is not next to {names[source]}.", reason
+        assert page.locator(".pb-land.pb-from").get_attribute("data-id") == str(source)
+    if near:  # another land of mine does: the strongest of those starts
+        page.locator(f'.pb-land[data-id="{near[0]}"]').click()
+        page.wait_for_timeout(300)
+        strongest = max((own for own in sources if near[0] in neighbours(view, own)), key=lambda own: (free_of(view, own), -own))
+        assert page.locator(".pb-land.pb-from").get_attribute("data-id") == str(strongest)
+        assert page.locator(".pb-land.pb-to").get_attribute("data-id") == str(near[0])
     assert_clean(page._web)
 
 
@@ -360,3 +371,19 @@ def test_suggest_never_breaks_a_promise(page_game):
     _visible_enabled(page, "Suggest").click()
     page.locator(".g-advice", has_text="No good attack").wait_for(timeout=5000)
     assert page.locator(".pb-land.pb-to").count() == 0
+
+
+def test_a_click_on_the_enemy_first_starts_from_my_strongest_neighbour(page_game):
+    page, game = page_game
+    assert to_attack(page)
+    view = view_of(page._web, game)
+    sources = [tid for tid, entry in enumerate(view["territories"]) if entry["owner"] == 0 and free_of(view, tid) >= 1]
+    target = next(tid for tid, entry in enumerate(view["territories"])
+                  if entry["owner"] not in (None, 0) and any(tid in neighbours(view, own) for own in sources))
+    page.locator(f'.pb-land[data-id="{target}"]').click()
+    page.locator(".pb-land.pb-to").wait_for(timeout=5000)
+    strongest = max((own for own in sources if target in neighbours(view, own)), key=lambda own: (free_of(view, own), -own))
+    assert page.locator(".pb-land.pb-from").get_attribute("data-id") == str(strongest)
+    assert view_of(page._web, game)["phase"] == view["phase"]  # nothing was sent
+    page.locator(".g-odds", has_text="Chance to take it").wait_for(timeout=5000)
+    assert_clean(page._web)

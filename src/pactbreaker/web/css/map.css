@@ -446,3 +446,10 @@
 
 /* the chances are what counts while a target is chosen */
 .pb-has-badges .pb-region-label { opacity: 0.25; }
+/* while lands are to be chosen, the names of whole regions step back: they were taken for lands */
+.pb-map-svg:has(.pb-pickable) .pb-region-label { opacity: 0.45; }
+.pb-map-svg.pb-has-badges .pb-region-label { opacity: 0.2; }
+@media (max-width: 640px) {
+  .pb-map-svg:has(.pb-pickable) .pb-region-label { display: none; }
+  .pb-has-badges .pb-dimmed .pb-land-name { visibility: hidden; } /* room for the lands that matter now */
+}

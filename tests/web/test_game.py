@@ -222,6 +222,25 @@ def test_host_watches_without_turn_panel_and_can_pause(gweb):
     assert_clean(gweb)
 
 
+def test_buttons_of_the_host_stay_the_same_while_the_clock_runs(gweb):
+    """A button that is replaced between press and release loses the click."""
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_host(gweb, game)
+    page.get_by_role("button", name="Pause").wait_for(timeout=10000)
+    page.get_by_role("button", name="Options").click()
+    page.get_by_role("button", name="Stop").wait_for(timeout=5000)
+    page.evaluate("""() => { window.kept = [...document.querySelectorAll('button')].filter((b) => ['Pause', 'Stop', 'Replace a player'].includes(b.textContent)); }""")
+    page.wait_for_timeout(2600)
+    assert page.evaluate("window.kept.length === 3 && window.kept.every((b) => b.isConnected)")
+    box = page.get_by_role("button", name="Pause").bounding_box()
+    page.mouse.move(box["x"] + 10, box["y"] + 10)
+    page.mouse.down()
+    page.wait_for_timeout(1300)  # a slow finger, longer than one tick of the clock
+    page.mouse.up()
+    page.get_by_role("button", name="Pausing...").or_(page.get_by_role("button", name="Paused, go on")).first.wait_for(timeout=5000)
+    assert_clean(gweb)
+
+
 def test_header_is_slim_and_options_panel_holds_the_rest(gweb):
     game = gweb.new_game(["person", "bot"], settings=quick_settings())
     page = open_host(gweb, game)
@@ -351,14 +370,16 @@ def test_attack_click_changes_from_and_from_again_cancels(gweb):
     assert_clean(gweb)
 
 
-def test_phone_map_is_tall_and_panel_below_it(gweb):
+def test_phone_shows_map_and_all_buttons_on_one_screen(gweb):
     game = gweb.new_game(["person", "bot"], settings=quick_settings())
     page = open_game(gweb, game, viewport=(390, 844))
     page.locator(".g-map svg").wait_for(timeout=10000)
     page.wait_for_timeout(300)
     map_box = page.locator(".g-map").bounding_box()
     turn_box = page.locator(".g-turn").bounding_box()
-    assert map_box["height"] >= 0.5 * 844 - 2
+    assert map_box["height"] >= 0.8 * 390  # as wide as the window: a world would not get larger in a taller box
+    buttons = [b.bounding_box() for b in page.locator(".g-turn button:visible").all()]
+    assert buttons and max(b["y"] + b["height"] for b in buttons) <= 844, buttons  # no scrolling to play
     assert turn_box["y"] >= map_box["y"] + map_box["height"] - 2
     cards = [c.bounding_box() for c in page.locator(".g-strip .g-player").all()]
     assert max(c["y"] for c in cards) - min(c["y"] for c in cards) < 2

@@ -557,7 +557,7 @@
   .g-map {
     flex: none;
     width: 100%;
-    height: min(52dvh, 110vw);
+    height: min(48dvh, 88vw);
     min-height: 300px;
   }
 
@@ -620,6 +620,7 @@
   .g-player-armies,
   .g-player-pacts,
   .g-player-idle,
+  .g-player-turn, /* the card itself glows; the header says it in words */
   .g-player-you {
     display: none;
   }

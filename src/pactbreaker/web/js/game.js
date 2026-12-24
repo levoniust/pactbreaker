@@ -642,7 +642,7 @@ export function show(container, params) {
     } else if (isInt(turnSeat)) {
       const info = seatInfo(turnSeat);
       statusLine.appendChild(el("span", { class: `g-status-who g-seat-${turnSeat}` },
-        turnSeat === mySeat() ? `${info.mark} Your turn: ${{ reinforce: "place", attack: "attack", move: "move" }[phaseNow()] || phaseLabel(phaseNow())}`
+        turnSeat === mySeat() ? `${info.mark} Your turn: ${{ placement: "place", reinforce: "place", attack: "attack", move: "move" }[phaseNow()] || phaseLabel(phaseNow())}`
           : `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}`));
     }
     if (phaseNow() !== "over" && status?.state === "running" && isInt(turnSeat) && turnSeat !== mySeat()) {
@@ -668,7 +668,14 @@ export function show(container, params) {
     return /paid questions/.test(status?.message || "");
   }
 
+  // The header is drawn again every second. A button that is replaced between press and release loses the
+  // click (and the keyboard its place), so buttons are drawn again only when something about them changed.
+  let pauseDrawn = null;
+  let optionsDrawn = null;
   function renderPause() {
+    const drawn = JSON.stringify([isHost(), status?.state, status?.state === "offline" && limitReached()]);
+    if (drawn === pauseDrawn) return;
+    pauseDrawn = drawn;
     clear(pauseWrap);
     if (!isHost()) return;
     const state = status?.state;
@@ -752,6 +759,9 @@ export function show(container, params) {
   }
 
   function renderOptionsHost() {
+    const drawn = JSON.stringify([isHost(), status?.state, view?.cloud, (view?.seats || []).map((entry) => entry?.kind)]);
+    if (drawn === optionsDrawn) return;
+    optionsDrawn = drawn;
     clear(optionsHostEl);
     if (!isHost()) return;
     if (isInt(view?.cloud?.limit)) {
@@ -1137,7 +1147,7 @@ export function show(container, params) {
   function renderAttack(panel) {
     const freeFrom = attackFrom !== null ? freeOf(attackFrom) : 0;
     let heading = "Attack?";
-    let text = "Click one of your lands, then a neighbour. You can also stop here.";
+    let text = "Click the enemy land you want, or first one of your own. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
       text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. Click a neighbour to attack, or another of your lands to start there.`;
@@ -1724,6 +1734,22 @@ export function show(container, params) {
     return null;
   }
 
+  /** An enemy land was clicked that the chosen land cannot reach (or none is chosen yet): start from my strongest land next to it. */
+  function attackFromStrongest(target) {
+    if (view?.phase !== "attack" || ownerOf(target) === mySeat()) return false;
+    const from = attackSources().filter((entry) => neighboursOf(entry).includes(target))
+      .sort((a, b) => freeOf(b) - freeOf(a) || a - b)[0];
+    if (from === undefined) return false;
+    attackFrom = from;
+    attackTo = target;
+    stopWhen = 1;
+    oddsShown = null;
+    pickReason = null;
+    adviceText = null;
+    renderTurn();
+    return true;
+  }
+
   function onPick(territoryId) {
     const amount = (pointerDownInfo?.shift || longPressPending) ? 5 : 1;
     longPressPending = false;
@@ -1745,7 +1771,7 @@ export function show(container, params) {
           pickReason = null;
           adviceText = null;
           renderTurn();
-        } else showPickReason(pickReasonFor(territoryId));
+        } else if (!attackFromStrongest(territoryId)) showPickReason(pickReasonFor(territoryId));
         return;
       }
       if (territoryId === attackFrom) {
@@ -1771,7 +1797,7 @@ export function show(container, params) {
         renderTurn();
         return;
       }
-      showPickReason(pickReasonFor(territoryId));
+      if (!attackFromStrongest(territoryId)) showPickReason(pickReasonFor(territoryId));
       return;
     }
     if (view.phase === "move") {
@@ -1804,6 +1830,7 @@ export function show(container, params) {
     if (!isMyTurn() || busy || onlyWaiting()) return;
     if (view?.phase === "attack" && territoryId === attackFrom) { cancelAttack(); return; }
     if (view?.phase === "move" && territoryId === moveFrom) { moveFrom = null; moveTo = null; renderTurn(); return; }
+    if (attackFromStrongest(territoryId)) return;
     const reason = pickReasonFor(territoryId);
     if (reason) showPickReason(reason);
   }

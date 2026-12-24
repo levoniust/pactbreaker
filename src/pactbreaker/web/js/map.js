@@ -595,7 +595,7 @@ export function createMap(container, worldInput, themeInput) {
       set(entry.ownerText, sizes.owner, ownerY);
       set(entry.reservedText, sizes.reserved, reservedY);
       if (entry.badgeText) {
-        const badgeY = nameY - sizes.name * 0.35 - sizes.badge * 1.15;
+        const badgeY = armyY + sizes.badge * 1.75; // under the number: in small lands the name keeps its place
         entry.badgeText.style.fontSize = sizes.badge + "px";
         entry.badgeText.style.strokeWidth = String(Math.max(3, sizes.badge * 0.15));
         entry.badgeText.setAttribute("x", String(entry.territory.x));
@@ -639,6 +639,7 @@ export function createMap(container, worldInput, themeInput) {
   }
 
   function isOwnerVisible(entry) {
+    if (selection.badges.size > 0) return false; // the chance stands there now
     const id = entry.territory.id;
     return hoveredId === id || focusedId === id || chosenIds().includes(id);
   }
