@@ -4,7 +4,7 @@ import { api, admin, tokens, ApiError } from "./api.js";
 import { apply, boardAt, describe, important, MARKS } from "./board.js";
 import { createMap } from "./map.js";
 import { current as currentTheme } from "./themes.js";
-import { store, clear, el, loadCss, svg, toast, confirmDialog } from "./ui.js";
+import { store, clear, el, loadCss, svg, toast, confirmDialog, dialog } from "./ui.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { highlights } from "./highlights.js";
 import { withNames } from "./words.js";
@@ -67,15 +67,18 @@ export function show(container, params) {
 // ---------------------------------------------------------------- replay
 
 async function loadView(id) {
+  // A watcher holds only a watch token: api.view's default would ask without one.
+  const stored = tokens.forGame(id);
+  const token = stored && !stored.token && !stored.host && stored.watch ? stored.watch : undefined;
   try {
-    return await api.view(id);
+    return await api.view(id, token);
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404 || !admin.has()) throw error;
     let opened;
     try {
       opened = await api.openGame(id);
     } catch (openError) {
-      if (openError instanceof ApiError && openError.status === 409) return api.view(id);
+      if (openError instanceof ApiError && openError.status === 409) return api.view(id, token);
       throw openError;
     }
     if (isObj(opened)) {
@@ -350,13 +353,45 @@ function showReplay(container, id) {
         "A new game starts from this moment, with new dice. The old game stays as it is, and the new one does not count for the scores.",
         "Play on", "Cancel");
       if (!ok) return;
-      const created = await withNewLimit((body) => api.fork(id, { event_no: no, ...(isObj(body) ? body : {}) }));
+      // Snapshots are not at every event, so this moment may not be forkable; a refused
+      // fork stores nothing, so try the next events until one with a snapshot is found.
+      const lastNo = isObj(events[events.length - 1]) && isInt(events[events.length - 1].no)
+        ? events[events.length - 1].no : no;
+      let created = null;
+      for (let candidate = no; candidate <= lastNo; candidate += 1) {
+        try {
+          created = await withNewLimit((body) => api.fork(id, { event_no: candidate, ...(tokens.forGame(id)?.token ? { seat_token: tokens.forGame(id).token } : {}), ...(isObj(body) ? body : {}) }));
+          break;
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "bad_save" && candidate < lastNo) continue;
+          throw error;
+        }
+      }
+      if (!created) throw new Error("The new game could not be started from here. Step on to a later moment and try again.");
       if (!isObj(created) || typeof created.id !== "string" || !created.id) {
         throw new Error("The server did not answer with a new game.");
       }
-      tokens.save(created.id, { seat: null, token: null,
+      // The server gives the key of my own seat only; the others join with the room code, shown below.
+      const chosen = isObj(created.seat_tokens) ? Object.entries(created.seat_tokens).find(([, token]) => typeof token === "string" && token) : null;
+      const chosenSeat = chosen ? Number(chosen[0]) : null;
+      tokens.save(created.id, { seat: chosenSeat,
+        token: chosen ? chosen[1] : null,
         host: typeof created.host_token === "string" && created.host_token ? created.host_token : null });
-      location.hash = `#/game/${created.id}`;
+      const personSeats = Array.isArray(seatsShown) && seatsShown.length
+        ? seatsShown.filter((seat) => isObj(seat) && isInt(seat.seat) && seat.kind === "person").map((seat) => seat.seat)
+        : [];
+      const otherSeats = personSeats.filter((seat) => seat !== chosenSeat);
+      if (otherSeats.length && typeof created.room === "string" && created.room && !destroyed) {
+        await dialog({
+          title: "Seats for your friends",
+          body: el("div", { class: "stack" },
+            el("p", {}, "Give them this code. It opens the game and keeps their seat free until they come."),
+            el("p", { class: "mono" }, created.room),
+            el("p", {}, `${location.origin}/#/join/${created.room}`)),
+          buttons: [{ label: "Go to the game", value: true, primary: true }],
+        });
+      }
+      if (!destroyed) location.hash = `#/game/${created.id}`;
     } catch (error) {
       toast(error?.message || "The new game could not be started.", "error");
     } finally {
@@ -865,7 +900,15 @@ function showReplay(container, id) {
     seatsShown = Array.isArray(view.seats) ? view.seats : [];
     events = Array.isArray(view.events) ? view.events.filter(isObj) : [];
     viewerSeat = isInt(view.you?.seat) ? view.you.seat : null;
-    if (isObj(view.you) && view.you.role === "host") forkButton.hidden = false;
+    // Holding the host token grants the fork, whatever view the page is showing (a seat view
+    // is preferred when both are stored, but the host token still works for api.fork).
+    if ((isObj(view.you) && view.you.role === "host") || Boolean(tokens.forGame(id)?.host)) {
+      forkButton.hidden = false;
+      if (view.phase !== "over" && !view.you?.minds_open) { // a copy would show the secrets of the others
+        forkButton.disabled = true;
+        forkButton.title = "Possible when the game is over: people are playing it.";
+      }
+    }
     const startedEvent = events.find((ev) => ev?.type === "game_started");
     gameNames = startedEvent && Array.isArray(startedEvent.data?.names) ? startedEvent.data.names : null;
     void voice.available().then((ok) => { if (!destroyed) speechReady = Boolean(ok); }).catch(() => {});

@@ -1169,6 +1169,10 @@ export function createChat(container, options) {
     if (destroyed) return;
     composerSeatSig = seatSignature();
     const saved = snapshotComposer();
+    const focused = document.activeElement;
+    const focusSaved = focused && composerEl.contains(focused) && typeof focused.id === "string" && focused.id
+      ? { id: focused.id, start: typeof focused.selectionStart === "number" ? focused.selectionStart : null,
+          end: typeof focused.selectionEnd === "number" ? focused.selectionEnd : null } : null;
     clear(composerEl);
     const pending = waiting.filter((w) => w.kind === "reply" || w.kind === "answer");
     if (pending.length) {
@@ -1188,6 +1192,17 @@ export function createChat(container, options) {
     }
     const msg = composerEl.querySelector("#c-msg-text");
     if (msg) autoGrow(msg);
+    if (focusSaved) {
+      const node = composerEl.querySelector(`#${CSS.escape(focusSaved.id)}`);
+      if (node) {
+        try {
+          node.focus();
+          if (focusSaved.start !== null && typeof node.setSelectionRange === "function") {
+            node.setSelectionRange(focusSaved.start, Math.max(focusSaved.start, focusSaved.end ?? focusSaved.start));
+          }
+        } catch { /* focus is a courtesy, never a reason to fail */ }
+      }
+    }
     renderList();
   }
 

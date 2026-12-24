@@ -247,6 +247,16 @@ class GameRecord:
     def has_seat_token(self, seat: int) -> bool:
         return seat in self.seat_tokens or seat in self.seat_hashes
 
+    def seat_shown(self, token: str) -> int | None:
+        """The seat this key belongs to, or None. Every seat is compared, so the time taken tells nothing."""
+        given, found = hash_token(token), None
+        with self.lock:
+            wanted = {**self.seat_hashes, **{seat: hash_token(known) for seat, known in self.seat_tokens.items()}}
+        for seat, value in wanted.items():
+            if hmac.compare_digest(given, value):
+                found = seat
+        return found
+
     def over(self) -> bool:
         """The game is over and its end is saved and shown. Between working out the last move and saving it the phase
         already says OVER, but a failed save takes that move back: secrets shown by then could not be taken back.
@@ -1903,11 +1913,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _host_fork(self, record: GameRecord) -> None:
         """A copy from an older point with new dice: a separate game, not counted, starts paused.
 
-        The cloud budget comes only from this body, never from the save."""
+        The cloud budget comes only from this body, never from the save. The copy holds every secret of
+        the game, so with people at the table it has to wait until those are open anyway. And the host gets
+        the key of one person's seat only, the one shown with "seat_token" (or the only one there is):
+        the other people take their seats with the new room code."""
         body = self._read_json()
         if body is None:
             return
         event_no = self._int(body, "event_no", minimum=0)
+        own_token = self._opt_str(body, "seat_token", maximum=200)
+        people = [i for i, seat in enumerate(record.seats) if seat.get("kind") == "person"]
+        if people and not record.minds_open():
+            self._fail(409, "still_secret", "people are playing this game: a copy would show their secrets. "
+                                            "It is possible when the game is over")
+            return
+        keep = record.seat_shown(own_token) if own_token else None
+        if keep is None and len(people) == 1:
+            keep = people[0]
+        free = sorted(set(people) - {keep})
         cloud_requests = body.get("cloud_requests")
         if cloud_requests is not None:
             self._need(isinstance(cloud_requests, int) and not isinstance(cloud_requests, bool)
@@ -1921,11 +1944,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         new_record = self._register(new_id, game, seats, bool(meta.get("open_minds", False)), counted=False,
                                     paused=True, cloud_requests=cloud_requests,
                                     runner_seats=runner_seats, budget=budget,
-                                    freed=self._freed_seats(meta, len(seats)))
+                                    freed=set(free))
         # the old code belongs to the game this was copied from
         meta = {**meta, "room": self._unused_room_code()}
         try:
-            self.server.store.set_meta(new_id, room=meta["room"])
+            self.server.store.set_meta(new_id, room=meta["room"], free_seats=free)
         except SaveError:
             self.server.log_lines.append("fork room failed")
         self._room_info(new_record, meta)

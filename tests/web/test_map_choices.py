@@ -267,7 +267,7 @@ def test_click_near_edge_counts_and_far_click_does_not(page_game):
 
 def test_fog_unknown_lands_show_question_mark_and_no_chance(gweb):
     settings = make_settings("quick").to_dict()
-    settings.update({"fog": True, "players": 4, "round_limit": 2})
+    settings.update({"fog": True, "players": 4, "round_limit": 2, "territories": 30, "regions": 6})
     game = gweb.new_game(["person", "bot", "bot", "bot"], settings=settings)
     page = open_game(gweb, game)
     page.locator(".g-map svg").wait_for(timeout=10000)

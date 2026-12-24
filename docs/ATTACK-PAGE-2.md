@@ -268,3 +268,12 @@ wrong types, a non-object row) rendering without console errors,
 a tournament with no results, a real one-game tournament, a fake
 200-game tournament with a 100-letter name at 390 px, and a list
 of 200 fake tournaments.
+
+## Afterwards, first part
+
+Nine faults are repaired: the watch link (reload, ended), the replay of a watcher, the three about "Play on from
+here", the two about attacking by clicks and the cursor in a half-written reply. While checking the repair of "Play
+on from here" a worse fault came up on the server: the copy gave the host the keys of everybody's seats, so the host
+of a running game could read the friends' secret pacts in a copy. A game with people at the table can now only be
+copied when its minds are open (after its end, for example), the host gets the key of the own seat only, and the
+friends join with the new room code (`tests/test_fork_people.py`).

@@ -498,6 +498,7 @@ def test_a_personality_stays_secret_and_a_copy_gets_its_own_code(env):
     game = env.create_game(seats=seats)
     view = env.json("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])[2]
     assert "schemer" not in json.dumps(view) and "traitor" not in json.dumps(view)
+    env.record(game["id"]).cheat = True  # with closed minds people's games cannot be copied
     status, _, copy = env.json("POST", f"/api/games/{game['id']}/fork", body={"event_no": len(view["events"])}, token=game["host_token"])
     assert status == 201, copy
     assert copy["room"] and copy["room"] != game["room"]

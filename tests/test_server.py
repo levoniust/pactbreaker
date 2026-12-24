@@ -977,6 +977,8 @@ def test_host_operations(env):
     assert status == 400
     # fork: an older point with new dice
     seed_markers(env, gid)
+    assert env.json("POST", f"/api/games/{gid}/fork", token=host, body={"event_no": 2})[0] == 409  # people are playing
+    env.record(gid).cheat = True  # the minds are open: no secret left to protect
     status, _, obj = env.json("POST", f"/api/games/{gid}/fork", token=host, body={"event_no": 2})
     assert status == 201 and obj["id"] != gid
     forked = env.record(obj["id"])
@@ -1611,6 +1613,7 @@ def test_open_and_fork_start_paused(env, monkeypatch):
     game = env.create_game(seats=[{"kind": "person", "name": f"P{i}"} for i in range(4)])
     gid = game["id"]
     calls.clear()
+    env.record(gid).cheat = True  # with closed minds people's games cannot be copied
     # fork: pause before start, and the game really waits paused
     forked = env.json("POST", f"/api/games/{gid}/fork", token=game["host_token"],
                       body={"event_no": len(env.record(gid).game.events)})[2]["id"]

@@ -57,7 +57,7 @@ function showBroken(container, error) {
 let current = null;
 let navigation = 0;
 
-async function navigate() {
+async function navigate(fromHash = false) {
   takeAdminHash();
   const raw = location.hash.replace(/^#\/?/, "");
   const params = raw ? raw.split("/").filter(Boolean).map((part) => {
@@ -67,6 +67,9 @@ async function navigate() {
       return part;
     }
   }) : [];
+  if (fromHash && params[0] === "game" && params[1]) {
+    try { sessionStorage.removeItem(`pactbreaker.watch-session.${params[1]}`); } catch { /* no session storage: game.js falls back to the stored tokens */ }
+  }
   const id = ++navigation;
   if (current && typeof current.destroy === "function") {
     try {
@@ -111,10 +114,10 @@ async function navigate() {
   }
 }
 
-window.addEventListener("hashchange", navigate);
+window.addEventListener("hashchange", () => navigate(true));
 
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", navigate, { once: true });
+  document.addEventListener("DOMContentLoaded", () => navigate(), { once: true });
 } else {
   navigate();
 }

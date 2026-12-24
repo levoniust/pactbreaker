@@ -321,7 +321,6 @@ def _waiting_reply(page, talk_id=1):
     page.locator("#c-reply-text").wait_for(timeout=5000)
 
 
-@pytest.mark.xfail(strict=True, reason="a reply event rebuilds the composer, taking the cursor out of a half-written reply")
 def test_chat_reply_event_keeps_cursor_in_half_written_reply(chat_site):
     page = chat_site
     _waiting_reply(page, 1)
@@ -552,7 +551,6 @@ def test_attack_suggest_keeps_a_valid_pair_and_odds(web):
     assert_clean(web)
 
 
-@pytest.mark.xfail(strict=True, reason="re-clicking the chosen target silently resets the stop number, making the attack riskier than the player set")
 def test_attack_reclicking_target_keeps_stop_number(web):
     game = web.new_game(["person", "bot"], settings=quick_settings())
     page = open_game(web, game)
@@ -570,7 +568,6 @@ def test_attack_reclicking_target_keeps_stop_number(web):
     assert "2 armies are" in page.locator(".g-stop").inner_text(), page.locator(".g-stop").inner_text()
 
 
-@pytest.mark.xfail(strict=True, reason="when the chosen target's owner changes on a refresh, the pair, odds and Attack button are kept against a land that is no longer the enemy's")
 def test_attack_target_owner_change_clears_the_pair(web):
     game = web.new_game(["person", "bot"], settings=quick_settings())
     page = open_game(web, game)
@@ -670,7 +667,6 @@ def _open_replay_entry(web, game, entry):
     return page
 
 
-@pytest.mark.xfail(strict=True, reason="Play on from here at the first event fails with the cryptic toast 'the save is damaged or unknown' instead of starting a game or explaining that it cannot")
 def test_replay_fork_at_first_event(web):
     game = finished_game(web)
     page = open_replay(web, game)
@@ -696,7 +692,6 @@ def test_replay_fork_at_last_event(web):
     assert_clean(web)
 
 
-@pytest.mark.xfail(strict=True, reason="the replay page never uses the stored watch token, so a watcher gets 'a seat, host or watch token is needed' and no replay at all")
 def test_replay_watcher_without_host_rights_sees_replay_but_no_fork(web):
     game = finished_game(web)
     status, data, _ = web.request("POST", f"/api/games/{game['id']}/watch", body={}, token=game["host_token"])
@@ -707,7 +702,6 @@ def test_replay_watcher_without_host_rights_sees_replay_but_no_fork(web):
     assert_clean(web)
 
 
-@pytest.mark.xfail(strict=True, reason="when the browser holds both a seat token and the host token, the replay uses the seat view and the host-only Play on from here button vanishes")
 def test_replay_fork_button_for_a_person_game_with_both_tokens(web):
     game = web.new_game(["person", "bot"], settings=quick_settings())
     page = _open_replay_entry(web, game, {
@@ -716,11 +710,14 @@ def test_replay_fork_button_for_a_person_game_with_both_tokens(web):
     assert page.get_by_role("button", name="Play on from here").first.is_visible()
 
 
-@pytest.mark.xfail(strict=True, reason="forking a person game discards the seat tokens in the answer, leaving the person seat with no token in this browser")
 def test_replay_fork_of_person_game_keeps_a_seat_token(web):
     game = web.new_game(["person", "bot"], settings=quick_settings())
     time.sleep(1.0)
     page = _open_replay_entry(web, game, {"seat": None, "token": None, "host": game["host_token"]})
+    assert page.get_by_role("button", name="Play on from here").is_disabled()  # people play it: a copy would show secrets
+    web.httpd.find(game["id"]).cheat = True
+    page.reload()
+    page.locator(".a-position").wait_for(timeout=8000)
     _step_to(page, _first_snapshot_no(web, game))
     page.get_by_role("button", name="Play on from here").click(timeout=5000)
     page.locator("dialog[open]").wait_for(timeout=5000)
@@ -808,7 +805,6 @@ def _drive_to_reinforce(web, game):
     return v["turn"]["seat"]
 
 
-@pytest.mark.xfail(strict=True, reason="opening a watch link in a browser that also holds a seat token, then reloading, turns the watcher into the seat")
 def test_watch_reload_with_a_seat_in_the_same_browser_stays_watching(web):
     game = web.new_game(["person", "bot"], settings=quick_settings())
     token = _issue_watch(web, game)
@@ -828,7 +824,6 @@ def test_watch_reload_with_a_seat_in_the_same_browser_stays_watching(web):
     assert "You are watching" in page.locator(".g-header").inner_text()
 
 
-@pytest.mark.xfail(strict=True, reason="when the host ends the watch link, the page only toasts once and keeps showing the last board as if it were live")
 def test_watch_link_ended_while_watching_shows_an_ended_state(web):
     game = web.new_game(["person", "bot"], settings=quick_settings())
     token = _issue_watch(web, game)

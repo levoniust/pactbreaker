@@ -411,6 +411,7 @@ def test_fork_gets_new_room_code(tmp_path):
         assert _wait_for(lambda: any(e["id"] == game_id for e in httpd.store.list()))
         host_view = _view(client, game_id, token_x)
         number = host_view["number"]
+        record.cheat = True  # with closed minds people's games cannot be copied
         status, data = _host(client, game_id, "fork", {"event_no": number}, game["host_token"])
         if status != 201:  # the snapshot sits one event back: try the earlier ones
             for event_no in range(number - 1, -1, -1):

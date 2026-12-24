@@ -101,15 +101,24 @@ export function show(container, params) {
   container.appendChild(root);
 
   // #/watch/ID/TOKEN: keep only the watch token, and take it out of the address bar.
+  // Remember in this tab that the page was opened as a watcher, so a reload of the
+  // (token-free) #/game address still watches; main.js clears it when the address
+  // is chosen by hash navigation, so opening #/game then keeps the seat.
+  const watchSessionKey = `pactbreaker.watch-session.${id}`;
+  const watchSession = {
+    get() { try { return sessionStorage.getItem(watchSessionKey); } catch { return null; } },
+    set() { try { sessionStorage.setItem(watchSessionKey, "1"); } catch { /* private mode: the stored watch token still decides */ } },
+  };
   const watchFromLink = params && params[0] === "watch" && params[2] ? String(params[2]) : null;
   let isWatcher = false;
   if (watchFromLink) {
     tokens.save(id, { watch: watchFromLink });
+    watchSession.set();
     try { history.replaceState(null, "", `#/game/${encodeURIComponent(id)}`); } catch { /* the bar keeps the token then */ }
     isWatcher = true;
   } else {
     const storedEntry = tokens.forGame(id);
-    isWatcher = Boolean(storedEntry?.watch && !storedEntry.token && !storedEntry.host);
+    isWatcher = Boolean(storedEntry?.watch && (Boolean(watchSession.get()) || (!storedEntry.token && !storedEntry.host)));
   }
   function watchCred() {
     return isWatcher ? (watchFromLink || tokens.forGame(id)?.watch || undefined) : undefined;
@@ -181,6 +190,7 @@ export function show(container, params) {
   let quietCatchUp = false; // what arrives after a lost connection stays silent
   let reconnectQuietTimer = null;
   let connectionLost = false; // the server is away: show it, and come back by itself
+  let accessEnded = false; // the token was refused for good (e.g. a watch link ended): say so and stop asking
   let wasConnectionLost = false;
   let soundPanelEl = null;
   let soundPanelOutside = null;
@@ -632,6 +642,14 @@ export function show(container, params) {
 
   function renderHeader() {
     clear(statusLine);
+    if (accessEnded) {
+      statusLine.textContent = isWatcherNow()
+        ? "The watch link has ended. You no longer have access to this game."
+        : "You no longer have access to this game.";
+      renderPause();
+      renderOptionsHost();
+      return;
+    }
     if (isWatcherNow()) {
       statusLine.appendChild(document.createTextNode("You are watching. "));
     }
@@ -970,7 +988,7 @@ export function show(container, params) {
   }
 
   function renderTurn() {
-    if (isWatcherNow()) {
+    if (accessEnded || isWatcherNow()) {
       turnEl.hidden = true;
       clear(turnEl);
       return;
@@ -1426,7 +1444,7 @@ export function show(container, params) {
   }
 
   async function reloadView(options = {}) {
-    if (destroyed) return null;
+    if (destroyed || accessEnded) return null;
     let fresh;
     viewAsked += 1;
     const asked = viewAsked;
@@ -1458,9 +1476,13 @@ export function show(container, params) {
           placeSelected = null;
         }
       }
-      if (attackFrom !== null && !(fresh?.phase === "attack" && fresh?.territories?.[attackFrom]?.owner === mySeat())) {
+      if ((attackFrom !== null && !(fresh?.phase === "attack" && fresh?.territories?.[attackFrom]?.owner === mySeat()))
+          || (attackTo !== null && !(fresh?.phase === "attack" && fresh?.territories?.[attackTo]
+            && fresh.territories[attackTo].owner !== mySeat()))) {
         attackFrom = null;
         attackTo = null;
+        stopWhen = 1;
+        oddsShown = null;
       }
       if (moveFrom !== null && !(fresh?.phase === "move" && fresh?.territories?.[moveFrom]?.owner === mySeat())) {
         moveFrom = null;
@@ -1569,6 +1591,7 @@ export function show(container, params) {
 
   // After the shown events caught up: ask the server what is true now, and whose turn it is.
   function refreshSoon() {
+    if (accessEnded) return;
     clearTimeout(drainTimer);
     drainTimer = setTimeout(() => {
       if (destroyed) return;
@@ -1666,7 +1689,7 @@ export function show(container, params) {
   }
 
   function startLive(after) {
-    if (destroyed) return;
+    if (destroyed || accessEnded) return;
     try { liveHandle?.close(); } catch { /* already closed */ }
     liveHandle = live(id, {
       after,
@@ -1696,7 +1719,13 @@ export function show(container, params) {
       },
       onState: (state) => {
         if (state === "refused") {
+          accessEnded = true;
+          connectionLost = false;
+          clearTimeout(drainTimer);
+          try { liveHandle?.close(); } catch { /* already closed */ }
           toast("You no longer have access to this game.", "error");
+          renderHeader();
+          renderTurn();
         } else if (state === "connected") {
           if (wasConnectionLost) {
             wasConnectionLost = false;
@@ -1721,7 +1750,7 @@ export function show(container, params) {
 
   // minds are open now: other event numbers, and everything said and thought becomes visible
   function restartLive() {
-    if (destroyed || !view) return;
+    if (destroyed || accessEnded || !view) return;
     if (view.you?.minds_open) {
       try { chat?.destroy(); } catch { /* already destroyed */ }
       chat = null;
@@ -1811,6 +1840,7 @@ export function show(container, params) {
         cancelAttack();
         return;
       }
+      if (territoryId === attackTo) return; // the chosen target again: keep the pair and its stop number
       if (neighboursOf(attackFrom).includes(territoryId) && ownerOf(territoryId) !== seat) {
         attackTo = territoryId;
         stopWhen = 1;
