@@ -164,6 +164,18 @@ export function confirmDialog(title, text, yes = "Yes", no = "Cancel") {
   }).then((value) => value === true);
 }
 
+/** The name typed last time on this device; anything strange in the storage is no name. */
+export function savedName() {
+  const name = store.get("pactbreaker.name", "");
+  return typeof name === "string" ? name.slice(0, 40) : "";
+}
+
+export function saveName(value) {
+  const name = String(value || "").trim();
+  if (name) store.set("pactbreaker.name", name);
+  else store.remove("pactbreaker.name"); // cleared means forgotten
+}
+
 export const store = {
   get(key, fallback) {
     try {

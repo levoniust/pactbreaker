@@ -185,6 +185,7 @@ export function show(container, params) {
   let recentLines = [];
   let optionsOpen = false;
   let attackFrom = null;
+  let fromIsMyPick = false; // the player clicked this land; after a win the page goes on from the new one by itself
   let attackTo = null;
   let stopWhen = 1;
   let tapGuard = 0; // timer: after a fight that ended by itself the new buttons wait a moment
@@ -529,9 +530,9 @@ export function show(container, params) {
     return neighboursOf(from).filter((next) => ownerOf(next) !== seat);
   }
 
-  function hasEnemyNeighbour(territoryId) {
-    const seat = mySeat();
-    return neighboursOf(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat);
+  /** Empty land counts too: it is taken without dice. */
+  function hasTarget(territoryId) {
+    return attackTargets(territoryId).length > 0;
   }
 
   /** Nobody loses 0.4 of an army. */
@@ -607,7 +608,7 @@ export function show(container, params) {
 
   function attackSources() {
     const seat = mySeat();
-    return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasEnemyNeighbour(entry));
+    return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasTarget(entry));
   }
 
   /** After a win all move in, unless they would stand idle there while the land they come from still has an enemy beside it. */
@@ -1398,7 +1399,8 @@ export function show(container, params) {
     }
     if (attackFrom !== null && attackTo !== null) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
-      text = !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
+      text = ownerOf(attackTo) === null ? `${landName(attackTo)} belongs to nobody: you take it without dice.`
+        : !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
         : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
       text += underTruce(attackTo) ? ` This attack breaks your ceasefire with ${seatInfo(ownerOf(attackTo)).name}.`
         : ` Press Attack, or ${CLICK.toLowerCase()} the land again.`;
@@ -1488,8 +1490,11 @@ export function show(container, params) {
     adviceBusy = false;
     if (!result) {
       const best = entries.reduce((top, entry) => (!top || entry.chance > top.chance ? entry : top), null);
-      if (best && attackTo === null) { // what the player chose stays; else the best one is seen on the map, with its chance; the names alone are not on a small screen
+      if (best && attackTo === null && !(attackFrom !== null && fromIsMyPick)) { // what the player chose stays; else the best one is seen on the map, with its chance; the names alone are not on a small screen
         attackFrom = best.from;
+        fromIsMyPick = false;
+        stopWhen = 1;
+        oddsShown = null;
         pickReason = null;
       }
       adviceText = "No good attack at 60% or better right now."
@@ -1559,6 +1564,17 @@ export function show(container, params) {
     attackTo = null;
     // the server raises 1 to what the rules ask for: as many as rolled the last dice
     await sendAction({ type: "attack", from, to, stop_when_armies_left: stop, ...(few ? { advance: 1 } : {}) });
+  }
+
+  /** Do my lands still join these two on a board that has just arrived? */
+  function joinedIn(fresh, from, to) {
+    const mine = (land) => fresh?.territories?.[land]?.owner === mySeat();
+    const seen = new Set([from]);
+    const queueLocal = [from];
+    while (queueLocal.length) {
+      for (const next of neighboursOf(queueLocal.pop())) if (mine(next) && !seen.has(next)) { seen.add(next); queueLocal.push(next); }
+    }
+    return mine(from) && seen.has(to);
   }
 
   function reachableOwn(from) {
@@ -1722,6 +1738,7 @@ export function show(container, params) {
         const won = conquered && isInt(conquered.data?.to) && ownerOf(conquered.data.to) === mySeat() && freeOf(conquered.data.to) >= 1
           && attackTargets(conquered.data.to).length ? conquered.data.to : null; // go on from there, if there is anybody
         attackFrom = won;
+        fromIsMyPick = false;
         attackTo = null;
         adviceText = outcome; // the advice before was about the fight that is over
         stopWhen = 1;
@@ -1899,7 +1916,11 @@ export function show(container, params) {
           placeSelected = null;
         }
       }
-      if ((attackFrom !== null && !(fresh?.phase === "attack" && fresh?.territories?.[attackFrom]?.owner === mySeat()))
+      const freshFree = (land) => { // what may leave this land now; a new pact can hold armies back
+        const entry = fresh?.territories?.[land];
+        return entry && entry.owner === mySeat() ? Math.max(0, (entry.armies ?? 0) - Math.max(1, (entry.reserved || 0) + 1)) : 0;
+      };
+      if ((attackFrom !== null && !(fresh?.phase === "attack" && freshFree(attackFrom) >= 1))
           || (attackTo !== null && !(fresh?.phase === "attack" && fresh?.territories?.[attackTo]
             && fresh.territories[attackTo].owner !== mySeat()))) {
         attackFrom = null;
@@ -1907,10 +1928,12 @@ export function show(container, params) {
         stopWhen = 1;
         oddsShown = null;
       }
-      if (moveFrom !== null && !(fresh?.phase === "move" && fresh?.territories?.[moveFrom]?.owner === mySeat())) {
+      if (moveFrom !== null && !(fresh?.phase === "move" && freshFree(moveFrom) >= 1)) {
         moveFrom = null;
         moveTo = null;
       }
+      if (moveTo !== null && !joinedIn(fresh, moveFrom, moveTo)) moveTo = null;
+      if (moveFrom !== null) moveArmies = Math.max(1, Math.min(moveArmies, freshFree(moveFrom)));
     } else {
       placing.clear();
       placeHistory = [];
@@ -2212,7 +2235,7 @@ export function show(container, params) {
       if (attackFrom === null) {
         if (owner !== seat) return outOfReach(territoryId);
         if (freeOf(territoryId) < 1) return `${name} needs at least 2 armies to attack.`;
-        if (!hasEnemyNeighbour(territoryId)) {
+        if (!hasTarget(territoryId)) {
           return behindMountains(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat)
             ? `Mountains stand between ${name} and the enemy: no attack from there.` : `${name} has no enemy next to it. You can move its armies after your attacks.`;
         }
@@ -2275,8 +2298,9 @@ export function show(container, params) {
     }
     if (view.phase === "attack") {
       if (attackFrom === null) {
-        if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1 && hasEnemyNeighbour(territoryId)) {
+        if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1 && hasTarget(territoryId)) {
           attackFrom = territoryId;
+          fromIsMyPick = true;
           attackTo = null;
           stopWhen = 1;
           oddsShown = null;
@@ -2306,6 +2330,7 @@ export function show(container, params) {
       }
       if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1 && attackTargets(territoryId).length) {
         attackFrom = territoryId;
+        fromIsMyPick = true;
         attackTo = null;
         stopWhen = 1;
         oddsShown = null;

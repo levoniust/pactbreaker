@@ -6,7 +6,7 @@
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
 import { hostOnly } from "./hostkey.js";
-import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, store, toast } from "./ui.js";
+import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, savedName, saveName, store, toast } from "./ui.js";
 import { quickStart, seatsOf, SHORT_ROUNDS } from "./quickstart.js";
 import * as turnbell from "./turnbell.js";
 
@@ -14,7 +14,6 @@ import * as turnbell from "./turnbell.js";
 // The server keeps the real rules; these mirror only what the screens must offer
 // before a round trip (the model book, the bot names, the thinking levels).
 
-const NAME_KEY = "pactbreaker.name";
 const SEATS_KEY = "pactbreaker.new-seats"; // the table of seats, so typed names stay
 const testing = new Set(); // ids of the models a test is running for
 let startTest = null; // the id of a model just added: its card starts the test
@@ -404,6 +403,16 @@ function fillCards(box, bellRow) {
 }
 
 let handedOver = null; // the choices of the start page, for the page with every setting
+let draft = null; // {preset, changes} of the page with every setting, until a game starts: going back and forth loses nothing
+
+/** The table of last time, without anything the page cannot show. */
+function savedSeats() {
+  const saved = store.get(SEATS_KEY, null);
+  if (!Array.isArray(saved)) return null;
+  const good = saved.filter((seat) => seat && typeof seat === "object" && ["me", "friend", "person", "bot", "llm"].includes(seat.kind)
+    && (seat.name === undefined || seat.name === null || typeof seat.name === "string"));
+  return good.length >= 2 ? good.slice(0, 6) : null;
+}
 
 /** The settings a plan of the start page stands for. */
 function planSettings(plan) {
@@ -623,14 +632,16 @@ function newGameScreen(container) {
 
   const plan = handedOver; // somebody comes from the start page with choices made there
   handedOver = null;
-  const saved = plan ? planSeats(plan) : store.get(SEATS_KEY, null);
+  const saved = plan ? planSeats(plan) : savedSeats();
+  const earlier = plan ? null : draft;
+  let left = false; // a game was started from here: the next one begins with the usual settings again
   const state = {
     specs: [],
     presets: {},
-    preset: "standard",
-    changes: plan ? planSettings(plan) : {},
-    seats: Array.isArray(saved) && saved.length ? saved : [
-      { kind: "me", name: String(store.get(NAME_KEY, "") || TABLE_NAMES[0]) },
+    preset: earlier?.preset || "standard",
+    changes: plan ? planSettings(plan) : { ...earlier?.changes },
+    seats: saved || [
+      { kind: "me", name: savedName() || TABLE_NAMES[0] },
       { kind: "bot", bot: "greedy", name: "Ben" },
       { kind: "bot", bot: "opportunist", name: "Cleo" },
       { kind: "bot", bot: "defender", name: "Dan" },
@@ -1112,7 +1123,9 @@ function newGameScreen(container) {
           "aria-label": `Seat ${index + 1}: which model`,
           onchange: (event) => {
             seat.model_id = event.target.value;
+            if (seat.model_id) delete seat.gone;
             persistSeats();
+            renderStart();
             renderCloud();
             soon("checks", refreshChecks);
           },
@@ -1120,9 +1133,15 @@ function newGameScreen(container) {
         for (const model of state.models) {
           modelSelect.appendChild(el("option", { value: model.id }, `${model.name} (${seat.effort || model.effort || state.thinking})`));
         }
-        modelSelect.value = seat.model_id && state.models.some((m) => m.id === seat.model_id)
-          ? seat.model_id : state.models[0].id;
-        seat.model_id = modelSelect.value;
+        if (seat.gone) { // it was removed while this page was open: the person chooses again, not the page
+          modelSelect.prepend(el("option", { value: "" }, "Choose a model"));
+          modelSelect.value = "";
+          seat.model_id = "";
+        } else {
+          modelSelect.value = seat.model_id && state.models.some((m) => m.id === seat.model_id)
+            ? seat.model_id : state.models[0].id;
+          seat.model_id = modelSelect.value;
+        }
         row.appendChild(modelSelect);
       } else {
         row.appendChild(el("button", {
@@ -1231,7 +1250,7 @@ function newGameScreen(container) {
       const open = kind === "friend";
       seat.kind = "person";
       seat.open = open;
-      if (!seat.name) seat.name = open ? "" : String(store.get(NAME_KEY, "") || "");
+      if (!seat.name) seat.name = open ? "" : savedName();
     } else if (kind === "llm") {
       seat.kind = "llm";
       delete seat.open;
@@ -1755,7 +1774,7 @@ function newGameScreen(container) {
     const marked = state.problems.length - missing.length; // shown at their settings: the server would refuse them
     if (marked > 0) missing.push(marked === 1 ? "One setting does not fit yet; it is marked." : `${marked} settings do not fit yet; they are marked.`);
     state.seats.forEach((seat, i) => {
-      if ((seat.kind === "me" || seat.kind === "friend") && !String(seat.name || "").trim()) {
+      if ((seat.kind === "me" || seat.kind === "friend" || (seat.kind === "person" && !seat.open)) && !String(seat.name || "").trim()) {
         missing.push(`Seat ${i + 1} needs a name.`);
       }
       if (seat.kind === "llm" && !state.models.some((m) => m.id === seat.model_id)) {
@@ -1808,10 +1827,27 @@ function newGameScreen(container) {
     return value;
   }
 
+  /** The models as they are now: one may have been removed in another window since this page was opened. */
+  async function lookAtModels() {
+    if (!state.seats.some((seat) => seat.kind === "llm")) return;
+    const book = await api.models().catch(() => null);
+    if (!book || !Array.isArray(book.models)) return; // the server will say what is wrong
+    state.models = book.models;
+    let lost = false;
+    for (const seat of state.seats) {
+      if (seat.kind !== "llm" || !seat.model_id || state.models.some((m) => m.id === seat.model_id)) continue;
+      seat.gone = true;
+      seat.model_id = "";
+      lost = true;
+    }
+    if (lost) renderSeats();
+  }
+
   async function startGame() {
     if (state.creating) return;
     state.creating = true;
     renderStart();
+    await lookAtModels();
     await settled(); // something changed just before the click: the server looks at it first
     if (missingThings().length) {
       state.creating = false;
@@ -1858,6 +1894,8 @@ function newGameScreen(container) {
         host: created.host_token,
       });
       state.creating = false;
+      draft = null;
+      left = true;
       if (openIndices.length) await roomDialog(created);
       await enterGame(created.id, state.seats);
     } catch (error) {
@@ -1926,6 +1964,10 @@ function newGameScreen(container) {
   return {
     destroy() {
       store.set("pactbreaker.map", null);
+      if (!left) {
+        draft = state.ownMap ? null : { preset: state.preset, changes: { ...state.changes } };
+        persistSeats();
+      }
       for (const { timer } of timers.values()) clearTimeout(timer);
       timers.clear();
       bar.remove();
@@ -2477,14 +2519,14 @@ function saveCard(game, onDelete) {
     el("span", { class: "chip" }, `Game ${String(game.id).slice(0, 8)}`)));
   const line = el("p", { class: "s-save-line" }, saveLineText(game, null));
   card.appendChild(line);
-  const entry = { card, line, primary: null, game, finished: false };
+  const entry = { card, line, primary: null, game, finished: saveStateWord(game, null) === "Finished" };
   const primary = el("button", {
     type: "button", class: "primary small",
     onclick: () => {
       if (entry.finished) location.hash = `#/replay/${game.id}`;
       else goOn(game.id);
     },
-  }, "Go on");
+  }, entry.finished ? "See how it went" : "Go on");
   entry.primary = primary;
   card.appendChild(el("div", { class: "row s-save-actions" },
     primary,
@@ -2621,7 +2663,22 @@ function joinScreen(container, presetCode) {
       resultBox.appendChild(el("p", { class: "s-problem" }, error.status === 404 ? "No game with that code." : error.message));
       return;
     }
+    if (await mineAlready(room)) return;
     renderRoom(code, room);
+  }
+
+  /** The link opened a second time on the same device: this person sits at the table already. */
+  async function mineAlready(room) {
+    const held = tokens.forGame(room.game);
+    if (!held?.token || (room.free || []).some((seat) => seat.seat === held.seat)) return false;
+    try {
+      const view = await api.view(room.game);
+      if (view?.you?.seat !== held.seat) return false;
+    } catch {
+      return false; // the seat was given to somebody else
+    }
+    location.hash = `#/game/${room.game}`;
+    return true;
   }
 
   function renderRoom(code, room) {
@@ -2645,11 +2702,10 @@ function joinScreen(container, presetCode) {
     const nameInput = el("input", {
       type: "text",
       maxlength: 40,
-      value: String(store.get(NAME_KEY, "") || ""),
+      value: savedName(),
       "aria-label": "Your name",
       oninput: (event) => {
-        const value = event.target.value.trim();
-        if (value) store.set(NAME_KEY, value);
+        saveName(event.target.value);
         nameProblem.hidden = true;
       },
       onkeydown: (event) => { if (event.key === "Enter") joinButton.click(); },

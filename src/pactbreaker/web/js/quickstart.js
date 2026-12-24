@@ -1,10 +1,9 @@
 // js/quickstart.js — the three steps on the start page: who plays, how long, your name. Everything is chosen
 // already, so Play now works at once. start.js starts the game from the plan this gives it.
 import { MARKS } from "./board.js";
-import { clear, el, store } from "./ui.js";
+import { clear, el, saveName, savedName, store } from "./ui.js";
 
 const PLAN_KEY = "pactbreaker.quick-plan";
-const NAME_KEY = "pactbreaker.name";
 export const SHORT_ROUNDS = 10;
 
 const WHO = [
@@ -65,8 +64,8 @@ export function quickStart({ onPlay, onAll }) {
   const lengthRow = el("div", { class: "q-choices", role: "group", "aria-label": "How long?" });
   const nameInput = el("input", {
     type: "text", maxlength: 40, autocomplete: "nickname", "aria-label": "Your name", placeholder: "Your name",
-    value: String(store.get(NAME_KEY, "") || ""),
-    oninput: () => { changed = true; tellName(""); drawTable(); },
+    value: savedName(),
+    oninput: () => { changed = true; saveName(nameInput.value); tellName(""); drawTable(); },
     onkeydown: (event) => { if (event.key === "Enter") play(); },
   });
   const nameProblem = el("p", { class: "s-problem", role: "alert", hidden: true });
@@ -130,6 +129,7 @@ export function quickStart({ onPlay, onAll }) {
     playButton.textContent = busy ? "Setting up…" : plan.who === "watch" ? "Watch now" : "Play now";
     playButton.disabled = busy;
     drawTable();
+    for (const button of box.querySelectorAll(".q-choice, .q-n")) button.disabled = busy; // this game is on its way already
     if (group) box.querySelector(`[role=group][aria-label="${group}"] [aria-pressed=true]`)?.focus({ preventScroll: true });
   }
 
@@ -142,7 +142,7 @@ export function quickStart({ onPlay, onAll }) {
         nameInput.focus();
         return;
       }
-      store.set(NAME_KEY, name);
+      saveName(name);
     }
     busy = true;
     nameInput.disabled = true;
