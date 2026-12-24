@@ -30,6 +30,9 @@ async function readJson(response) {
   try {
     return JSON.parse(text);
   } catch {
+    if (response.ok) { // "all is well" with words nobody can read: say so instead of going on as if nothing happened
+      throw new ApiError("The server's answer could not be read. Please try again.", { code: "unreadable", status: response.status });
+    }
     return {};
   }
 }

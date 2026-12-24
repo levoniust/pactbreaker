@@ -1,8 +1,10 @@
 import { admin } from "./api.js";
 import { applyTheme, current as currentTheme } from "./themes.js";
+import { start as startTurnbell } from "./turnbell.js";
 import { clear, el } from "./ui.js";
 
 applyTheme(currentTheme());
+startTurnbell(); // the bell for slow games watches every game of this browser, on every screen
 
 function routeFor(params) {
   if (params.length === 0) return "start";

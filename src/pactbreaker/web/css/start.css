@@ -93,6 +93,64 @@
   display: none; /* nothing running on this device: no empty box */
 }
 
+/* the cards of the games this browser holds a seat in or watches */
+.s-card--run {
+  gap: 6px;
+}
+
+.s-card--mine {
+  border-color: var(--accent);
+  box-shadow: var(--glow);
+}
+
+.s-card--mine .s-card-title {
+  color: var(--accent);
+}
+
+.s-bell-row {
+  display: flex;
+  justify-content: center;
+  max-width: 900px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.s-bell-row[hidden] {
+  display: none;
+}
+
+.s-cards-more {
+  align-self: center;
+}
+
+/* the one small notice of turnbell.js: on every screen, once per turn */
+.tb-notice {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(90vw, 420px);
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--glow);
+}
+
+.tb-notice-text {
+  font-size: 0.95rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tb-notice {
+    transition: none;
+  }
+}
+
 /* the cards are the same size; the main one only stands out by its mark */
 .s-card {
   display: flex;
@@ -737,3 +795,6 @@ body.has-cloud-box .s-new {
     animation: none; /* the world stands still when quiet motion is wanted */
   }
 }.s-models button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.s-model-name { overflow-wrap: anywhere; min-width: 0; }
+.s-model-list > * { min-width: 0; }
+.s-card-sub { overflow-wrap: anywhere; }

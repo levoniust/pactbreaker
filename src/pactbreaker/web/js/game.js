@@ -1368,6 +1368,8 @@ export function show(container, params) {
     if (busy || !view || isWatcherNow()) return;
     busy = true;
     turnEl.inert = true; // no second click while the server works on the first
+    const slowNote = el("p", { class: "g-slow", role: "status" }, "Still working: the server is slow to answer.");
+    const slowTimer = setTimeout(() => turnEl.append(slowNote), 600);
     try {
       const result = await api.act(id, action, currentNumber());
       const returned = Array.isArray(result?.events) ? result.events : [];
@@ -1401,8 +1403,11 @@ export function show(container, params) {
         await reloadView({ keepDraft: true, silent: true });
       } else {
         toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+        if (error instanceof ApiError && error.code === "unreadable") await reloadView({ keepDraft: true, silent: true }); // it may have been done
       }
     } finally {
+      clearTimeout(slowTimer);
+      slowNote.remove();
       busy = false;
       turnEl.inert = false;
     }

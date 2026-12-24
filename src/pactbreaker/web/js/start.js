@@ -6,6 +6,7 @@
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
 import { clear, confirmDialog, dialog, duration, el, field, loadCss, store, toast } from "./ui.js";
+import * as turnbell from "./turnbell.js";
 
 // --- fixed word lists -------------------------------------------------------
 // The server keeps the real rules; these mirror only what the screens must offer
@@ -262,8 +263,10 @@ function menuScreen(container) {
   root.appendChild(hero);
 
   const choices = el("div", { class: "s-choices", role: "group", "aria-label": "What do you want to do?" });
-  const goOnBox = el("div", { class: "s-go-on" });
+  const goOnBox = el("div", { class: "s-go-on", "aria-label": "Your games" });
   root.appendChild(goOnBox);
+  const bellRow = el("div", { class: "s-bell-row", hidden: true });
+  root.appendChild(bellRow);
   if (isAdmin) {
     const playButton = el("button", { type: "button", class: "s-card s-card--main", onclick: () => playNow(playButton) },
       el("span", { class: "s-card-title" }, "Play now"),
@@ -307,38 +310,95 @@ function menuScreen(container) {
     }).catch(() => { /* no world, no background: fine */ });
   }
 
-  fillGoOn(goOnBox);
+  const stopCards = fillCards(goOnBox, bellRow);
 
   return {
     destroy() {
+      stopCards();
       if (heroMap && typeof heroMap.destroy === "function") heroMap.destroy();
     },
   };
 }
 
-async function fillGoOn(box) {
-  const owned = Object.keys(tokens.all());
-  if (!owned.length) return; // no game of this device: no card, no empty box
-  for (const id of owned) {
-    let view = null;
-    try {
-      view = await api.view(id);
-    } catch {
-      continue; // the game is gone or the token left: skip it
-    }
-    const state = view && view.status && view.status.state ? String(view.status.state) : "running";
-    if (["over", "error"].includes(state)) continue;
-    const players = Array.isArray(view.players) ? view.players.length : 0;
-    const round = Number.isInteger(view.round) ? view.round : 1;
-    box.appendChild(el("button", {
-      type: "button",
-      class: "s-card s-card--go",
-      onclick: () => goOn(id),
-    },
-      el("span", { class: "s-card-title" }, "Go on"),
-      el("span", { class: "s-card-sub" }, `Round ${round} with ${players} players`),
-    ));
+// --- the cards of the games this browser holds a seat in or watches -----------
+
+function agoText(seconds) {
+  // only ever from a time the server gave; never guessed
+  const value = Math.max(0, Math.floor(seconds));
+  if (value < 60) return "just now";
+  if (value < 3600) {
+    const minutes = Math.floor(value / 60);
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
   }
+  if (value < 86400) {
+    const hours = Math.floor(value / 3600);
+    return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  }
+  const days = Math.floor(value / 86400);
+  return `${days} ${days === 1 ? "day" : "days"} ago`;
+}
+
+function cardTitle(info) {
+  if (info.mine) return "Your turn";
+  if (info.paused) return "Paused";
+  if (info.over) return info.winnerName ? `Over: ${info.winnerName} won` : "Over";
+  if (info.turnName) return `${info.turnName} is on turn`;
+  return "Running";
+}
+
+function cardSub(info) {
+  const parts = [];
+  const others = info.others || [];
+  const names = others.length > 1 ? `${others.slice(0, -1).join(", ")} and ${others[others.length - 1]}` : others[0];
+  if (info.round !== null && names) parts.push(`Round ${info.round} with ${names}`);
+  else if (info.round !== null) parts.push(`Round ${info.round}`);
+  else if (info.players > 0) parts.push(`${info.players} players`);
+  if (info.ago !== null) parts.push(agoText(info.ago));
+  return parts.join(" · ");
+}
+
+function gameCard(info) {
+  const title = cardTitle(info);
+  const sub = cardSub(info);
+  return el("button", {
+    type: "button",
+    class: `s-card s-card--run${info.mine ? " s-card--mine" : ""}`,
+    "aria-label": `Go on: ${title}${sub ? `, ${sub}` : ""}`,
+    onclick: () => goOn(info.id),
+  },
+    el("span", { class: "s-card-title" }, title),
+    sub ? el("span", { class: "s-card-sub" }, sub) : null,
+  );
+}
+
+function fillCards(box, bellRow) {
+  let showAll = false;
+
+  function render(list) {
+    const games = list || turnbell.games();
+    clear(box);
+    const visible = showAll ? games : games.slice(0, turnbell.MAX_VISIBLE);
+    for (const info of visible) box.appendChild(gameCard(info));
+    if (games.length > turnbell.MAX_VISIBLE) {
+      box.appendChild(el("button", {
+        type: "button",
+        class: "quiet s-cards-more",
+        onclick: () => {
+          showAll = !showAll;
+          render();
+        },
+      }, showAll ? "Show fewer" : `Show all (${games.length})`));
+    }
+    if (bellRow) bellRow.hidden = games.length === 0;
+  }
+
+  if (bellRow) bellRow.appendChild(turnbell.bellButton());
+  const stop = turnbell.subscribe(render);
+  render();
+  return () => {
+    stop();
+    showAll = false;
+  };
 }
 
 async function playNow(button) {

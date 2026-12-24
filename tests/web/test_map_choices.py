@@ -212,8 +212,8 @@ def test_move_choices_are_reachable_own_lands(page_game):
 def test_click_near_edge_counts_and_far_click_does_not(page_game):
     page, game = page_game
     assert to_attack(page)
-    # use the pickable land nearest the top of the map, so just above it is sea, not another land
-    tops = page.evaluate("""() => [...document.querySelectorAll('.pb-land.pb-pickable')].map(el => {
+    # any land on the coast, own or enemy: both start an attack, and some worlds leave me no coast of my own
+    tops = page.evaluate("""() => [...document.querySelectorAll('.pb-land')].map(el => {
       const poly = el.querySelector('.pb-land-shape');
       const ys = poly.getAttribute('points').trim().split(/\\s+/).map(p => Number(p.split(',')[1]));
       return [Number(el.getAttribute('data-id')), Math.min(...ys)];
@@ -252,10 +252,10 @@ def test_click_near_edge_counts_and_far_click_does_not(page_game):
             continue
         page.mouse.click(point[0], point[1])
         page.wait_for_timeout(200)
-        if page.locator(".g-turn-title").inner_text().startswith("From "):
+        if page.locator(".g-turn-title").inner_text() != "Attack?":
             source = candidate
             break
-    assert source is not None, "no pickable land was picked from just outside its edge"
+    assert source is not None, "no land was picked from just outside its edge"
     page.get_by_role("button", name="Cancel", exact=True).click()
     page.wait_for_timeout(200)
     box = page.locator("svg.pb-map-svg").bounding_box()  # a corner of the picture: open sea on every world

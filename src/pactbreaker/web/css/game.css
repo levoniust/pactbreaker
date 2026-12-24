@@ -699,3 +699,5 @@
   border-radius: var(--radius);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
 }
+.g-turn-sentence, .g-turn-title { overflow-wrap: anywhere; }
+.g-slow { margin: 4px 0 0; color: var(--dim); font-size: 0.85rem; }

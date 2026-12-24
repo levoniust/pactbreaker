@@ -186,7 +186,7 @@ def test_menu_go_on_card_shows_a_running_game(web):
     page.reload()
     card = page.get_by_role("button", name=re.compile("Go on"))
     card.wait_for(timeout=8000)
-    assert "Round 1 with 2 players" in card.inner_text()
+    assert "Round 1 with Bot 2" in card.inner_text()
     card.click()
     page.wait_for_url(re.compile(rf"#/game/{game['id']}"), timeout=8000)
     assert_clean(web)

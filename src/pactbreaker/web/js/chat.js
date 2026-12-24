@@ -1263,6 +1263,10 @@ export function createChat(container, options) {
         pendingTurn = { started: true, turn_no: turnNo, round, seat, lines: [] };
         break;
       case "turn_ended":
+        if (offerOpen && seatInt(e.seat) === mySeat) {
+          closeOfferPanel(true); // what it lists belongs to the turn that is over
+          toast("Your turn is over. The offer was not sent.", "info");
+        }
       case "round_ended":
         flushSummary();
         break;
