@@ -234,7 +234,8 @@ A pact is an official deal the game records. It has a promise and what backs it.
   you may leave on those territories.
 - **Joint target:** both sides promise to attack the same third player within a number of rounds. Judged per
   player, using the same meaning of a real try as under the Black Death — but compared against the best chance
-  against that target. At the end of the pact, a side that really tried is kept; a side that was close enough to
+  against that target (if it came within reach only during your turn: the best chance just before your first attack on
+  it). At the end of the pact, a side that really tried is kept; a side that was close enough to
   attack the target but did not get a real try breaks the pact; and a side whose target was eliminated before it
   tried, or who was never close enough, is neither kept nor broken. If a target is eliminated before the pact reaches
   its end, the pact ends at once for its sides in the same way — with no break at all.

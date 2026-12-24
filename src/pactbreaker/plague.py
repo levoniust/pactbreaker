@@ -128,6 +128,15 @@ def start_turn(state, seat) -> None:
             pact.reachable.append(seat)
 
 
+def before_attack(state, seat: int, defender: int | None) -> None:
+    """A target that came within reach only during this turn gets its best chance now, before the first attack on it.
+
+    The start of the turn knew no chance against it, so without this no attack on it could count as a real try.
+    """
+    if defender is not None and state.turn.best_by_target.get(defender, 0.0) <= 0:
+        state.turn.best_by_target[defender] = best_chance(state, seat, 0, target=defender)
+
+
 def record_attack(state, defender: int | None, free_before: int, defenders: int, lost: int, captured: bool) -> float:
     """Record one attack's risk and return its chance."""
     try:

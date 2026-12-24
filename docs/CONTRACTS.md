@@ -195,6 +195,7 @@ message. After `offers_per_pact` offers in one talk only accept or refuse remain
 ```python
 def best_chance(state, seat, armies_due: int, target: int | None = None) -> float
 def start_turn(state, seat) -> None              # fills best_chance, best_by_target and pacts' `reachable` (pacts.sign does it for the seat on turn, before MOVE); needs turn.armies_due
+def before_attack(state, seat: int, defender: int | None) -> None   # a target out of reach at the start of the turn gets its best_by_target now
 def record_attack(state, defender: int | None, free_before: int, defenders: int, lost: int, captured: bool) -> float   # returns this attack's chance
 def turn_chance(state) -> float                  # 1 - fail_chance
 def needed(state) -> float                       # effort_share * best_chance

@@ -474,6 +474,7 @@ class Game:
         defender = state.owner[dst]
         free_before = state.free_armies(src)
         defenders_before = state.armies[dst]
+        plague.before_attack(state, seat, defender)
         emit(
             "attack_started",
             {

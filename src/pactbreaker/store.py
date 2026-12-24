@@ -709,7 +709,7 @@ class Store:
             _check_json(value, f"meta[{key!r}]")
         with self._conn:
             row = self._conn.execute("SELECT meta FROM games WHERE id = ?", (game_id,)).fetchone()
-            meta = json.loads(row[0])
+            meta = _loads(row[0], "meta")
             if not isinstance(meta, dict):
                 raise SaveError("bad_meta", f"save {game_id!r} has non-object meta")
             meta.update(changes)
