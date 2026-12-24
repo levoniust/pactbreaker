@@ -1202,7 +1202,7 @@ def test_twenty_readers_at_once(env):
         for s in streams:  # every reader got its status record first
             assert s.read(1)[0]["kind"] == "status"
         hub = env.record(gid).hub
-        hub.publish("status", {"state": "running", "message": "twenty-readers"})
+        hub.publish("status", {"state": "running", "message": srv._CHEAT_NOTE})  # the one note that is passed on as it is
 
         # every reader waits for the marker, skipping anything in between; concurrent, because a
         # reader that stops reading can stall a ping write on the server side
@@ -1216,7 +1216,7 @@ def test_twenty_readers_at_once(env):
                     # read(1) may return more than one record; check them all, the marker can
                     # follow replay events in the same read
                     for rec in streams[i].read(1):
-                        if rec["kind"] == "status" and rec["data"].get("message") == "twenty-readers":
+                        if rec["kind"] == "status" and rec["data"].get("message") == srv._CHEAT_NOTE:
                             results[i] = "marker"
                             return
                     if time.monotonic() > deadline:

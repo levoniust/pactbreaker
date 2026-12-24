@@ -133,7 +133,7 @@ class Runner:
                 # between turns, or before start(), takes effect at the next loop entry.
                 now = self.game.state.turn_no
                 self._pause_turn_no = now if self._turn_begun == now else None
-                self._pause_ack = False
+                self._pause_ack = self._turn_begun is None  # nothing runs yet: it holds from this moment
                 self._pause_on = True
             self._cv.notify_all()
 
@@ -144,7 +144,7 @@ class Runner:
         with self._cv:
             if self._stopped:
                 raise RuleError("stopped", "the runner is stopped")
-            if self._pause_ack:
+            if self._pause_on and self._pause_ack:
                 raise RuleError("paused", "the game is paused")
             if self._spec(seat).get("kind", "person") != "person":
                 raise RuleError("not_a_person", f"seat {seat} is not played by a person")
@@ -232,7 +232,9 @@ class Runner:
                     seat = int(w["seat"])
                     kind = w.get("kind", "turn")
                     # pause only between turns: the turn running when pause was asked finishes first
-                    if kind == "turn" and self._pause_on and (self._pause_turn_no is None or self.game.state.turn_no != self._pause_turn_no):
+                    # (a game opened from a save has begun nothing: there every question waits, an answer too)
+                    if self._pause_on and (self._turn_begun is None or kind == "turn" and (
+                            self._pause_turn_no is None or self.game.state.turn_no != self._pause_turn_no)):
                         self._pause_ack = True
                         self._set_state("paused", seat, "paused between turns")
                         while self._pause_on and not self._stopped and epoch == self._epoch:

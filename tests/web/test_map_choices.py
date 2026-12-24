@@ -127,7 +127,7 @@ def test_attack_initial_choices_badges_and_arrow(page_game):
     badges = page.evaluate(
         "() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none')"
         ".map(el => el.textContent)")
-    assert badges and all(re.match(r"^\d+%$", text) for text in badges), badges
+    assert badges and all(re.match(r"^[<>]?\d+%$", text) for text in badges), badges
     target = next(n for n in targets if view["territories"][n]["owner"] != seat)
     page.locator(f'.pb-land[data-id="{target}"]').click()
     page.wait_for_timeout(300)
@@ -258,8 +258,8 @@ def test_click_near_edge_counts_and_far_click_does_not(page_game):
     assert source is not None, "no pickable land was picked from just outside its edge"
     page.get_by_role("button", name="Cancel", exact=True).click()
     page.wait_for_timeout(200)
-    x, y = point_outside(source, 60)
-    page.mouse.click(x, y)
+    box = page.locator("svg.pb-map-svg").bounding_box()  # a corner of the picture: open sea on every world
+    page.mouse.click(box["x"] + 4, box["y"] + 4)
     page.wait_for_timeout(250)
     assert page.locator(".g-turn-title").inner_text() == "Attack?"
     assert_clean(page._web)

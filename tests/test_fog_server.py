@@ -63,7 +63,12 @@ def test_a_player_and_a_host_get_only_their_own_numbers(tmp_path):
 
         view, watched = _call(base, "GET", path, mine), _call(base, "GET", path, made["host_token"])
         assert "clear_to" not in json.dumps([view, watched, answers]) + "".join(lines["seat"] + lines["host"])
-        assert any(e["data"].get("armies", 0) is None for e in view["events"] if e["type"] == "attack_started")
+        ever = {t for e in record.game.events if e["type"] == "game_started" for t, who in enumerate(e["data"]["owner"]) if who == 0}
+        ever |= {e["data"]["to"] for e in record.game.events if e["type"] == "conquered" and e["seat"] == 0}
+        near = ever | {t for edge in view["world"]["edges"] if set(edge) & ever for t in edge}
+        for shown in (e for e in view["events"] if e["type"] == "attack_started" and e["seat"] != 0):
+            if shown["data"]["from"] not in near:  # a fight that was never next to a land of mine
+                assert shown["data"]["armies"] is None, shown
         for who, shown in (("seat", view), ("host", watched)):
             live = [rec["data"] for rec in map(json.loads, lines[who]) if rec["kind"] == "event"]
             assert live == shown["events"][:len(live)] and len(live) >= len(shown["events"]) - 1

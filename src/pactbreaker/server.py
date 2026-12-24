@@ -1294,6 +1294,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
             known_models = {m["id"] for m in self.server.book.list()}
             seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
+            self._hide_who_plays(seats)  # also in a save from before names were hidden
             # seats given away before a restart stay free: they are not tokened again here
             record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
                                     counted=bool(meta.get("counted", True)), paused=True,
@@ -1551,6 +1552,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
                 known_models = {m["id"] for m in self.server.book.list()}
                 seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
+                self._hide_who_plays(seats)
                 defer_cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
                 watch_entry = self.server.watch_vault.get(game_id) if getattr(self.server, "watch_vault", None) else None
                 record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
@@ -1819,6 +1821,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _host_pause(self, record: GameRecord) -> None:
         record.runner.pause(True)
+        record.hub.publish("status", record.status())  # everybody at the table hears it, not only the host
         self._json(200, {"status": record.status()})
 
     def _needs_budget(self, record: GameRecord) -> bool:
@@ -1851,6 +1854,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _host_resume(self, record: GameRecord) -> None:
         if not self._needs_budget(record):
             record.runner.pause(False)
+            record.hub.publish("status", record.status())
             self._json(200, {"status": record.status()})
             return
         cloud_requests = self._opt_cloud_requests()
@@ -1945,6 +1949,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _replace_locked(self, record: GameRecord, seat: int, spec: dict, resolved: dict) -> None:
         new_seats = list(record.seats)
         new_seats[seat] = dict(spec, name=str(spec.get("name") or record.seats[seat].get("name", "")))
+        self._hide_who_plays(new_seats)  # like at creation: the name must not tell who plays
         self.server.store.set_meta(record.id, seats=new_seats, counted=False)  # survives a restart
         # The old person's token and streams end first: without people left the seats' secrets become open.
         with record.lock:
@@ -2303,7 +2308,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if rec is None or conn.dead:
                     break
                 if rec.get("kind") == "status":
-                    rec = {"kind": "status", "data": self._filter_status(rec["data"], caller.role == "host")}
+                    # The state of now, not of when it was queued: an old "waiting" sent after a pause would undo it on the page
+                    now = record.status()
+                    if rec["data"].get("message") == _CHEAT_NOTE:
+                        now = dict(now, message=_CHEAT_NOTE)
+                    rec = {"kind": "status", "data": self._filter_status(now, caller.role == "host")}
                 if rec.get("kind") == "event":
                     shown = numbered(rec["data"])
                     if shown is not None:

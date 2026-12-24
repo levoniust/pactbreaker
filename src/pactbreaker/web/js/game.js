@@ -134,6 +134,8 @@ export function show(container, params) {
   let chat = null;
   let liveHandle = null;
   let status = null;
+  let viewAsked = 0;
+  let viewShown = 0;
   let seconds = 0;
   let timer = null;
   let busy = false;
@@ -798,7 +800,10 @@ export function show(container, params) {
   }
 
   async function hostCall(fn) {
-    if (busy) return;
+    // Another request may be under way: the click waits for it, it is never lost without a word.
+    for (let tries = 0; busy && tries < 100; tries += 1) await new Promise((done) => setTimeout(done, 50));
+    if (destroyed) return;
+    if (busy) { toast("The server is still busy. Please try again.", "error"); return; }
     busy = true;
     try {
       await fn();
@@ -1399,6 +1404,8 @@ export function show(container, params) {
   async function reloadView(options = {}) {
     if (destroyed) return null;
     let fresh;
+    viewAsked += 1;
+    const asked = viewAsked;
     try {
       fresh = await api.view(id, watchCred());
     } catch (error) {
@@ -1406,6 +1413,8 @@ export function show(container, params) {
       return null;
     }
     if (destroyed) return null;
+    if (asked < viewShown) return view; // a newer answer is on the page already: an older one must not undo it
+    viewShown = asked;
     if (options.keepDraft) {
       const seat = fresh?.you?.seat;
       if (!isInt(seat) || !(fresh?.phase === "placement" || fresh?.phase === "reinforce")) {
