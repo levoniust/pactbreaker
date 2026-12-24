@@ -705,7 +705,7 @@ function checkMapClient(data) {
 let session = null; // the editor being shown now, for the test hooks below
 
 function ensureCss() {
-  if (document.querySelector('link[data-editor-css]')) return;
+  if (document.querySelector('link[data-editor-css], link[href$="css/editor.css"]')) return;
   const link = document.createElement("link");
   link.rel = "stylesheet";
   link.dataset.editorCss = "1";

@@ -519,3 +519,10 @@ def test_odd_inputs_do_not_crash_the_page(web):
     status, _body, _headers = web.request("POST", "/api/odds", {"attackers": "many", "defenders": 2})
     assert status == 400
     assert_clean_console(web)
+
+
+def test_every_style_comes_with_the_page(web):
+    """No screen may show for a moment without its layout: index.html names every style sheet."""
+    page = web.new_page()
+    linked = page.evaluate("[...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.getAttribute('href').split('/').pop())")
+    assert sorted(linked) == sorted(path.name for path in (WEB_DIR / "css").glob("*.css"))

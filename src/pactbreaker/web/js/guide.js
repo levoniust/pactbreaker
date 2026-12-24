@@ -8,7 +8,7 @@ const CSS_HREF = new URL("../css/guide.css", import.meta.url).href;
 let cssAdded = false;
 
 function ensureCss() {
-  if (cssAdded) return;
+  if (cssAdded || document.querySelector("link[href$='css/guide.css']")) return;
   cssAdded = true;
   const link = document.createElement("link");
   link.rel = "stylesheet";
