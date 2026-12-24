@@ -109,7 +109,7 @@ def site(tmp_path, browser):
     shutil.copy(os.path.join(src_web, "js", "chat.js"), web / "js" / "chat.js")
     shutil.copy(os.path.join(src_web, "css", "chat.css"), web / "css" / "chat.css")
     shutil.copy(os.path.join(src_web, "css", "base.css"), web / "css" / "base.css")
-    for name in ("ui.js", "board.js", "themes.js"):
+    for name in ("ui.js", "board.js", "themes.js", "words.js"):
         shutil.copy(os.path.join(src_web, "js", name), web / "js" / name)
     (web / "js" / "main.js").write_text(MAIN_STANDIN, encoding="utf-8")
     (web / "index.html").write_text(INDEX_HTML, encoding="utf-8")

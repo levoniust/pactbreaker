@@ -5,6 +5,7 @@
 
 import { el, clear, toast } from "./ui.js";
 import { describe, important } from "./board.js";
+import { withNames } from "./words.js";
 
 const CSS_HREF = new URL("../css/chat.css", import.meta.url).href;
 let cssAdded = false;
@@ -552,10 +553,9 @@ export function createChat(container, options) {
         break;
       case "thinking":
       case "diary": {
-        const label = entry.kind === "thinking" ? "thinks:" : "notes:";
         node = el("article", attrs, headerNode(entry),
-          el("p", { class: "c-thought-label" }, label),
-          el("p", { class: "c-text c-thought-text" }, entry.kind === "diary" ? withNames(entry.text) : entry.text || ""));
+          entry.kind === "thinking" ? el("p", { class: "c-thought-label" }, "thinks:") : null,
+          el("p", { class: "c-text c-thought-text" }, entry.kind === "diary" ? named(entry.text) : entry.text || ""));
         thoughtMoreButton(node, entry);
         break;
       }
@@ -1358,10 +1358,9 @@ export function createChat(container, options) {
       full: p.kind === kind || isInt(p.no) };
   }
   /** Models note numbers ("seat 0", "territory 9"); a reader knows the names. */
-  function withNames(text) {
-    return String(text || "")
-      .replace(/\bseat (\d)\b/gi, (all, n) => (seatSources().some((s) => seatInt(s?.seat) === Number(n)) ? seatName(Number(n)) : all))
-      .replace(/\bterritory (\d{1,3})\b/gi, (all, n) => landName(Number(n)) || all);
+  function named(text) {
+    const world = currentBoard?.world || game.world;
+    return withNames(text, world?.territories, seatNames().map((name, seat) => ({ seat, name })));
   }
   /** A model writes its answer as data; a reader wants only the words in it, also while they are half written. */
   function liveWords(raw) {

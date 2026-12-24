@@ -7,6 +7,7 @@ import { current as currentTheme } from "./themes.js";
 import { store, clear, el, loadCss, svg, toast, confirmDialog } from "./ui.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { highlights } from "./highlights.js";
+import { withNames } from "./words.js";
 import { withNewLimit } from "./game.js";
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
@@ -455,8 +456,8 @@ function showReplay(container, id) {
     }
     for (const thought of list) {
       thoughtsBody.appendChild(el("p", { class: "a-thought" },
-        el("span", { class: "a-thought-kind" }, thought.kind === "diary" ? "Diary: " : "Thinking: "),
-        thought.text));
+        el("span", { class: "a-thought-kind" }, thought.kind === "diary" ? "Note: " : "Thinking: "),
+        thought.kind === "diary" ? withNames(thought.text, gameWorld?.territories, gameNames.map((name, seat) => ({ seat, name }))) : thought.text));
     }
   }
 
