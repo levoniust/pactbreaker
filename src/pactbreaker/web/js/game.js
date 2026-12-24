@@ -180,6 +180,8 @@ export function show(container, params) {
   let attackFrom = null;
   let attackTo = null;
   let stopWhen = 1;
+  let moveIn = "all"; // how many go into a land that was taken: "all" or "few"; stays as chosen
+  let targetPickedAt = 0;
   let oddsCache = new Map();
   let oddsShown = null;
   let moveFrom = null;
@@ -979,7 +981,7 @@ export function show(container, params) {
   function turnSignature() {
     return JSON.stringify([view?.phase, view?.turn, view?.winner, turnSeatNow(), phaseNow(), allowed(), waitingForMe(), due(),
       board?.owner, board?.armies, view?.pacts?.length, isHost(), view?.players?.map((player) => player.alive),
-      [...placing], placeSelected, placeHistory, attackFrom, attackTo, stopWhen, moveFrom, moveTo, moveArmies,
+      [...placing], placeSelected, placeHistory, attackFrom, attackTo, stopWhen, moveIn, moveFrom, moveTo, moveArmies,
       adviceText, adviceBusy, pickReason, queue.length > 3, waitedLines().map((entry) => entry.text), recentLines.map((entry) => entry.text), view?.order]);
   }
 
@@ -1210,6 +1212,7 @@ export function show(container, params) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
       text = !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
         : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
+      text += matchMedia("(pointer: coarse)").matches ? " Tap it again to attack." : " Click it again to attack.";
     }
     const stopControl = el("div", { class: "g-stop", title: "The attack stops before the land drops below this many armies." },
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen <= 1,
@@ -1217,9 +1220,13 @@ export function show(container, params) {
       el("span", { class: "g-stop-label" }, `Stop when ${stopWhen === 1 ? "1 army is" : `${stopWhen} armies are`} left`),
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen >= Math.max(1, armiesOf(attackFrom) - 1),
         onclick: () => { stopWhen += 1; renderTurn(); } }, "+"));
+    const moveInControl = el("select", { class: "g-move-in", "aria-label": "After a win", onchange: (event) => { moveIn = event.target.value; } },
+      el("option", { value: "all" }, "After a win: all move in"),
+      el("option", { value: "few" }, "After a win: few move in, most stay"));
+    moveInControl.value = moveIn;
     const oddsLine = el("p", { class: "g-odds", "aria-live": "polite" },
       attackFrom !== null && attackTo !== null ? (oddsShown || "Chance: working out...") : "");
-    const details = el("div", { class: "g-turn-details" }, ...(attackFrom !== null && attackTo !== null ? [stopControl, oddsLine] : []),
+    const details = el("div", { class: "g-turn-details" }, ...(attackFrom !== null && attackTo !== null ? [stopControl, moveInControl, oddsLine] : []),
       ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : []));
     if (attackFrom !== null && attackTo !== null && armiesKnown(attackTo)) void refreshOdds(attackFrom, attackTo, stopWhen, oddsLine);
@@ -1333,7 +1340,8 @@ export function show(container, params) {
     }
     attackFrom = null;
     attackTo = null;
-    await sendAction({ type: "attack", from, to, stop_when_armies_left: stop });
+    // the server raises 1 to what the rules ask for: as many as rolled the last dice
+    await sendAction({ type: "attack", from, to, stop_when_armies_left: stop, ...(moveIn === "few" ? { advance: 1 } : {}) });
   }
 
   function reachableOwn(from) {
@@ -1990,6 +1998,7 @@ export function show(container, params) {
     if (from === undefined) return false;
     attackFrom = from;
     attackTo = target;
+    targetPickedAt = Date.now();
     stopWhen = 1;
     oddsShown = null;
     pickReason = null;
@@ -2026,9 +2035,13 @@ export function show(container, params) {
         cancelAttack();
         return;
       }
-      if (territoryId === attackTo) return; // the chosen target again: keep the pair and its stop number
+      if (territoryId === attackTo) { // the chosen target again: go; a hasty double click only chooses
+        if (Date.now() - targetPickedAt > 400) void doAttack();
+        return;
+      }
       if (neighboursOf(attackFrom).includes(territoryId) && ownerOf(territoryId) !== seat) {
         attackTo = territoryId;
+        targetPickedAt = Date.now();
         stopWhen = 1;
         oddsShown = null;
         pickReason = null;

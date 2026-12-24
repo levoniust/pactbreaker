@@ -161,6 +161,30 @@ def test_the_end_tells_how_i_did(gweb):
     assert_clean(gweb)
 
 
+def test_people_choose_how_many_move_in_and_attack_with_a_second_click(gweb):
+    """The AIs could always do that."""
+    for few in (True, False):
+        for _ in range(6):  # until an attack succeeds
+            page, game, source, target = ready_to_attack(gweb)
+            set_dice(page, "off")
+            page.get_by_label("After a win").select_option("few" if few else "all")
+            page.wait_for_timeout(450)
+            page.locator(f'.pb-land[data-id="{target}"]').focus()
+            page.keyboard.press("Enter")  # the chosen target again
+            page.wait_for_timeout(700)
+            lands = view_of(gweb, game)["territories"]
+            page.close()
+            if lands[target]["owner"] == 0 and lands[source]["armies"] + lands[target]["armies"] > 4:
+                break
+        else:
+            raise AssertionError("no attack succeeded")
+        if few:
+            assert lands[target]["armies"] <= 3 and lands[source]["armies"] > 1
+        else:
+            assert lands[source]["armies"] == 1
+    assert_clean(gweb)
+
+
 def test_the_view_by_itself(gweb):
     page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
     out = page.evaluate("""async () => {

@@ -51,8 +51,16 @@ export function mapSizes(players) {
   ];
 }
 const PRESET_LABELS = {
-  quick: "Quick", standard: "Standard", campaign: "Campaign",
-  pure_strategy: "Pure strategy", snake_pit: "Snake pit", duel: "Duel",
+  standard: "Standard", quick: "Quick", duel: "Duel", campaign: "Campaign",
+  snake_pit: "Snake pit", pure_strategy: "Pure strategy",
+};
+const PRESET_WORDS = {
+  standard: "Four players, war and pacts",
+  quick: "Two players, over after 12 rounds",
+  duel: "Two players, until one is left",
+  campaign: "Five players, big map, long",
+  snake_pit: "Secret pacts, no deposit to lose",
+  pure_strategy: "No talk, no pacts, only the map",
 };
 const GROUP_LABELS = {
   Players: "Players", World: "The world", Armies: "Armies", Combat: "Fighting",
@@ -579,6 +587,7 @@ function newGameScreen(container) {
   root.appendChild(el("h1", { class: "visually-hidden" }, "New game"));
 
   // one row on top: size, players, way to win
+  const kindsBox = el("section", { class: "s-kinds", "aria-label": "What kind of game" });
   const topBox = el("section", { class: "s-top row", "aria-label": "The basics" });
   // left: the seats, right: the world
   const seatsBox = el("section", { class: "s-seats-col stack stack--tight", "aria-label": "The seats" });
@@ -618,6 +627,7 @@ function newGameScreen(container) {
 
   root.appendChild(el("div", { class: "s-page-head" }, el("a", { class: "btn small", href: "#/" }, "Back"),
     el("h1", { tabindex: -1 }, "New game")));
+  root.appendChild(kindsBox);
   root.appendChild(topBox);
   root.appendChild(mainGrid);
   root.appendChild(moreBox);
@@ -1260,26 +1270,31 @@ function newGameScreen(container) {
   const rowHolders = new Map(); // name -> {row, badge, reset, control}
   const groupHolders = []; // {details, line, badge, specs}
 
-  function renderMore() {
-    clear(moreBody);
-    rowHolders.clear();
-    groupHolders.length = 0;
-    controlSyncs.clear();
-
-    moreBody.appendChild(el("h3", {}, "Presets"));
-    const presetRow = el("div", { class: "row" });
-    for (const key of Object.keys(state.presets)) {
-      presetRow.appendChild(el("button", {
+  /** What kind of game: the first question, everything below follows it and can be changed. */
+  function renderKinds() {
+    clear(kindsBox);
+    for (const key of Object.keys(PRESET_LABELS).filter((name) => state.presets[name])) {
+      kindsBox.appendChild(el("button", {
         type: "button",
         class: `s-preset${state.preset === key ? " s-preset--on" : ""}`,
+        "aria-label": PRESET_LABELS[key],
         "aria-pressed": String(state.preset === key),
         onclick: () => {
           state.preset = key;
           state.changes = {};
           renderAll();
         },
-      }, PRESET_LABELS[key] || humanize(key)));
+      }, el("span", { class: "s-preset-name" }, PRESET_LABELS[key]), el("span", { class: "s-preset-words" }, PRESET_WORDS[key])));
     }
+  }
+
+  function renderMore() {
+    clear(moreBody);
+    rowHolders.clear();
+    groupHolders.length = 0;
+    controlSyncs.clear();
+
+    const presetRow = el("div", { class: "row" });
     presetRow.appendChild(el("button", {
       type: "button", class: "quiet",
       onclick: () => {
@@ -1797,6 +1812,7 @@ function newGameScreen(container) {
   }
 
   function renderAll() {
+    renderKinds();
     adjustSeats();
     renderTop();
     renderSeats();

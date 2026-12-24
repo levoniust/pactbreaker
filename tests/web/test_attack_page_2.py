@@ -567,10 +567,22 @@ def test_attack_reclicking_target_keeps_stop_number(web):
     page.locator(".g-stop").get_by_role("button", name="+").click()
     page.wait_for_timeout(400)
     assert "2 armies are" in page.locator(".g-stop").inner_text()
-    _land(page, tgt).click()  # same target again: keep the pair as it is
-    page.wait_for_timeout(300)
+    sent = []
+    page.on("request", lambda request: sent.append(request.post_data_json) if request.url.endswith("/act") else None)
+    _land(page, tgt).click()  # same target again: the attack goes out, with the number that was chosen
+    page.wait_for_timeout(500)
+    assert len(sent) == 1, sent
+    assert {key: sent[0]["action"][key] for key in ("type", "from", "to", "stop_when_armies_left")} == {
+        "type": "attack", "from": src, "to": tgt, "stop_when_armies_left": 2}
+
+
+def test_a_hasty_double_click_only_chooses_the_target(web):
+    game, page, view, terrs, neighbours, free, sources, targets, src = _game_with_attack(
+        web, lambda s, terrs, free, targets: free(s) >= 3)
+    tgt = targets[src][0]
+    _land(page, src).click(); page.wait_for_timeout(200)
+    _land(page, tgt).dblclick(); page.wait_for_timeout(300)
     assert _title(page) == f"{terrs[src]['name']} attacks {terrs[tgt]['name']}"
-    assert "2 armies are" in page.locator(".g-stop").inner_text(), page.locator(".g-stop").inner_text()
 
 
 def test_attack_target_owner_change_clears_the_pair(web):

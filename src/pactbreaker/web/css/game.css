@@ -725,3 +725,10 @@
   font-weight: 700;
   color: var(--warn);
 }
+
+.g-move-in {
+  width: auto;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 0.85rem;
+}
