@@ -1163,7 +1163,7 @@ export function createChat(container, options) {
     return data;
   }
   function seatSignature() {
-    return JSON.stringify(seatSources().map((s) => [seatInt(s && s.seat), s && s.name, s && s.alive !== false]));
+    return JSON.stringify([currentBoard?.phase === "over", seatSources().map((s) => [seatInt(s && s.seat), s && s.name, s && s.alive !== false])]);
   }
   function renderComposer() {
     if (destroyed) return;
@@ -1183,7 +1183,7 @@ export function createChat(container, options) {
     } else if (canWrite()) {
       composerEl.appendChild(buildMessageForm());
     } else {
-      composerEl.appendChild(el("p", { class: "c-status" }, "Not your turn. You can write when it is your turn."));
+      composerEl.appendChild(el("p", { class: "c-status" }, currentBoard?.phase === "over" ? "The game is over." : "Not your turn. You can write when it is your turn."));
     }
     for (const [id, value] of Object.entries(saved)) {
       if (!id) continue; // a field without a name cannot be found again

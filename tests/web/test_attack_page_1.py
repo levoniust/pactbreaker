@@ -331,8 +331,8 @@ def test_secret_pact_is_not_leaked_to_a_third_seat(web):
 
 def test_fog_hides_army_counts_of_other_seats(web):
     settings = {
-        "players": 3,
-        "territories": 48,  # on a small map one player can by chance touch, and so see, everything
+        "players": 5,  # with few players one of them can by chance touch, and so see, everything
+        "territories": 48,
         "regions": 8,
         "fog": True,
         "round_limit": 4,
@@ -341,6 +341,8 @@ def test_fog_hides_army_counts_of_other_seats(web):
         {"kind": "person", "name": "Mine"},
         {"kind": "person", "name": "Alpha"},
         {"kind": "person", "name": "Zeta"},
+        {"kind": "person", "name": "Eta"},
+        {"kind": "person", "name": "Theta"},
     ], settings=settings)
     _drive_to_seat(web, game, 0)
     page = open_game(web, game, seat=0)

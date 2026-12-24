@@ -1,0 +1,187 @@
+"""The battle view: big dice under the map, the result only after the last roll, and a map that stands still."""
+from __future__ import annotations
+
+import pytest
+
+from tests.web.test_game import gweb, open_game, assert_clean, quick_settings  # noqa: F401
+from tests.web.test_map_choices import to_attack, view_of
+
+WATCH = """() => {
+  window.seen = [];
+  const look = () => {
+    const fight = document.querySelector('.b-fight');
+    if (fight) window.seen.push({
+      dice: fight.querySelectorAll('.b-die').length,
+      owner: document.querySelector(`.pb-land[data-id="${window.target}"]`)?.getAttribute('aria-label'),
+      line: fight.querySelector('.b-line').textContent,
+      counts: [...fight.querySelectorAll('.b-count')].map((node) => node.textContent),
+    });
+    window.watching = requestAnimationFrame(look);
+  };
+  look();
+}"""
+
+
+def set_dice(page, how):
+    """The helper that opens a game switches the dice off; here they are the point."""
+    page.evaluate("""(how) => { const pick = [...document.querySelectorAll('select')].find((s) => s.getAttribute('aria-label') === 'Dice display');
+      pick.value = how; pick.dispatchEvent(new Event('change')); }""", how)
+
+
+def ready_to_attack(gweb, viewport=None):
+    """A page with the best attack chosen: many armies against few."""
+    for _ in range(12):
+        game = gweb.new_game(["person", "bot"], settings=quick_settings())
+        page = open_game(gweb, game)
+        if viewport:
+            page.set_viewport_size(viewport)
+        page._web = gweb
+        set_dice(page, "show")
+        if to_attack(page):
+            view = view_of(gweb, game)
+            lands = view["territories"]
+            pairs = [(lands[a]["armies"] - lands[b]["armies"], a, b) for edge in view["world"]["edges"]
+                     for a, b in (edge, edge[::-1])
+                     if lands[a]["owner"] == 0 and lands[b]["owner"] == 1 and lands[a]["armies"] > 3 and lands[b]["armies"] > 0]
+            if pairs:
+                _, source, target = max(pairs)
+                for land in (source, target):
+                    page.locator(f'.pb-land[data-id="{land}"]').focus()
+                    page.keyboard.press("Enter")
+                    page.wait_for_timeout(150)
+                button = page.get_by_role("button", name="Attack", exact=True)
+                if button.count() and button.is_enabled():
+                    page.evaluate("target => { window.target = target; }", target)
+                    return page, game, source, target
+        page.close()
+    raise AssertionError("no game with an attack to try")
+
+
+def test_the_result_comes_after_the_dice(gweb):
+    page, game, _, target = ready_to_attack(gweb)
+    before = page.locator(f'.pb-land[data-id="{target}"]').get_attribute("aria-label")
+    page.evaluate(WATCH)
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.locator(".b-fight").wait_for(timeout=4000)
+    page.locator(".b-fight").wait_for(state="detached", timeout=12000)
+    seen = page.evaluate("() => { cancelAnimationFrame(window.watching); return window.seen; }")
+    assert seen[0]["owner"] == before and not seen[0]["line"]
+    assert max(look["dice"] for look in seen) >= 2
+    assert "holds." in seen[-1]["line"] or "You took" in seen[-1]["line"]
+    # as long as there is no result, the land on the map is still the enemy's, with what is left of the armies
+    owner = [land["owner"] for land in view_of(gweb, game)["territories"]][target]
+    if owner == 0:
+        assert all("Person 1" not in (look["owner"] or "") for look in seen if not look["line"] and look["counts"][1] != "0")
+    # the same sentence stays in the panel, and the panel can be used again
+    assert seen[-1]["line"] in page.locator(".g-turn").inner_text()
+    assert page.get_by_role("button", name="End turn").is_enabled()
+    assert_clean(gweb)
+
+
+def test_skip_ends_the_show_at_once_and_loses_nothing(gweb):
+    page, game, source, target = ready_to_attack(gweb)
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.get_by_role("button", name="Skip").click(timeout=4000)
+    page.locator(".b-fight").wait_for(state="detached", timeout=1500)
+    page.wait_for_timeout(300)
+    lands = view_of(gweb, game)["territories"]
+    for land in (source, target):
+        shown = page.locator(f'.pb-land[data-id="{land}"]').get_attribute("data-armies")
+        assert shown == str(lands[land]["armies"])
+    assert_clean(gweb)
+
+
+def test_without_dice_there_is_no_show(gweb):
+    page, *_ = ready_to_attack(gweb)
+    set_dice(page, "off")
+    page.evaluate(WATCH)
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.wait_for_timeout(900)
+    assert page.evaluate("window.seen.length") == 0
+    assert_clean(gweb)
+
+
+@pytest.mark.parametrize("viewport", [{"width": 1280, "height": 800}, {"width": 1024, "height": 700}])
+def test_the_map_stands_still(gweb, viewport):
+    page, *_ = ready_to_attack(gweb, viewport)
+    boxes = {str(page.locator(".g-map").bounding_box())}
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.locator(".b-fight").wait_for(timeout=4000)
+    for _ in range(12):
+        page.wait_for_timeout(250)
+        boxes.add(str(page.locator(".g-map").bounding_box()))
+    assert len(boxes) == 1, boxes
+    assert_clean(gweb)
+
+
+def test_an_attack_against_me_is_shown_too(gweb):
+    for _ in range(8):
+        page = open_game(gweb, gweb.new_game(["person", "greedy", "greedy"], settings=quick_settings()), pace="fast")
+        page._web = gweb
+        set_dice(page, "show")
+        page.evaluate(WATCH)
+        if to_attack(page):
+            page.get_by_role("button", name="End turn").click()
+            page.wait_for_timeout(5000)
+        seen = [look["line"] for look in page.evaluate("window.seen")]
+        lines = {line for line in seen if line}
+        if lines:
+            assert all("from you." in line or "holds against" in line for line in lines), lines
+            page.locator(".b-fight").wait_for(state="detached", timeout=15000)
+            assert_clean(gweb)
+            return
+        page.close()
+    raise AssertionError("nobody attacked in eight games")
+
+
+def test_turns_of_fast_bots_are_told_and_can_be_skipped(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "greedy", "greedy", "greedy"], settings=quick_settings()))
+    page._web = gweb
+    assert to_attack(page)
+    page.evaluate("""() => { const pick = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'instant'));
+      pick.value = 'slow'; pick.dispatchEvent(new Event('change')); }""")
+    page.get_by_role("button", name="End turn").click()
+    page.locator(".g-turn-title", has_text="turn").wait_for(timeout=4000)  # not mine again at once: the others are shown
+    page.get_by_role("button", name="Skip to now").click(timeout=8000)
+    page.locator(".g-turn-title", has_text="New armies").wait_for(timeout=4000)
+    assert_clean(gweb)
+
+
+def test_the_end_tells_how_i_did(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "greedy"], settings={**quick_settings(), "win_mode": "round_limit", "round_limit": 1}))
+    page._web = gweb
+    assert to_attack(page)
+    page.get_by_role("button", name="End turn").click()
+    page.locator(".g-verdict").wait_for(timeout=10000)
+    text = page.locator(".g-turn").inner_text()
+    assert "You win!" in text or "You came second of 2." in text, text
+    assert "You took 0 lands and lost" in text
+    assert page.get_by_role("link", name="Play again").is_visible()
+    assert "You can write when" not in page.locator(".c-status").all_inner_texts().__str__()
+    assert_clean(gweb)
+
+
+def test_the_view_by_itself(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    out = page.evaluate("""async () => {
+      const { openBattle, rollMs } = await import('/js/battle.js');
+      const host = document.createElement('div'); document.body.append(host);
+      const side = (land, seat, armies) => ({ land, name: '<b>x</b>', mark: '', seat, armies });
+      const fight = openBattle(host, { attacker: side('A', 0, 5), defender: side('B', 1, null) });
+      await fight.roll({ attack: [2, 6, 3], defend: [6, 2], attack_loss: 1, defend_loss: 1 }, 10);
+      const marks = [...host.querySelectorAll('.b-die')].map((die) => [die.dataset.value, die.className]);
+      const counts = [...host.querySelectorAll('.b-count')].map((node) => node.textContent);
+      await fight.roll({ attack: null, defend: [9, 'x'], attack_loss: null }, 10);
+      const left = host.querySelectorAll('.b-die').length;
+      const lost = fight.lost();
+      const waiting = fight.roll({ attack: [1], defend: [1] }, 60000);
+      fight.close(); await waiting;
+      return { marks, counts, left, lost, html: host.innerHTML, bold: document.querySelectorAll('.b-fight b').length,
+        ms: [rollMs(1), rollMs(8), rollMs(1000), rollMs(3, 'fast'), rollMs(0)] };
+    }""")
+    assert [m[0] for m in out["marks"]] == ["6", "3", "2", "6", "2"]
+    # six against six goes to the defender, three beats two, the third die has nobody to meet
+    assert ["is-lost" in m[1] for m in out["marks"]] == [True, False, False, False, True]
+    assert out["counts"] == ["4", "?"] and out["left"] == 0 and out["lost"] == [1, 1]
+    assert out["html"] == "" and out["bold"] == 0
+    assert out["ms"] == [900, 450, 150, 130, 900]

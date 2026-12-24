@@ -211,8 +211,13 @@
   pointer-events: none;
 }
 .pb-land.pb-dimmed {
-  opacity: 0.72;
-  filter: brightness(0.85) saturate(0.7);
+  filter: saturate(0.8);
+}
+.pb-land.pb-dimmed .pb-land-shape {
+  opacity: 0.55; /* the land steps back, its number stays readable */
+}
+.pb-land.pb-dimmed text {
+  opacity: 0.88;
 }
 .pb-land.pb-pickable {
   filter: brightness(1.15);
@@ -470,5 +475,5 @@
 .pb-map-svg.pb-has-badges .pb-region-label { opacity: 0.2; }
 @media (max-width: 640px) {
   .pb-map-svg:has(.pb-pickable) .pb-region-label { display: none; }
-  .pb-has-badges .pb-dimmed .pb-land-name { visibility: hidden; } /* room for the lands that matter now */
+  .pb-has-badges .pb-land-name { visibility: hidden; } /* room for numbers and chances; the panel below names both lands */
 }

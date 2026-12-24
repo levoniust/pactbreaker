@@ -31,8 +31,9 @@
 
 .s-hero-world text,
 .s-hero-world .pb-gridlines,
-.s-hero-world .pb-sea {
-  display: none;
+.s-hero-world .pb-sea,
+.s-hero-world .pb-map-legend {
+  display: none !important; /* the map sets the display of its names itself */
 }
 
 @keyframes s-turn {
@@ -804,4 +805,18 @@ body.has-cloud-box .s-new {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.75rem;
+}
+
+.s-seat-remove {
+  min-width: 40px;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+@media (max-width: 640px) {
+  /* mark, who, name and × on the first line; what belongs to an AI or a bot on the second */
+  .s-seat-row > .s-seat-remove { order: 1; }
+  .s-seat-row > .s-seat-remove ~ *,
+  .s-seat-row > .s-seat-second { order: 2; }
+  .s-seat-row > .s-seat-second { flex: 1 1 auto; }
 }

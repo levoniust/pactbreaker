@@ -1062,19 +1062,21 @@ function newGameScreen(container) {
       });
       for (const [bot, how] of Object.entries(BOT_WAYS)) botSelect.appendChild(el("option", { value: bot }, how));
       botSelect.value = seat.bot;
+      botSelect.classList.add("s-seat-second");
       row.appendChild(botSelect);
     }
 
     if (state.seats.length > 2) {
       row.appendChild(el("button", {
         type: "button",
-        class: "quiet small",
+        class: "quiet small s-seat-remove",
+        title: "Remove this seat",
         "aria-label": `Seat ${index + 1}: remove`,
         onclick: () => {
           state.seats.splice(index, 1);
           syncPlayers(state.seats.length);
         },
-      }, "Remove"));
+      }, "×"));
     }
 
     if (seat.kind === "llm" && seat.more) {

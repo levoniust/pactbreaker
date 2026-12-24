@@ -597,8 +597,8 @@ export function createMap(container, worldInput, themeInput) {
   function fontSizes() {
     const eff = Math.max(0.05, (screenScale() || 1) * view.k);
     return {
-      army: clamp(12 / eff, 20, 64),
-      name: clamp(10 / eff, 13, 48),
+      army: clamp(17 / eff, 24, 64), // the number is what counts: easy to read at a glance
+      name: clamp(11 / eff, 13, 48),
       owner: clamp(10 / eff, 12, 48),
       reserved: clamp(10 / eff, 11, 40),
       region: clamp(10 / eff, 16, 48),
@@ -1294,7 +1294,7 @@ export function createMap(container, worldInput, themeInput) {
     }
   }
 
-  function drawAttackStep(entry) {
+  function drawAttackStep(entry, dice) {
     const from = territoryById.get(entry.from);
     const to = territoryById.get(entry.to);
     if (!from || !to) return;
@@ -1309,6 +1309,7 @@ export function createMap(container, worldInput, themeInput) {
     beam.setAttribute("d", "M " + from.x + " " + from.y + " Q " + (mx + (-dy / length) * 22) + " " + (my + (dx / length) * 22) + " " + to.x + " " + to.y);
     beam.setAttribute("stroke", attackerColour);
     effectsLayer.appendChild(beam);
+    if (!dice) return () => beam.remove();
     const trayY = my - 115 < vb.y + 56 ? my + 100 : my - 115;
     const tray = svgEl("g", { class: "pb-dice-tray", transform: "translate(" + mx + " " + trayY + ")" });
     tray.setAttribute("aria-label", "Attack rolls: " + (entry.attack.join(", ") || "none") + " against " + (entry.defend.join(", ") || "none"));
@@ -1410,7 +1411,8 @@ export function createMap(container, worldInput, themeInput) {
     };
   }
 
-  function showAttack(rollsInput) {
+  /** `dice: false` draws only the line between the lands: the dice are shown somewhere else. */
+  function showAttack(rollsInput, { dice = true } = {}) {
     if (destroyed || reducedMotion()) return Promise.resolve();
     const entries = normalizeAttack(rollsInput).slice(0, 4);
     if (!entries.length) return Promise.resolve();
@@ -1430,7 +1432,7 @@ export function createMap(container, worldInput, themeInput) {
           resolve();
           return;
         }
-        const cleanup = drawAttackStep(entries[index]);
+        const cleanup = drawAttackStep(entries[index], dice);
         index += 1;
         later(560, () => {
           cleanup?.();

@@ -290,15 +290,15 @@
 .g-turn {
   padding: 6px 12px;
   flex-shrink: 0;
-  max-height: 150px;
-  overflow: hidden;
+  height: 150px; /* always the same: otherwise the map above changes its size, and buttons move away from the pointer */
+  overflow: hidden auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
-.g-turn--over,
-.g-turn--waited {
+.g-turn--over {
+  height: auto;
   max-height: none;
   overflow: visible;
 }
@@ -519,6 +519,7 @@
   }
 
   .g-turn {
+    height: auto;
     max-height: none;
     overflow: visible;
   }
@@ -598,7 +599,8 @@
   }
 
   .g-turn-actions .btn {
-    flex: 1 1 auto;
+    flex: 1 1 calc(50% - 6px); /* two in a row, all the same size */
+    padding-inline: 6px;
   }
 
   .g-turn-actions .g-main-btn {
@@ -706,3 +708,20 @@
 .g-slow { margin: 4px 0 0; color: var(--dim); font-size: 0.85rem; }
 .g-tab[aria-selected="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
 .g-tab[aria-selected="false"] { color: var(--dim); }
+
+.g-verdict {
+  margin: 0;
+  font-size: clamp(1.5rem, 4vw, 2.2rem);
+  font-weight: 800;
+  line-height: 1.2;
+  text-shadow: 0 0 18px color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.g-my-game { margin: 0; }
+
+.g-player-idle {
+  margin-left: auto;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--warn);
+}

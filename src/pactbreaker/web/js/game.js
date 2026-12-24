@@ -1,3 +1,4 @@
+import { openBattle, rollMs } from "./battle.js";
 import { el, svg, clear, toast, dialog, confirmDialog, loadCss, store } from "./ui.js";
 import { api, live, tokens, ApiError } from "./api.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
@@ -8,6 +9,7 @@ import { placeAdvice, attackAdvice, percentOf } from "./advice.js";
 import { mountInterviews } from "./interview.js";
 import { closedBorders } from "./mountains.js";
 
+const TELL_AT_MOST = 600; // events; after a longer absence the page shows the board as it is now
 const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
 const PACE_MS = { slow: 900, normal: 450, fast: 120, instant: 0 };
 const QUIET = new Set(["turn_ended", "round_ended", "attack_started", "attack_ended", "armies_left", "pact_conflict", "dice_revealed"]);
@@ -151,6 +153,8 @@ export function show(container, params) {
   let timer = null;
   let busy = false;
   let draining = false;
+  let fight = null; // the battle view, while it has the panel under the map
+  let holdLive = false; // the live line must not tell the end of a fight before its dice have fallen
   let queue = [];
   let chatNo = 0;
   let shownTurn = "";
@@ -905,8 +909,11 @@ export function show(container, params) {
         el("span", { class: "g-player-armies" }, armiesText),
         el("span", { class: "g-player-pacts" }, `pacts: ${info.kept} kept, ${info.broken} broken`),
       ];
-      if (info.alive && info.idle > 0) {
-        facts.push(el("span", { class: "g-player-idle" }, `idle ${info.idle}${isInt(info.nextLoss) ? `, Black Death ${info.nextLoss} next` : ""}`));
+      if (info.alive && info.idle > 0 && phaseNow() !== "over") {
+        const turns = `${info.idle} ${info.idle === 1 ? "turn" : "turns"} without a real attack`;
+        head.push(el("span", { class: "g-player-idle", // in the first line: a line of its own would push the map down
+          title: `${turns}.${isInt(info.nextLoss) ? ` The Black Death takes ${info.nextLoss} next.` : ""}` },
+        isInt(info.nextLoss) ? `Black Death: −${info.nextLoss}` : "idle"));
       }
       if (!info.alive) {
         facts.push(el("span", { class: "g-player-out" }, "knocked out"));
@@ -973,7 +980,7 @@ export function show(container, params) {
     return JSON.stringify([view?.phase, view?.turn, view?.winner, turnSeatNow(), phaseNow(), allowed(), waitingForMe(), due(),
       board?.owner, board?.armies, view?.pacts?.length, isHost(), view?.players?.map((player) => player.alive),
       [...placing], placeSelected, placeHistory, attackFrom, attackTo, stopWhen, moveFrom, moveTo, moveArmies,
-      adviceText, adviceBusy, pickReason, waitedLines().map((entry) => entry.text), recentLines.map((entry) => entry.text), view?.order]);
+      adviceText, adviceBusy, pickReason, queue.length > 3, waitedLines().map((entry) => entry.text), recentLines.map((entry) => entry.text), view?.order]);
   }
 
   function turnShell(panel, title, sentence, actions, details) {
@@ -1014,6 +1021,7 @@ export function show(container, params) {
     chatWrap.classList.toggle("g-chat-attention", urgent);
     updateTitle();
     // a button must not vanish under the pointer when nothing has changed
+    if (fight) return; // drawn again when the dice are done
     const signature = turnSignature();
     if (signature === shownTurn && turnEl.firstChild) return;
     shownTurn = signature;
@@ -1057,7 +1065,7 @@ export function show(container, params) {
       turnShell(turnEl,
         isHost() ? "Watching" : "Not your turn",
         info ? `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}.` : "Waiting...",
-        []);
+        [...(queue.length > 3 ? [el("button", { type: "button", class: "btn small", onclick: () => { flushQueue(); renderTurn(); } }, "Skip to now")] : [])]);
       if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
         turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
       }
@@ -1391,8 +1399,10 @@ export function show(container, params) {
     const ranking = Array.isArray(overEvent?.data?.ranking) ? overEvent.data.ranking : [];
     panel.append(
       el("h2", { class: "g-turn-title" }, "Game over"),
-      el("p", {}, isInt(winner) ? `${seatInfo(winner).name} wins.` : "The game is over."),
+      el("p", { class: `g-verdict${isInt(winner) ? ` g-seat-${winner}` : ""}` }, verdict(winner, ranking)),
     );
+    const mine = myGameInNumbers();
+    if (mine) panel.append(el("p", { class: "g-my-game" }, mine));
     if (ranking.length) {
       panel.append(el("ol", { class: "g-ranking" },
         ...ranking.map((seat) => el("li", { class: `g-seat-${seat}` }, `${seatInfo(seat).mark} ${seatInfo(seat).name}`,
@@ -1407,9 +1417,42 @@ export function show(container, params) {
     panel.appendChild(interviewHolder);
     interviewHandle = mountInterviews(interviewHolder, id, view?.seats || []);
     panel.append(el("div", { class: "row" },
-      el("a", { class: "btn primary", href: `#/replay/${id}` }, "Watch again"),
-      el("a", { class: "btn", href: "#/scores" }, "Scores"),
-      el("a", { class: "btn", href: "#/new" }, "Play again")));
+      el("a", { class: "btn primary", href: "#/new" }, "Play again"),
+      el("a", { class: "btn", href: `#/replay/${id}` }, "Watch again"),
+      el("a", { class: "btn", href: "#/scores" }, "Scores")));
+  }
+
+  function verdict(winner, ranking) {
+    const seat = mySeat();
+    if (!isInt(winner)) return "Nobody wins.";
+    if (winner === seat) return "You win!";
+    const place = ranking.indexOf(seat);
+    return `${seatInfo(winner).name} wins.${seat !== null && place > 0 ? ` You came ${["first", "second", "third", "fourth", "fifth", "sixth"][place]} of ${ranking.length}.` : ""}`;
+  }
+
+  /** What I did in this game, in one line; null for somebody who only watched. */
+  function myGameInNumbers() {
+    const seat = mySeat();
+    if (seat === null) return null;
+    let taken = 0;
+    let lost = 0;
+    let won = 0;
+    let pairs = 0;
+    let defender = null;
+    for (const entry of view?.events || []) {
+      const data = entry?.data || {};
+      if (entry?.type === "attack_started") defender = data.defender;
+      if (entry?.type === "conquered") {
+        if (entry.seat === seat) taken += 1;
+        else if (data.previous_owner === seat) lost += 1;
+      }
+      if (entry?.type === "roll" && (entry.seat === seat || defender === seat) && isInt(data.attack_loss) && isInt(data.defend_loss)) {
+        pairs += data.attack_loss + data.defend_loss;
+        won += entry.seat === seat ? data.defend_loss : data.attack_loss;
+      }
+    }
+    const lands = (count) => `${count} ${count === 1 ? "land" : "lands"}`;
+    return `You took ${lands(taken)} and lost ${lands(lost)}.${pairs ? ` Your dice won ${won} of ${pairs} duels.` : ""}`;
   }
 
   async function sendAction(action) {
@@ -1418,14 +1461,16 @@ export function show(container, params) {
     turnEl.inert = true; // no second click while the server works on the first
     const slowNote = el("p", { class: "g-slow", role: "status" }, "Still working: the server is slow to answer.");
     const slowTimer = setTimeout(() => turnEl.append(slowNote), 600);
+    holdLive = action.type === "attack" && diceValue !== "off";
+    let outcome = null;
     try {
       const result = await api.act(id, action, currentNumber());
       const returned = Array.isArray(result?.events) ? result.events : [];
-      const rolls = returned.filter((entry) => entry?.type === "roll" && (Array.isArray(entry.data?.attack) || Array.isArray(entry.data?.defend)));
-      for (const entry of returned) applyEvent(entry, true);
-      if (rolls.length && diceValue === "show") {
-        try { await map?.showAttack(rolls.slice(0, 4)); } catch { /* dice are decoration */ }
-      }
+      clearTimeout(slowTimer);
+      slowNote.remove();
+      if (holdLive && returned.some((entry) => entry?.type === "roll")) outcome = await playFight(returned);
+      for (const entry of returned) applyEvent(entry, true); // what the fight has shown is known already
+      if (destroyed) return;
       if (action.type === "place") {
         placing.clear();
         placeHistory = [];
@@ -1437,7 +1482,7 @@ export function show(container, params) {
           ? conquered.data.to : null;
         attackFrom = won;
         attackTo = null;
-        adviceText = null; // the advice was about the fight that is over
+        adviceText = outcome; // the advice before was about the fight that is over
         stopWhen = 1;
         oddsShown = null;
       }
@@ -1457,12 +1502,123 @@ export function show(container, params) {
       clearTimeout(slowTimer);
       slowNote.remove();
       busy = false;
+      holdLive = false;
       turnEl.inert = false;
+      if (!destroyed && queue.length) void processQueue();
     }
+  }
+
+  function fightSide(territoryId, seat) {
+    const info = isInt(seat) ? seatInfo(seat) : { name: "nobody", mark: "" };
+    return {
+      land: landName(territoryId), name: seat === mySeat() ? "you" : info.name, mark: info.mark, seat,
+      armies: armiesKnown(territoryId) ? armiesOf(territoryId) : null,
+    };
+  }
+
+  function openFight(from, to, attacker, defender) {
+    closeFight();
+    turnEl.classList.add("g-turn--fight");
+    fight = openBattle(turnEl, {
+      attacker: fightSide(from, attacker), defender: fightSide(to, defender), onSkip: () => {},
+    });
+    try { map?.select({ from, to, choices: new Set(), hint: null }); } catch { /* map may not be ready */ }
+    return fight;
+  }
+
+  /** With `only`: nothing happens when another fight has taken the panel meanwhile. */
+  function closeFight(only = fight) {
+    if (!fight || only !== fight) return;
+    fight.close();
+    fight = null;
+    turnEl.classList.remove("g-turn--fight");
+    shownTurn = ""; // the panel has to be drawn again, whatever it showed before
+  }
+
+  async function showRoll(shown, entry, ms) {
+    soundPlay("dice");
+    try { map?.showAttack([entry], { dice: false }); } catch { /* decoration */ }
+    await shown.roll(entry.data || {}, ms);
+    if (!destroyed) applyEvent(entry, true, true); // now the map may tell what the dice did; the sound is out already
+  }
+
+  /** My own attack, roll by roll. Returns one sentence about how it ended. */
+  async function playFight(entries) {
+    const rolls = entries.filter((entry) => entry?.type === "roll");
+    const { from, to } = rolls[0].data;
+    const enemy = ownerOf(to);
+    const shown = openFight(from, to, mySeat(), enemy);
+    turnEl.inert = false; // for Skip; nothing else can be clicked now
+    if (document.activeElement === document.body) turnEl.querySelector(".b-skip")?.focus({ preventScroll: true });
+    try {
+      for (const entry of entries) {
+        if (destroyed) return null;
+        if (entry?.type === "roll") await showRoll(shown, entry, rollMs(rolls.length, diceValue));
+        else applyEvent(entry, true);
+      }
+      const taken = entries.some((entry) => entry?.type === "conquered");
+      const [mine, theirs] = shown.lost();
+      const text = `${taken ? `You took ${landName(to)}.` : `${landName(to)} holds.`} You lost ${mine || "nothing"}, they lost ${theirs || "nothing"}.`;
+      await shown.finish(text, taken, diceValue === "fast" ? 350 : 900);
+      return text;
+    } finally {
+      closeFight(shown);
+    }
+  }
+
+  /** Somebody attacks me: the same view, as the news comes in. True when the entry has been shown here. */
+  async function showFightAgainstMe(entry) {
+    const data = entry.data || {};
+    if (entry.type === "attack_started" && isInt(mySeat()) && data.defender === mySeat() && diceValue !== "off"
+        && !quietCatchUp && !fight && !turnEl.hidden && !onlyWaiting()) {
+      openFight(data.from, data.to, entry.seat, mySeat());
+      applyEvent(entry, true);
+      return true;
+    }
+    const shown = fight;
+    if (!shown) return false;
+    if (entry.type === "roll") {
+      const left = queue.findIndex((other) => other.type === "attack_ended");
+      const more = queue.filter((other) => other.type === "attack_started" && other.data?.defender === mySeat()).length;
+      await showRoll(shown, entry, rollMs((left < 0 ? 4 : left + 1) * (1 + more), diceValue)); // many fights: each one shorter
+      return true;
+    }
+    if (entry.type === "conquered") {
+      applyEvent(entry, true);
+      return true;
+    }
+    if (entry.type === "attack_ended") {
+      applyEvent(entry, true);
+      const who = seatInfo(entry.seat).name;
+      const [theirs, mine] = shown.lost();
+      await shown.finish(`${data.captured ? `${who} took ${landName(data.to)} from you.` : `${landName(data.to)} holds against ${who}!`} `
+        + `You lost ${mine || "nothing"}, they lost ${theirs || "nothing"}.`, !data.captured, 1100);
+    }
+    closeFight(shown);
+    renderTurn();
+    return entry.type === "attack_ended";
+  }
+
+  /**
+   * Bots move at once: the new view often holds whole turns nobody has seen. They are told first, at the chosen
+   * pace, like news from the live line; until then this page has nothing to do for me. True when there is something.
+   */
+  function tellMissed(fresh) {
+    if (!board || !view || paceValue === "instant" || quietCatchUp || !isInt(board.lastNo)) return false;
+    const waiting = new Set(queue.map((entry) => entry.no));
+    const missed = (fresh?.events || []).filter((entry) => isInt(entry?.no) && entry.no > board.lastNo);
+    if (missed.length > TELL_AT_MOST || !missed.some((entry) => isInt(entry.seat) && entry.seat !== mySeat() && !QUIET.has(entry.type))) return false;
+    queue = [...queue, ...missed.filter((entry) => !waiting.has(entry.no))].sort((a, b) => a.no - b.no);
+    view = { ...view, you: { ...(view.you || {}), allowed: [], waiting: [] } };
+    renderTurn();
+    void processQueue();
+    refreshSoon();
+    return true;
   }
 
   async function reloadView(options = {}) {
     if (destroyed || accessEnded) return null;
+    if (!holdLive && !draining) closeFight(); // the rest of that fight is in the view that comes now
     let fresh;
     viewAsked += 1;
     const asked = viewAsked;
@@ -1474,6 +1630,7 @@ export function show(container, params) {
     }
     if (destroyed) return null;
     if (asked < viewShown) return view; // a newer answer is on the page already: an older one must not undo it
+    if (tellMissed(fresh)) return view; // asked again when it has been told
     viewShown = asked;
     if (options.keepDraft) {
       const seat = fresh?.you?.seat;
@@ -1665,6 +1822,8 @@ export function show(container, params) {
   }
 
   function flushQueue() {
+    if (holdLive) return; // comes right after my own fight
+    closeFight();
     if (!queue.length) return;
     const pending = queue;
     queue = [];
@@ -1673,7 +1832,7 @@ export function show(container, params) {
   }
 
   async function processQueue() {
-    if (draining) return;
+    if (draining || holdLive) return;
     draining = true;
     try {
       while (queue.length && !destroyed) {
@@ -1682,7 +1841,10 @@ export function show(container, params) {
           break;
         }
         const burst = queue.length > 6; // more than six wait: only the important ones sound
+        if (holdLive) break; // my own fight has the panel; the rest is told after it
         const entry = queue.shift();
+        if (isInt(entry.no) && isInt(board?.lastNo) && entry.no <= board.lastNo) continue; // a fresh view knew it before us
+        if (await showFightAgainstMe(entry)) continue;
         applyEvent(entry, false, burst);
         // only what can be seen takes time; a long queue goes faster instead of being skipped
         const share = QUIET.has(entry.type) ? 0 : entry.type === "roll" ? 0.6 : 1;
@@ -1698,7 +1860,7 @@ export function show(container, params) {
   function enqueue(entry) {
     if (destroyed || !entry) return;
     if (isInt(entry.no) && isInt(board?.lastNo) && entry.no <= board.lastNo) return;
-    if (!queue.length && !draining && (paceValue === "instant" || (isMyTurn() && entry.seat === mySeat()))) {
+    if (!holdLive && !queue.length && !draining && (paceValue === "instant" || (isMyTurn() && entry.seat === mySeat()))) {
       applyEvent(entry);
       return;
     }

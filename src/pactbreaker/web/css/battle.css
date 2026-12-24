@@ -1,0 +1,132 @@
+/* the battle view in the panel under the map */
+.b-fight {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: 100%;
+  justify-content: center;
+}
+
+.b-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 18px;
+}
+
+.b-side {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+  color: var(--b-seat, var(--text));
+}
+
+.b-side--attack { text-align: right; }
+.b-side[data-seat="0"], .b-dice[data-seat="0"] { --b-seat: var(--seat0); }
+.b-side[data-seat="1"], .b-dice[data-seat="1"] { --b-seat: var(--seat1); }
+.b-side[data-seat="2"], .b-dice[data-seat="2"] { --b-seat: var(--seat2); }
+.b-side[data-seat="3"], .b-dice[data-seat="3"] { --b-seat: var(--seat3); }
+.b-side[data-seat="4"], .b-dice[data-seat="4"] { --b-seat: var(--seat4); }
+.b-side[data-seat="5"], .b-dice[data-seat="5"] { --b-seat: var(--seat5); }
+
+.b-land {
+  font-weight: 700;
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.b-who {
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.b-armies {
+  font-size: 1.7rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.b-lost {
+  margin: 0 8px;
+  font-size: 1rem;
+  color: var(--danger);
+}
+
+.b-side--attack .b-armies { display: flex; flex-direction: row-reverse; align-items: baseline; }
+.b-against { color: var(--dim); font-size: 0.85rem; }
+
+.b-dice {
+  display: flex;
+  gap: 8px;
+  min-width: 166px; /* three dice: the row stands still when one falls away */
+  color: var(--b-seat, var(--accent));
+}
+
+.b-dice--attack { justify-content: flex-end; }
+.b-dice--defend { min-width: 108px; }
+
+.b-die {
+  display: grid;
+  grid-template: repeat(3, 1fr) / repeat(3, 1fr);
+  width: 50px;
+  height: 50px;
+  padding: 7px;
+  border: 2px solid currentColor;
+  border-radius: 10px;
+  background: var(--panel-2);
+  box-shadow: 0 0 10px color-mix(in srgb, currentColor 40%, transparent);
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.b-pip { place-self: center; width: 8px; height: 8px; border-radius: 50%; }
+.b-pip.is-on { background: currentColor; }
+.b-die.is-lost { opacity: 0.38; transform: scale(0.88); box-shadow: none; }
+.b-die.is-won { background: color-mix(in srgb, currentColor 24%, var(--panel-2)); }
+.is-rolling .b-die { animation: b-tumble 0.24s linear infinite; }
+.is-rolling .b-die:nth-child(2) { animation-delay: -0.08s; }
+.is-rolling .b-die:nth-child(3) { animation-delay: -0.16s; }
+
+@keyframes b-tumble {
+  0%, 100% { transform: translateY(0) rotate(-7deg); }
+  50% { transform: translateY(-6px) rotate(8deg); }
+}
+
+.b-side.is-hit .b-armies { animation: b-hit 0.34s ease-out; }
+
+@keyframes b-hit {
+  0% { transform: translateX(0); color: var(--danger); }
+  25% { transform: translateX(-5px); }
+  60% { transform: translateX(4px); }
+  100% { transform: translateX(0); }
+}
+
+.b-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.b-line { margin: 0; font-weight: 700; text-align: center; }
+.is-taken .b-line { color: var(--good); }
+
+@media (max-width: 640px) {
+  .b-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+  .g-turn--fight { min-height: 236px; }
+  .b-side--attack, .b-side--defend { grid-row: 1; }
+  .b-side--defend { grid-column: 2; }
+  .b-dice--attack { grid-column: 1; }
+  .b-dice--defend { grid-column: 2; }
+  .b-dice { min-width: 0; gap: 5px; min-height: 48px; }
+  .b-die { width: 46px; height: 46px; padding: 6px; }
+  .b-against { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .b-die, .b-side.is-hit .b-armies { animation: none; transition: none; }
+}
