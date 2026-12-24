@@ -271,6 +271,8 @@ function normalizeAttack(rollsInput) {
 
 let mapCounter = 0;
 
+const TAGS = new Set(["lost", "pact"]); // words on a land; every other badge is a chance
+
 export function createMap(container, worldInput, themeInput) {
   if (!container || typeof container.setAttribute !== "function") {
     throw new TypeError("createMap needs a container element");
@@ -924,9 +926,9 @@ export function createMap(container, worldInput, themeInput) {
   }
   wholeMapButton.addEventListener("click", () => resetView());
 
-  /** Chances take the place of names; the few "lost" tags do not. */
+  /** Chances take the place of names; the few words do not. */
   function hasChances() {
-    return [...selection.badges.values()].some((text) => text !== "lost");
+    return [...selection.badges.values()].some((text) => !TAGS.has(text));
   }
 
   function refreshBadges() {
@@ -935,11 +937,11 @@ export function createMap(container, worldInput, themeInput) {
       const id = entry.territory.id;
       const state = lastState.get(id);
       const unknown = state ? !isNum(prevBoard ? prevBoard.armies[id] : undefined) : false;
-      const lost = selection.badges.get(id) === "lost";
-      const show = lost || (selection.badges.has(id) && !unknown
+      const word = selection.badges.get(id);
+      const show = TAGS.has(word) || (selection.badges.has(id) && !unknown
         && (selection.choices.has(id) || selection.to === id));
       entry.badge.style.display = show ? "" : "none";
-      entry.badge.classList.toggle("is-lost", lost);
+      for (const tag of TAGS) entry.badge.classList.toggle(`is-${tag}`, word === tag);
       if (show && entry.badgeText) entry.badgeText.textContent = selection.badges.get(id);
     }
   }

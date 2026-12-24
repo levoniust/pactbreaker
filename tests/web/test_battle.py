@@ -526,3 +526,56 @@ def test_a_suggestion_is_above_the_buttons_on_a_phone(gweb):
     box, button = advice.bounding_box(), page.locator(".g-main-btn").bounding_box()
     assert box["y"] + box["height"] <= button["y"] and button["y"] + button["height"] < 800, (box, button)
     assert_clean(gweb)
+
+
+def test_lands_under_a_ceasefire_are_marked_while_i_attack(gweb):
+    from pactbreaker import pacts
+    page, game, source, target, _ = set_board(gweb, 12)
+    set_dice(page, "off")
+    state = next(record for record in gweb.httpd.games() if record.id == game["id"]).game.state
+    pacts.sign(state, 0, 1, {"kind": "ceasefire", "rounds": 3, "secret": False, "stakes": {}, "sweeteners": {}}, [], [], lambda *a, **k: None)
+    page.reload()
+    badge = page.locator(f'.pb-badge[data-id="{target}"], .pb-land[data-id="{target}"] .pb-badge')
+    page.locator(".pb-badge.is-pact").first.wait_for(timeout=8000)
+    words = [text for text in page.locator(".pb-badge.is-pact").all_text_contents()]
+    assert set(words) == {"pact"} and badge.count() <= 1
+    press_land(page, source)
+    page.locator(".g-turn-sentence", has_text="can attack").wait_for(timeout=4000)
+    page.wait_for_timeout(400)
+    assert page.locator(".pb-badge.is-pact").count() == 2  # both lands beside it, and no chance that invites to an attack
+    press_land(page, target)
+    page.locator(".g-turn-sentence", has_text="This attack breaks your ceasefire with Bot 2.").wait_for(timeout=4000)
+    page.get_by_role("button", name="Attack", exact=True).click()
+    page.get_by_role("button", name="Not this attack").click()
+    assert view_of(gweb, game)["territories"][target]["owner"] == 1
+    assert_clean(gweb)
+
+
+def test_while_an_answer_is_awaited_the_turn_is_still_mine(gweb):
+    game = gweb.new_game(["person", "person", "bot"], settings={**quick_settings(6), "players": 3})
+    page = open_game(gweb, game)
+    page._web = gweb
+    record = next(record for record in gweb.httpd.games() if record.id == game["id"])
+    for _ in range(60):  # both people place and pass until it is the turn of seat 0
+        state = record.game.state
+        if state.phase.value == "reinforce" and state.turn.seat == 0:
+            break
+        for seat in (0, 1):
+            view = view_of(gweb, game, seat)
+            allowed = view["you"]["allowed"]
+            action = None
+            if "place" in allowed:
+                land = next(i for i, entry in enumerate(view["territories"]) if entry["owner"] == seat)
+                action = {"type": "place", "placements": [{"territory": land, "armies": view["you"]["facts"]["armies_due"]}]}
+            elif "end_turn" in allowed:
+                action = {"type": "end_turn"}
+            if action and not (state.phase.value == "reinforce" and state.turn.seat == 0):
+                gweb.request("POST", f"/api/games/{game['id']}/act", {"action": action, "number": view["number"]}, token=game["seat_tokens"][str(seat)])
+        page.wait_for_timeout(100)
+    page.locator(".g-turn-title", has_text="New armies").wait_for(timeout=8000)
+    page.get_by_role("button", name="Offer a pact", exact=True).click()
+    page.get_by_label("Offer to").select_option("1")
+    page.get_by_role("button", name="Send offer").click()
+    page.get_by_text("the game waits for the answer").wait_for(timeout=6000)
+    assert page.locator(".g-turn-title").inner_text() == "Your turn"
+    assert_clean(gweb)

@@ -620,6 +620,7 @@ export function show(container, params) {
     const build = () => {
       const badges = new Map();
       for (const to of targets) {
+        if (underTruce(to)) { badges.set(to, "pact"); continue; } // no chance that invites to it
         if (!armiesKnown(to)) continue;
         const result = badgeOddsCache.get(`${freeOf(from)}|${armiesOf(to)}|${Math.min(freeOf(from), Math.max(0, armiesOf(from) - stopWhen))}`);
         if (result && isNum(result.chance)) badges.set(to, percentOf(result.chance));
@@ -1180,9 +1181,10 @@ export function show(container, params) {
     if (!isMyTurn()) {
       const turnSeat = turnSeatNow();
       const info = isInt(turnSeat) ? seatInfo(turnSeat) : null;
+      const mine = !isHost() && isInt(turnSeat) && turnSeat === mySeat(); // mine, but there is nothing I may do right now
       turnShell(turnEl,
-        isHost() ? "Watching" : "Not your turn",
-        info ? `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}.` : "Waiting...",
+        isHost() ? "Watching" : mine ? "Your turn" : "Not your turn",
+        mine ? "One moment. If you have just written to somebody or offered a pact, the game waits for the answer." : info ? `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}.` : "Waiting...",
         [...(queue.length > 3 ? [el("button", { type: "button", class: "btn small", onclick: () => { flushQueue(); renderTurn(); } }, "Skip these moves")] : [])]);
       if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
         turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
@@ -1332,7 +1334,8 @@ export function show(container, params) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
       text = !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
         : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
-      text += ` Press Attack, or ${CLICK.toLowerCase()} the land again.`;
+      text += underTruce(attackTo) ? ` This attack breaks your ceasefire with ${seatInfo(ownerOf(attackTo)).name}.`
+        : ` Press Attack, or ${CLICK.toLowerCase()} the land again.`;
     }
     if (attackFrom !== null && attackTo !== null && !moveIn && moveInNow() === "few") {
       text += ` After a win most of your armies stay: no other enemy is next to ${landName(attackTo)}.`;
@@ -1370,12 +1373,26 @@ export function show(container, params) {
     turnShell(panel, heading, text, actions, details);
     if (attackFrom === null) appendWaited(panel); // the news steps aside while something is chosen
     if (attackFrom === null) {
-      try { map?.select({ choices: new Set(attackSources()), badges: lostTags(), hint: null }); } catch { /* map may not be ready */ }
+      try { map?.select({ choices: new Set(attackSources()), badges: attackTags(), hint: null }); } catch { /* map may not be ready */ }
     } else {
       // enemy neighbours are the targets (badges on them); own sources stay
       // pickable too, so a click can start there instead
       void refreshBadges(attackFrom);
     }
+  }
+
+  /** Is there a ceasefire between me and the owner of this land? */
+  function underTruce(land) {
+    const owner = ownerOf(land);
+    return isInt(owner) && (view?.pacts || []).some((entry) => entry.status === "active" && entry.terms?.kind === "ceasefire"
+      && ((entry.a === mySeat() && entry.b === owner) || (entry.b === mySeat() && entry.a === owner)));
+  }
+
+  /** On the map while I attack: what I have lost, and the lands beside mine that a ceasefire protects. */
+  function attackTags() {
+    const tags = lostTags();
+    for (const land of new Set(ownedLands(mySeat()).flatMap(attackTargets))) if (underTruce(land)) tags.set(land, "pact");
+    return tags;
   }
 
   /** Would this attack break one of my own pacts? */

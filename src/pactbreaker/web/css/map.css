@@ -245,6 +245,8 @@
 .pb-badge.is-lost .pb-badge-text {
   fill: var(--warn);
 }
+.pb-badge.is-pact .pb-badge-bg { stroke: var(--accent); }
+.pb-badge.is-pact .pb-badge-text { fill: var(--accent); }
 .pb-attack-arrow {
   fill: none;
   stroke: var(--text, #e8f6ff);
