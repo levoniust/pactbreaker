@@ -610,6 +610,7 @@ export function createMap(container, worldInput, themeInput) {
 
   function updateLabelLayout() {
     const sizes = fontSizes();
+    svg.style.setProperty("--pb-army-size", sizes.army + "px");
     for (const entry of landById.values()) {
       const cy = entry.territory.y;
       const armyY = cy + sizes.army * 0.35;
@@ -1309,14 +1310,18 @@ export function createMap(container, worldInput, themeInput) {
     beam.setAttribute("stroke", attackerColour);
     effectsLayer.appendChild(beam);
     if (!dice) return () => beam.remove();
-    const trayY = my - 115 < vb.y + 56 ? my + 100 : my - 115;
-    const tray = svgEl("g", { class: "pb-dice-tray", transform: "translate(" + mx + " " + trayY + ")" });
+    // readable on a small screen too, and never over the edge of what is seen
+    const eff = Math.max(0.05, (screenScale() || 1) * view.k);
+    const size = clamp(0.62 / eff, 0.4, 2.4);
+    const seen = { left: (vb.x - view.tx) / view.k, right: (vb.x + vb.width - view.tx) / view.k, top: (vb.y - view.ty) / view.k };
+    const half = 155 * size;
+    const trayX = seen.right - seen.left > 2 * half ? clamp(mx, seen.left + half, seen.right - half) : mx;
+    const above = my - 60 - 55 * size;
+    const trayY = above - 30 * size < seen.top ? my + 60 + 40 * size : above;
+    const tray = svgEl("g", { class: "pb-dice-tray", transform: "translate(" + trayX + " " + trayY + ") scale(" + size + ")" });
     tray.setAttribute("aria-label", "Attack rolls: " + (entry.attack.join(", ") || "none") + " against " + (entry.defend.join(", ") || "none"));
-    const attackLabel = svgEl("text", { class: "pb-dice-label", x: -62, y: -34 }, "Attack");
-    const defendLabel = svgEl("text", { class: "pb-dice-label", x: 62, y: -34 }, "Defend");
-    tray.append(attackLabel, defendLabel);
-    entry.attack.forEach((value, index) => drawDie(tray, -62 + (index - (entry.attack.length - 1) / 2) * 48, 0, value, attackerColour));
-    entry.defend.forEach((value, index) => drawDie(tray, 62 + (index - (entry.defend.length - 1) / 2) * 48, 0, value, defenderColour));
+    entry.attack.forEach((value, index) => drawDie(tray, -76 + (index - (entry.attack.length - 1) / 2) * 48, 0, value, attackerColour));
+    entry.defend.forEach((value, index) => drawDie(tray, 60 + (index - (entry.defend.length - 1) / 2) * 48, 0, value, defenderColour));
     diceLayer.appendChild(tray);
     return () => {
       if (beam.parentNode) beam.parentNode.removeChild(beam);

@@ -37,6 +37,9 @@ function safe(fn, fallback) {
   }
 }
 
+const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const CLICK = TOUCH ? "Tap" : "Click";
+
 function phaseLabel(phase) {
   return { placement: "placing armies", reinforce: "placing armies", attack: "attacking", move: "moving", over: "finished" }[phase] || "playing";
 }
@@ -686,7 +689,7 @@ export function show(container, params) {
       const info = seatInfo(turnSeat);
       statusLine.appendChild(el("span", { class: `g-status-who g-seat-${turnSeat}` },
         turnSeat === mySeat() ? `${info.mark} Your turn: ${{ placement: "place", reinforce: "place", attack: "attack", move: "move" }[phaseNow()] || phaseLabel(phaseNow())}`
-          : `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}`));
+          : `${info.mark} ${info.name} is ${phaseLabel(phaseNow()).replace(" armies", "")}`)); // short: it has to fit a phone
     }
     if (phaseNow() !== "over" && status?.state === "running" && isInt(turnSeat) && turnSeat !== mySeat()) {
       statusLine.appendChild(document.createTextNode(seconds >= 3 ? ` (thinking for ${seconds} seconds)` : " ..."));
@@ -1113,9 +1116,9 @@ export function show(container, params) {
     const sentence = remaining === 0
       ? "All placed. Use Place armies to carry on."
       : placeSelected !== null && isInt(placeSelected)
-        ? `${landName(placeSelected)} is chosen: each click on a land adds 1 army, or put the rest here.`
+        ? `${landName(placeSelected)} is chosen: each ${CLICK.toLowerCase()} on a land adds 1 army, or put the rest here.`
         : matchMedia("(pointer: coarse)").matches ? why + "Each tap on one of your lands adds 1 army. Press and hold adds 5."
-          : why + "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.";
+          : why + (TOUCH ? "Each tap on one of your lands adds 1 army. Press and hold adds 5." : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.");
     const details = (pickReason || adviceText) ? el("div", { class: "g-turn-details" },
       ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : [])) : null;
@@ -1203,16 +1206,16 @@ export function show(container, params) {
   function renderAttack(panel) {
     const freeFrom = attackFrom !== null ? freeOf(attackFrom) : 0;
     let heading = "Attack?";
-    let text = "Click the enemy land you want, or first one of your own. You can also stop here.";
+    let text = CLICK + " the enemy land you want, or first one of your own. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
-      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. Click a neighbour to attack, or another of your lands to start there.`;
+      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. ${CLICK} a neighbour to attack, or another of your lands to start there.`;
     }
     if (attackFrom !== null && attackTo !== null) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
       text = !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
         : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
-      text += matchMedia("(pointer: coarse)").matches ? " Tap it again to attack." : " Click it again to attack.";
+      text += ` ${CLICK} it again to attack.`;
     }
     const stopControl = el("div", { class: "g-stop", title: "The attack stops before the land drops below this many armies." },
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen <= 1,
@@ -1362,10 +1365,10 @@ export function show(container, params) {
 
   function renderMove(panel) {
     let heading = "Move armies once, or end your turn";
-    let text = "Click one of your lands, then another of your lands joined by your own lands.";
+    let text = CLICK + " one of your lands, then another of your lands joined by your own lands.";
     if (moveFrom !== null && moveTo === null) {
       heading = `From ${landName(moveFrom)}`;
-      text = `${freeOf(moveFrom)} ${freeOf(moveFrom) === 1 ? "army" : "armies"} can move. Click another of your lands.`;
+      text = `${freeOf(moveFrom)} ${freeOf(moveFrom) === 1 ? "army" : "armies"} can move. ${CLICK} another of your lands.`;
     }
     if (moveFrom !== null && moveTo !== null) {
       heading = `${landName(moveFrom)} to ${landName(moveTo)}`;

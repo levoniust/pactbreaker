@@ -235,3 +235,44 @@ def test_arrow_and_mountains_follow_the_zoom(gweb):
     assert layers["pb-lands"] and "scale(1)" not in layers["pb-lands"], layers
     assert layers["pb-arrows"] == layers["pb-mountains"] == layers["pb-lands"], layers
     assert_clean(gweb)
+
+
+def test_the_number_grows_when_armies_come_in_on_a_phone(gweb):
+    """It shrank: the movement had fixed sizes from when the numbers were smaller."""
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(500)
+    sizes = page.evaluate("""() => {
+      const group = document.querySelector('.pb-land');
+      const text = group.querySelector('.pb-land-army');
+      const before = parseFloat(getComputedStyle(text).fontSize);
+      group.classList.add('pb-pulse');
+      const running = text.getAnimations().find((one) => one.animationName === 'pb-pulse-text');
+      if (running) { running.pause(); running.currentTime = 1; }
+      return [before, running ? parseFloat(getComputedStyle(text).fontSize) : null];
+    }""")
+    assert sizes[1] and sizes[1] > sizes[0] * 1.2, sizes
+    assert_clean(gweb)
+
+
+def test_dice_on_the_map_are_readable_and_inside_on_a_phone(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(500)
+    found = page.evaluate("""async () => {
+      const { createMap } = await import('/js/map.js');
+      const view = await (await fetch(`/api/games/${location.hash.split('/')[2]}`, { headers: { Authorization: 'Bearer ' +
+        JSON.parse(localStorage.getItem('pactbreaker.tokens'))[location.hash.split('/')[2]].token } })).json();
+      const box = document.createElement('div'); box.style.cssText = 'width:370px;height:340px'; document.body.append(box);
+      const map = createMap(box, view.world, {}); map.update(view); const out = [];
+      for (const [a, b] of view.world.edges.slice(0, 12)) {
+        void map.showAttack([{ from: a, to: b, attack: [6, 5, 4], defend: [3, 2] }]);
+        const all = box.getBoundingClientRect(); const tray = box.querySelector('.pb-dice-tray').getBoundingClientRect();
+        const die = box.querySelector('.pb-die').getBoundingClientRect();
+        out.push([die.width, tray.left - all.left, all.right - tray.right, tray.top - all.top]);
+      }
+      return out;
+    }""")
+    assert found
+    for width, left, right, top in found:
+        assert width >= 20 and left >= -2 and right >= -2 and top >= -2, found

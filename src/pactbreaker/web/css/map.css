@@ -385,10 +385,7 @@
 
 @keyframes pb-pulse-text {
   0% {
-    font-size: 32px;
-  }
-  100% {
-    font-size: 24px;
+    font-size: calc(var(--pb-army-size, 24px) * 1.4); /* then back to the size the map gave it */
   }
 }
 
