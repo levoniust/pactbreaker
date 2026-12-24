@@ -323,10 +323,13 @@ def test_no_event_of_a_game_tells_a_hidden_number(seed, monkeypatch):
     allowed: list[list[set]] = []  # for each marked event: what each seat may see at that moment
     real = engine._fog_clear_to
 
-    def watch(kind, data, state):
-        allowed.append([set(range(len(state.armies))) if not p.alive else expected_visible(state, p.seat)
-                        for p in state.players])
-        return real(kind, data, state)
+    def watch(kind, data, state, owners):
+        everything = set(range(len(state.armies)))
+        # who has no land left is out and sees all; who held a land the plague emptied sees that loss
+        plague = kind in ("black_death", "final_plague", "armies_left")
+        allowed.append([everything if not p.alive or p.seat not in state.owner else expected_visible(state, p.seat)
+                        | {t for t, owner in enumerate(owners) if plague and owner == p.seat} for p in state.players])
+        return real(kind, data, state, owners)
 
     monkeypatch.setattr(engine, "_fog_clear_to", watch)
     game = Game.new(make("standard", fog=True, players=4, final_plague_round=6), small_map(), SecretDice(key=bytes([seed + 1]) * 32), ["A", "B", "C", "D"])

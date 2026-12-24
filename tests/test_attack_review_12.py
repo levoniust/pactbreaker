@@ -451,7 +451,7 @@ def test_the_yield_number_stays_hidden_under_fog():
     state.round = 2
     state.turn = Turn(seat=1)
     data = {"seat": 1, "armies_due": 7, "best_chance": 0.5}  # base 5 + 2 yield
-    clear = engine._fog_clear_to("turn_started", data, state)
+    clear = engine._fog_clear_to("turn_started", data, state, list(state.owner))
     event = {"type": "turn_started", "data": data, "visible_to": None, "clear_to": clear}
     assert views.events_for([event], 1)[0]["data"]["armies_due"] == 7  # the active seat
     assert views.events_for([event], 0)[0]["data"]["armies_due"] is None  # the partner, not active

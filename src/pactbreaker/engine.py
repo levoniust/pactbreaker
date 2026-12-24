@@ -59,24 +59,27 @@ _FOG_NUMBER_TYPES = frozenset({
 })
 
 
-def _fog_clear_to(type: str, data: dict, state: GameState) -> list:
-    """Who may see the army numbers of an event: one list of seats, or one per listed land where an event names several."""
-    out = [p.seat for p in state.players if not p.alive]
+def _fog_clear_to(type: str, data: dict, state: GameState, owners: list) -> list:
+    """Who may see the army numbers of an event: one list of seats, or one per listed land where an event names several.
+    `owners` is who held each land before the event: who has just lost the last one is as good as knocked out and sees
+    everything, and who has lost a land to the plague sees that loss."""
+    out = [p.seat for p in state.players if not p.alive or p.seat not in state.owner]
     if type == "turn_started":  # the active seat's own armies and chances, no land
         return sorted({state.turn.seat, *out})
     if type in ("attack_started", "roll", "conquered", "attack_ended", "moved"):
-        return fog_clear_to(state, [data["from"], data["to"]])
+        return sorted({*fog_clear_to(state, [data["from"], data["to"]]), *out})
     if type == "game_started":
         lands = range(len(state.armies))
     elif type == "placed":
         lands = [p["territory"] for p in data["placements"]]
     else:  # armies_left, black_death, final_plague
         lands = [t for t, _ in data["territories"]]
-    return [fog_clear_to(state, [t]) for t in lands]
+    return [sorted({*fog_clear_to(state, [t]), *out, *([] if owners[t] is None else [owners[t]])}) for t in lands]
 
 
 def _make_emit(state: GameState, events: list[dict]):
     fog = bool(getattr(state.settings, "fog", False))
+    owners = list(state.owner)
 
     def emit(type, data, visible_to=None):  # noqa: A002 - contract name
         event = {
@@ -89,7 +92,8 @@ def _make_emit(state: GameState, events: list[dict]):
             "data": copy.deepcopy(data),
         }
         if fog and type in _FOG_NUMBER_TYPES:
-            event["clear_to"] = _fog_clear_to(type, data, state)
+            event["clear_to"] = _fog_clear_to(type, data, state, owners if len(owners) == len(state.owner) else state.owner)
+        owners[:] = state.owner
         events.append(event)
         return event
 

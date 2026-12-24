@@ -1,6 +1,8 @@
 """The battle view: big dice under the map, the result only after the last roll, and a map that stands still."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from tests.web.test_game import gweb, open_game, assert_clean, quick_settings  # noqa: F401
@@ -150,7 +152,10 @@ def test_turns_of_fast_bots_are_told_and_can_be_skipped(gweb):
     page.get_by_role("button", name="End turn").click()
     page.locator(".g-turn-title", has_text="turn").wait_for(timeout=4000)  # not mine again at once: the others are shown
     page.get_by_role("button", name="Skip to now").click(timeout=8000)
-    page.locator(".g-turn-title", has_text="New armies").wait_for(timeout=4000)
+    try:  # mine again, unless the three have knocked me out
+        page.locator(".g-turn-title", has_text=re.compile("New armies|You were knocked out|Game over")).wait_for(timeout=8000)
+    except Exception:
+        raise AssertionError(f"after the skip the page shows: {page.locator('.g-turn').inner_text()}") from None
     assert_clean(gweb)
 
 
@@ -286,18 +291,17 @@ def test_dice_on_the_map_are_readable_and_inside_on_a_phone(gweb):
 
 
 def test_the_chat_fills_its_column_on_a_large_screen(gweb):
-    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    page = ready_to_attack(gweb)[0]
     for width, height in ((1920, 1080), (1280, 800)):
         page.set_viewport_size({"width": width, "height": height})
         page.wait_for_timeout(300)
         left = page.evaluate("""() => document.querySelector('.g-chatwrap').getBoundingClientRect().bottom
           - document.querySelector('.c-chat').getBoundingClientRect().bottom""")
         assert 0 <= left <= 16, (width, left)
-    page.get_by_role("button", name="Offer a pact").click() if page.get_by_role("button", name="Offer a pact").is_enabled() else None
-    page.wait_for_timeout(200)
+    page.get_by_role("button", name="Offer a pact").click()
     offer = page.locator(".c-offer-panel")
-    if offer.count() and offer.first.is_visible():  # nothing is put up, so no deposit can be lost
-        assert "goes to the other side" not in offer.first.inner_text()
+    offer.first.wait_for(timeout=3000)
+    assert "goes to the other side" not in offer.first.inner_text()  # nothing is put up, so no deposit can be lost
     assert_clean(gweb)
 
 
@@ -315,7 +319,7 @@ def test_a_newcomer_on_a_phone_sees_the_chance_first_and_knows_the_dice_roll_alo
 
 
 def test_the_hint_to_write_something_goes_away_while_writing(gweb):
-    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    page = ready_to_attack(gweb)[0]  # there is no talk before the set-up is over
     page.get_by_role("button", name="Send message").click()
     hint = page.locator(".c-form-error")
     assert hint.first.is_visible() and "Write something first" in hint.first.inner_text()

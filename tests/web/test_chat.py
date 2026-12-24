@@ -174,7 +174,7 @@ def test_chat_renders_public_private_and_round(site):
         event(5, "reply", {"id": 2, "from": 0, "to": 1, "text": "sounds good"}, seat=0),
     ])
     entries = page.locator(".c-list .c-entry")
-    assert entries.count() == 4
+    assert entries.count() == 3  # "talked" is about my own talk: no line
     first = entries.first.text_content()
     assert "Bea" in first and "Everyone" in first and "R2" in first
     assert "<b>hello</b> everyone" in first
@@ -184,7 +184,7 @@ def test_chat_renders_public_private_and_round(site):
     assert "Private: only you and Bea" in entries.nth(2).text_content()
     # Player tab: only Bea's and Ada's talk with Bea.
     page.locator(".c-tab[data-tab='seat:1']").click()
-    assert page.locator(".c-list .c-entry").count() == 4
+    assert page.locator(".c-list .c-entry").count() == 3
     page.locator(".c-tab[data-tab='seat:2']").click()
     assert page.locator(".c-list .c-entry").count() == 0
     assert not site.errors, site.errors
@@ -236,6 +236,22 @@ def test_long_thought_is_clamped_with_more(site):
     assert not site.errors, site.errors
 
 
+def test_silence_is_one_line_with_all_names(site):
+    page = site.new_page()
+    feed(page, [event(1, "message", {"id": 1, "from": 0, "to": "all", "text": "Peace?"}, seat=0),
+                event(2, "reply", {"id": 1, "from": 1, "to": 0, "text": None}, seat=1),
+                event(3, "reply", {"id": 1, "from": 2, "to": 0, "text": None}, seat=2)])
+    silent = page.locator(".c-list .c-silent")
+    assert silent.count() == 1 and silent.text_content() == "Bea and Cy did not answer."
+    page.locator(".c-tab[data-tab='seat:2']").click()  # also on the page of the second one
+    assert page.locator(".c-list .c-silent").count() == 1
+    page.locator(".c-tab[data-tab='all']").click()
+    feed(page, [event(4, "message", {"id": 4, "from": 0, "to": 1, "text": "Bea?"}, seat=0),
+                event(5, "reply", {"id": 4, "from": 1, "to": 0, "text": "Yes."}, seat=1)])
+    assert page.locator(".c-list .c-silent").count() == 1
+    assert not site.errors, site.errors
+
+
 def test_talked_between_others_joined_into_one_line(site):
     page = site.new_page()
     feed(page, [
@@ -247,8 +263,7 @@ def test_talked_between_others_joined_into_one_line(site):
     assert talked.count() == 1
     assert "Bea and Cy talk in private" in talked.first.text_content()
     feed(page, [event(4, "talked", {"from": 1, "to": 0}, seat=1)])
-    assert page.locator(".c-list .c-talked").count() == 2
-    assert "only you and Bea" in page.locator(".c-list .c-talked").nth(1).text_content()
+    assert page.locator(".c-list .c-talked").count() == 1  # my own talk is there word by word, no line about it
     assert not site.errors, site.errors
 
 

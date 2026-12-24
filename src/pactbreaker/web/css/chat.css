@@ -80,8 +80,10 @@
 
 .c-entry.c-summary { background: transparent; border-style: dashed; color: var(--dim, #aec6c0); font-size: 0.88rem; }
 .c-entry.c-thinking, .c-entry.c-diary { background: var(--panel-2, #0e181a); border-style: dashed; }
-.c-entry.c-talked { padding: 6px 10px; }
-.c-entry.c-talked .c-text { color: var(--dim, #aec6c0); font-size: 0.9rem; }
+.c-entry.c-talked,
+.c-entry.c-silent { padding: 6px 10px; }
+.c-entry.c-talked .c-text,
+.c-entry.c-silent .c-text { color: var(--dim, #aec6c0); font-size: 0.9rem; }
 
 .c-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 0 0 4px; }
 .c-mark { font-weight: 700; }

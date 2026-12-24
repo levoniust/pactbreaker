@@ -271,7 +271,7 @@ def check_terms(state, terms, a: int, b: int) -> dict:
     return out
 
 
-def check_sources(state, seat, terms, sources) -> tuple[list, list]:
+def check_sources(state, seat, terms, sources, partner=None) -> tuple[list, list]:
     """Split `sources` for `seat` into (stake, sweetener), filling stake first.
 
     Checks ownership, the total against the terms, and that every source
@@ -314,6 +314,7 @@ def check_sources(state, seat, terms, sources) -> tuple[list, list]:
     reserved_fn = getattr(state, "reserved", None)
     for tid, amount in merged:
         already = reserved_fn(tid) if callable(reserved_fn) else 0
+        already -= _freed(state, seat, partner, terms, tid)
         if state.armies[tid] - already - amount < 1:
             raise RuleError("invalid_sources", f"territory {tid} would keep fewer than 1 army besides reservations")
     stake_out: list[list[int]] = []
@@ -330,6 +331,16 @@ def check_sources(state, seat, terms, sources) -> tuple[list, list]:
             sweet_out.append([tid, take])
             remaining_sweet -= take
     return stake_out, sweet_out
+
+
+def _freed(state: Any, seat: int, partner: int | None, terms: dict, tid: int) -> int:
+    """Armies on `tid` that come free when a pact with `terms` replaces the one of its kind: the deposit put up in this
+    turn. A gift does not come free, it is still paid."""
+    if partner is None or not hasattr(state, "active_pacts"):
+        return 0
+    return sum(n for p in state.active_pacts(seat)
+               if not p.collected and partner in (p.a, p.b) and p.terms.get("kind") == terms.get("kind")
+               for t, n in p.stakes.get(seat, ()) if t == tid)
 
 
 def _conflicts(state: Any, new_pact: Pact) -> dict[int, list[int]]:
@@ -395,12 +406,12 @@ def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
     """Create a pact after checking everything; nothing changes on RuleError."""
     normalised = check_terms(state, terms, a, b)
     if normalised["kind"] == "end_pact":
-        check_sources(state, a, normalised, sources_a)
-        check_sources(state, b, normalised, sources_b)
+        check_sources(state, a, normalised, sources_a, b)
+        check_sources(state, b, normalised, sources_b, a)
         end_early(state, normalised["pact_id"], emit)
         return find(state, normalised["pact_id"])
-    stake_a, sweet_a = check_sources(state, a, normalised, sources_a)
-    stake_b, sweet_b = check_sources(state, b, normalised, sources_b)
+    stake_a, sweet_a = check_sources(state, a, normalised, sources_a, b)
+    stake_b, sweet_b = check_sources(state, b, normalised, sources_b, a)
     for old in list(state.active_pacts()):
         if {old.a, old.b} == {a, b} and old.terms.get("kind") == normalised["kind"]:
             _replace(state, old, normalised, emit)

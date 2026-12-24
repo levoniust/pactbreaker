@@ -487,6 +487,10 @@ export function createChat(container, options) {
     node.appendChild(btn);
     return btn;
   }
+  function silentText(entry) {
+    const names = entry.silent.map(seatName);
+    return `${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]} did not answer.`;
+  }
   function talkedText(entry) {
     const from = seatInt(entry.seat), to = seatInt(entry.to);
     const count = entry.count && entry.count > 1 ? ` (×${entry.count})` : "";
@@ -507,8 +511,12 @@ export function createChat(container, options) {
     switch (entry.kind) {
       case "message":
       case "reply": {
-        const kids = [headerNode(entry),
-          el("p", { class: "c-text" }, entry.kind === "reply" && !entry.text ? "No reply was sent." : entry.text)];
+        if (entry.silent) {
+          attrs.class += " c-silent"; // no head: the sentence says who
+          node = el("article", attrs, el("p", { class: "c-text" }, silentText(entry)));
+          break;
+        }
+        const kids = [headerNode(entry), el("p", { class: "c-text" }, entry.text)];
         const listen = entry.text ? listenButton(entry.text, entry.seat, entry.no) : null;
         if (listen) kids.push(listen);
         node = el("article", attrs, kids);
@@ -599,7 +607,7 @@ export function createChat(container, options) {
       const n = Number(tab.slice(5));
       if (entry.kind === "thinking" || entry.kind === "diary") return entry.seat === n && mindsOpen && showThoughts;
       if (entry.kind === "live") return entry.seat === n;
-      if (["message", "reply", "offer", "answer", "talked"].includes(entry.kind)) return entry.seat === n || seatInt(entry.to) === n;
+      if (["message", "reply", "offer", "answer", "talked"].includes(entry.kind)) return entry.silent?.includes(n) || entry.seat === n || seatInt(entry.to) === n;
       if (["pact_signed", "pact_broken", "pact_ended"].includes(entry.kind)) return entry.seat === n || entry.to === n || entry.a === n || entry.b === n;
       if (entry.kind === "pact_conflict") return entry.seat === n;
       return false;
@@ -663,6 +671,17 @@ export function createChat(container, options) {
     listEl.appendChild(node);
     if (following) followSoon();
     else { unseen += 1; updateToBottom(); }
+  }
+
+  /** Three players who do not answer are one line, not three cards. True when the line before has taken the name. */
+  function joinSilence(seat, to, turnNo) {
+    const last = entries.at(-1);
+    if (!last?.silent || seatInt(last.to) !== to || last.turn_no !== turnNo) return false;
+    if (!last.silent.includes(seat)) last.silent.push(seat);
+    const words = last._node?.querySelector(".c-text");
+    if (words) words.textContent = silentText(last);
+    else if (matches(last, activeTab)) { last._node = entryNode(last); listEl.appendChild(last._node); }
+    return true;
   }
 
   function removeEntry(entry) {
@@ -1001,10 +1020,13 @@ export function createChat(container, options) {
   }
 
   function buildMessageForm() {
+    const toAll = talkLeft().toAll > 0;
     const recipient = selectNode("c-msg-to", "Send to", [
-      { value: "all", label: "Everyone" },
+      ...(toAll ? [] : [{ value: "", label: "To whom?" }]),
+      { value: "all", label: toAll ? "Everyone" : "Everyone: again next turn" },
       ...livingSeats(mySeat).map((n) => ({ value: n, label: `${seatInfo(n).mark} ${seatName(n)}` })),
-    ], activeTab.startsWith("seat:") && livingSeats(mySeat).includes(Number(activeTab.slice(5))) ? Number(activeTab.slice(5)) : "all");
+    ], activeTab.startsWith("seat:") && livingSeats(mySeat).includes(Number(activeTab.slice(5))) ? Number(activeTab.slice(5)) : toAll ? "all" : "");
+    if (!toAll) recipient.querySelector("option[value=all]").disabled = true;
     const text = textArea("c-msg-text", "Message", "Write…", 1);
     const errorBox = el("p", { class: "c-form-error", hidden: true }, "");
     const submitBtn = el("button", { type: "button", class: "primary" }, "Send");
@@ -1016,9 +1038,10 @@ export function createChat(container, options) {
       const to = recipient.value === "all" ? "all" : seatInt(recipient.value);
       if (to === null && recipient.value !== "all") { errorBox.hidden = false; errorBox.textContent = "Choose who to send this to."; return; }
       if (await send({ type: "message", to, text: value })) {
-        text.value = "";
-        autoGrow(text);
-        text.focus();
+        const field = composerEl.querySelector("#c-msg-text") || text; // drawn anew while the message was on its way
+        if (field.value.trim() === value) field.value = "";
+        autoGrow(field);
+        field.focus();
       }
     }
     submitBtn.addEventListener("click", submit);
@@ -1156,7 +1179,17 @@ export function createChat(container, options) {
     if (game.turn && seatInt(game.turn.seat) === mySeat) return true;
     return false;
   }
+  /** What the rules still let me say in this turn; the server counts too and has the last word. */
+  function talkLeft() {
+    const mine = pendingTurn.turn_no === null ? [] : entries.filter((entry) => entry.turn_no === pendingTurn.turn_no
+      && entry.seat === mySeat && (entry.kind === "message" || entry.kind === "offer"));
+    const limit = (value) => (isInt(value) ? value : Infinity);
+    return { any: limit(game.settings?.messages_per_turn) - mine.length,
+      toAll: limit(game.settings?.public_messages_per_turn) - mine.filter((entry) => entry.to === "all").length };
+  }
+  const settingUp = () => (currentBoard?.phase || game.phase) === "placement"; // the rules have no talk before round 1
   function canWrite() {
+    if (settingUp()) return false;
     return waiting.some((w) => w.kind === "turn") || myTurnNow() ||
       (waiting.length === 0 && !isInt(game.turn && game.turn.seat) && !isInt(currentBoard && currentBoard.turn));
   }
@@ -1169,7 +1202,7 @@ export function createChat(container, options) {
     return data;
   }
   function seatSignature() {
-    return JSON.stringify([currentBoard?.phase === "over", seatSources().map((s) => [seatInt(s && s.seat), s && s.name, s && s.alive !== false])]);
+    return JSON.stringify([currentBoard?.phase === "over", settingUp(), seatSources().map((s) => [seatInt(s && s.seat), s && s.name, s && s.alive !== false])]);
   }
   function renderComposer() {
     if (destroyed) return;
@@ -1186,14 +1219,18 @@ export function createChat(container, options) {
       for (const entry of pending) composerEl.appendChild(entry.kind === "reply" ? buildReplyCard(entry) : buildAnswerCard(entry));
     } else if (mySeat === null) {
       composerEl.appendChild(el("p", { class: "c-status" }, "You are watching this game. You cannot write."));
+    } else if (canWrite() && talkLeft().any <= 0) {
+      composerEl.appendChild(el("p", { class: "c-status" }, game.settings.messages_per_turn > 0
+        ? "You have said all you can in this turn. You can write again in your next one." : "There is no talk in this game."));
     } else if (canWrite()) {
       composerEl.appendChild(buildMessageForm());
     } else {
-      composerEl.appendChild(el("p", { class: "c-status" }, currentBoard?.phase === "over" ? "The game is over." : "Not your turn. You can write when it is your turn."));
+      composerEl.appendChild(el("p", { class: "c-status" }, currentBoard?.phase === "over" ? "The game is over." : settingUp() ? "Talking starts with your first turn." : "Not your turn. You can write when it is your turn."));
     }
     for (const [id, value] of Object.entries(saved)) {
       if (!id) continue; // a field without a name cannot be found again
       const node = composerEl.querySelector(`#${CSS.escape(id)}`);
+      if (node?.tagName === "SELECT" && ![...node.options].some((option) => option.value === value && !option.disabled)) continue;
       if (node && node.value !== value) { node.value = value; autoGrow(node); }
     }
     const msg = composerEl.querySelector("#c-msg-text");
@@ -1307,15 +1344,19 @@ export function createChat(container, options) {
         dropLiveDrafts(data.from, turnNo);
         appendEntry({ kind: "message", seat: seatInt(data.from), to: data.to === "all" ? "all" : seatInt(data.to),
           visibility: data.to === "all" ? "Public" : "Private", round, turn_no: turnNo, no: e.no, id: seatInt(data.id), text: str(data.text) });
+        if (mySeat !== null && seatInt(data.from) === mySeat) renderComposer(); // one message less to say
         break;
       case "reply": {
         const original = entriesByTalkId.get(seatInt(data.id));
         rememberTalk(data, "reply");
         waiting = waiting.filter((w) => w.id !== seatInt(data.id));
         dropLiveDrafts(data.from, turnNo);
-        appendEntry({ kind: "reply", seat: seatInt(data.from), to: seatInt(data.to), id: seatInt(data.id),
-          visibility: original && original.public ? "Public" : "Private", round, turn_no: turnNo, no: e.no,
-          text: typeof data.text === "string" ? data.text : null });
+        const words = typeof data.text === "string" && data.text ? data.text : null;
+        if (words || !joinSilence(seatInt(data.from), seatInt(data.to), turnNo)) {
+          appendEntry({ kind: "reply", seat: seatInt(data.from), to: seatInt(data.to), id: seatInt(data.id),
+            visibility: original && original.public ? "Public" : "Private", round, turn_no: turnNo, no: e.no,
+            text: words, silent: words ? null : [seatInt(data.from)] });
+        }
         renderComposer();
         break;
       }
@@ -1335,6 +1376,7 @@ export function createChat(container, options) {
         break;
       case "talked": {
         const from = seatInt(data.from), to = seatInt(data.to);
+        if (mySeat !== null && (from === mySeat || to === mySeat)) break; // I see the words themselves
         const last = entries[entries.length - 1];
         if (last && last.kind === "talked" && ((last.seat === from && seatInt(last.to) === to) || (last.seat === to && seatInt(last.to) === from))) {
           last.count = (last.count || 1) + 1;

@@ -516,3 +516,40 @@ def test_the_move_button_says_what_is_missing(gweb):
     page.locator(f'.pb-land[data-id="{ids[0]}"]').press("Enter")
     page.get_by_role("button", name="Where to?").wait_for(timeout=3000)
     assert main.is_disabled()
+
+
+def test_a_sent_message_leaves_the_box(gweb):
+    """The box was drawn anew while the message was on its way, and the words came back into it."""
+    game = gweb.new_game(["person", "bot", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.locator(".c-status", has_text="Talking starts with your first turn.").wait_for(timeout=8000)
+    assert page.locator("#c-msg-text").count() == 0
+    for _step in range(60):  # until the set-up is over
+        if page.locator("#c-msg-text").count():
+            break
+        for name in ("Place armies", "Place them all here", "Suggest"):
+            button = _visible_enabled(page, name)
+            if button:
+                button.click()
+                break
+        page.wait_for_timeout(150)
+    to = page.locator("#c-msg-to")
+    for words, whom in (("Hello all", "all"), ("Still there?", "1")):
+        to.select_option(whom)
+        page.locator("#c-msg-text").fill(words)
+        page.get_by_role("button", name="Send message").click()
+        page.locator(".c-message .c-text", has_text=words).wait_for(timeout=5000)
+        page.wait_for_timeout(700)
+        assert page.locator("#c-msg-text").input_value() == ""
+        assert page.locator(".c-silent", has_text="did not answer").count() >= 1
+        # one message to everyone per turn: the list says so, and nobody else is chosen by itself
+        assert to.locator("option[value=all]").is_disabled() and "again next turn" in to.locator("option[value=all]").inner_text()
+        assert to.input_value() in ("", whom)
+    limit = gweb.request("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])[1]["settings"]["messages_per_turn"]
+    for number in range(2, limit):
+        to.select_option("1")
+        page.locator("#c-msg-text").fill(f"number {number}")
+        page.get_by_role("button", name="Send message").click()
+        page.locator(".c-message .c-text", has_text=f"number {number}").wait_for(timeout=5000)
+        page.wait_for_timeout(300)
+    page.locator(".c-status", has_text="You have said all you can in this turn").wait_for(timeout=3000)

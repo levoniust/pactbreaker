@@ -714,11 +714,26 @@ def test_accept_with_already_reserved_source_refused(engine):
     game = _game(engine)
     _to_reinforce(game)  # Bob territory 3 holds 5
     _signed_pact(game, ann_stake=0, bob_stake=3)  # Bob stakes 3 on territory 3
-    game.act(0, {"type": "offer", "to": 1,
-                 "terms": _ceasefire(stakes={"0": 0, "1": 3}), "sources": []})
+    border = {"kind": "shared_border", "rounds": 2, "secret": True, "max_armies": 3, "borders": [3],
+              "stakes": {"0": 0, "1": 3}, "sweeteners": {"0": 0, "1": 0}}
+    game.act(0, {"type": "offer", "to": 1, "terms": border, "sources": []})
     _assert_refused(game, 1, {"type": "answer", "id": _awaiting_id(game), "answer": "accept",
-                              "sources": [{"territory": 3, "armies": 3}]})
+                              "sources": [{"territory": 3, "armies": 3}]})  # they back the ceasefire already
     assert len(game.state.pacts) == 1
+
+
+def test_a_replaced_pact_gives_its_stake_back_for_the_new_one(engine):
+    """PLAN.md: signing a new ceasefire replaces the old one and its stakes are returned."""
+    game = _game(engine)
+    _to_reinforce(game)
+    _signed_pact(game, ann_stake=0, bob_stake=3)
+    game.act(0, {"type": "offer", "to": 1, "terms": _ceasefire(stakes={"0": 0, "1": 4}), "sources": []})
+    number = _awaiting_id(game)
+    _assert_refused(game, 1, {"type": "answer", "id": number, "answer": "accept",
+                              "sources": [{"territory": 3, "armies": 5}]})  # not what was agreed
+    game.act(1, {"type": "answer", "id": number, "answer": "accept", "sources": [{"territory": 3, "armies": 4}]})
+    assert [p.status == "active" for p in game.state.pacts] == [False, True]
+    assert game.state.reserved(3) == 4 and game.state.armies[3] == 5
 
 
 def test_attacking_partner_same_turn_breaks_pact(engine):

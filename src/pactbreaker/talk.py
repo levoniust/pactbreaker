@@ -101,7 +101,7 @@ def _check_terms_and_sources(
     normalised_terms = pacts.check_terms(state, copy.deepcopy(terms), seat, other)
     if not isinstance(normalised_terms, dict):
         normalised_terms = copy.deepcopy(terms)
-    pacts.check_sources(state, seat, copy.deepcopy(normalised_terms), copy.deepcopy(normalised_sources))
+    pacts.check_sources(state, seat, copy.deepcopy(normalised_terms), copy.deepcopy(normalised_sources), other)
     return copy.deepcopy(normalised_terms), normalised_sources
 
 
@@ -264,9 +264,9 @@ def answer(
                 raise RuleError("invalid_sources", "ending a pact takes no armies")
         pacts = _import_pacts()
         if terms_now.get("kind") != "end_pact":
-            pacts.check_sources(state, seat, copy.deepcopy(terms_now), copy.deepcopy(normalised_sources))
+            pacts.check_sources(state, seat, copy.deepcopy(terms_now), copy.deepcopy(normalised_sources), other)
             proposer_sources = entry.get("sources") or []
-            pacts.check_sources(state, other, copy.deepcopy(terms_now), copy.deepcopy(proposer_sources))
+            pacts.check_sources(state, other, copy.deepcopy(terms_now), copy.deepcopy(proposer_sources), seat)
         elif normalised_sources:
             # An end_pact with only zero-army entries still sums to nothing; delegate if present.
             pacts.check_sources(state, seat, copy.deepcopy(terms_now), copy.deepcopy(normalised_sources))
