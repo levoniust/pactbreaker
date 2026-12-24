@@ -393,7 +393,7 @@ class Store:
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=30)  # a backup may hold it for a while
         self._conn.execute("PRAGMA foreign_keys = ON")
         with self._conn:
             self._ensure_schema()

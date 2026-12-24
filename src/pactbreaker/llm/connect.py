@@ -225,8 +225,9 @@ class _Slots:
 
     def release(self) -> None:
         with self._changed:
-            self._running -= 1
-            self._changed.notify()
+            if self._running > 0:  # a release too many must not open a place that does not exist
+                self._running -= 1
+                self._changed.notify()
 
 
 def _server_limit(key: tuple[str, str, int], slots: int) -> _Slots:
@@ -488,6 +489,8 @@ class ChatModel:
             obj_usage = obj.get("usage")
             if isinstance(obj_usage, dict):
                 usage = obj_usage
+            if len(text) + len(thinking) > _MAX_JSON_BYTES:  # the letters, not the packaging around each word
+                raise Offline("server stream is too large")
 
         while not done:
             chunk = self._read_chunk(fp, deadline)
@@ -499,8 +502,6 @@ class ChatModel:
             while b"\n" in buffer and not done:
                 line, buffer = buffer.split(b"\n", 1)
                 handle(line)
-                if len(text) + len(thinking) > _MAX_JSON_BYTES:  # the letters, not the packaging around each word
-                    raise Offline("server stream is too large")
         if buffer.strip() and not done:
             handle(buffer)
         if not done and not finish:

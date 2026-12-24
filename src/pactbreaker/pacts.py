@@ -291,6 +291,8 @@ def check_sources(state, seat, terms, sources) -> tuple[list, list]:
     for entry in sources:
         if not isinstance(entry, dict) or "territory" not in entry or "armies" not in entry:
             raise RuleError("invalid_sources", "each source needs territory and armies")
+        if set(entry) - {"territory", "armies"}:
+            raise RuleError("unknown_field", "a source has only territory and armies")
         tid, amount = entry["territory"], entry["armies"]
         if not _is_int(tid) or tid < 0 or tid >= len(state.owner):
             raise RuleError("invalid_sources", f"invalid territory {tid!r}")

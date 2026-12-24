@@ -21,6 +21,7 @@ must expect that about one in twenty looks like a difference by chance.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import hashlib
@@ -414,13 +415,23 @@ class Series:
         path = self.folder / "series-id"
         try:
             known = path.read_text(encoding="utf-8").strip()
-        except (FileNotFoundError, UnicodeDecodeError):
+        except FileNotFoundError:
             known = ""
+        except UnicodeDecodeError:
+            known = "?"
         if re.fullmatch(r"[0-9a-f]{16}", known):
             return known
+        if known:  # a new one could rate games twice
+            raise ValueError("the file series-id is damaged: this game is not rated")
         # from the path, as older versions did it: what they have rated stays known
         fresh = hashlib.sha256(str(self.folder.resolve()).encode()).hexdigest()[:16]
-        path.write_text(fresh + "\n", encoding="utf-8")
+        half = self.folder / f"series-id.{os.getpid()}.{threading.get_ident()}.tmp"
+        try:
+            half.write_text(fresh + "\n", encoding="utf-8")
+            os.replace(half, path)  # whole or not at all
+        except OSError:  # a folder that cannot be written: the path alone will do
+            with contextlib.suppress(OSError):
+                half.unlink(missing_ok=True)
         return fresh
 
     def _wait_over(self, runner: Any, stop) -> str:

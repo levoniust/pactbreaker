@@ -37,14 +37,23 @@ class PaceBook:
     def __init__(self, path: str | os.PathLike[str]):
         self.path = Path(path)
         self._lock = threading.Lock()
-        self._data: dict[str, list[float]] = {}
+        self._saved = True  # False: this book knows more than the file, because a write failed
+        self._data: dict[str, list[float]] = self._read() or {}
+
+    def _read(self) -> dict[str, list[float]] | None:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError, RecursionError):
-            raw = None
-        for key, value in raw.items() if isinstance(raw, dict) else []:
-            if isinstance(value, list) and len(value) == 2 and all(map(self._usable, value)):
-                self._data[key] = [float(value[0]), float(value[1])]
+            return None
+        if not isinstance(raw, dict):
+            return None
+        return {key: [float(value[0]), float(value[1])] for key, value in raw.items()
+                if isinstance(value, list) and len(value) == 2 and all(map(self._usable, value))}
+
+    @staticmethod
+    def _key(model_id: str, effort: str) -> str:
+        """"model|effort"; a | inside a name is written differently, or two pairs could share one entry."""
+        return "|".join(str(part).replace("%", "%25").replace("|", "%7C") for part in (model_id, effort))
 
     @staticmethod
     def _usable(value: Any) -> bool:
@@ -54,10 +63,13 @@ class PaceBook:
         if not (self._usable(questions) and self._usable(seconds) and questions >= 1):
             return
         with self._lock:
-            old = self._data.get(f"{model_id}|{effort}", [0.0, 0.0])
+            if self._saved:  # another program may have added something since
+                self._data = self._read() or self._data
+            key = self._key(model_id, effort)
+            old = self._data.get(key, [0.0, 0.0])
             asked, took = old[0] + questions, old[1] + seconds
             fade = min(1.0, PACE_KEEP / asked)
-            self._data[f"{model_id}|{effort}"] = [asked * fade, took * fade]
+            self._data[key] = [asked * fade, took * fade]
             tmp = None
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,14 +77,16 @@ class PaceBook:
                 with os.fdopen(fd, "w", encoding="utf-8") as handle:
                     json.dump(self._data, handle, indent=1, sort_keys=True)
                 os.replace(tmp, self.path)
+                self._saved = True
             except OSError:
+                self._saved = False
                 if tmp is not None and os.path.exists(tmp):
                     os.unlink(tmp)
 
     def seconds(self, model_id: str, effort: str) -> float | None:
         """Seconds per answer at this thinking level, or None before there are enough answers."""
         with self._lock:
-            asked, took = self._data.get(f"{model_id}|{effort}", (0.0, 0.0))
+            asked, took = self._data.get(self._key(model_id, effort), (0.0, 0.0))
         return took / asked if asked >= PACE_MIN else None
 
 
