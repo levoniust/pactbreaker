@@ -1164,6 +1164,16 @@ function newGameScreen(container) {
     return value;
   }
 
+  /** True once a game is over, false when it takes longer than anybody waits for. */
+  async function playedOut(id) {
+    for (let i = 0; i < 30; i += 1) {
+      const view = await api.view(id).catch(() => null);
+      if (view?.phase === "over") return true;
+      await new Promise((resolve) => { setTimeout(resolve, 200); });
+    }
+    return false;
+  }
+
   async function startGame() {
     if (state.creating) return;
     state.creating = true;
@@ -1207,6 +1217,11 @@ function newGameScreen(container) {
       });
       state.creating = false;
       if (openIndices.length) await roomDialog(created);
+      if (state.seats.every((s) => s.kind === "bot") && await playedOut(created.id)) {
+        store.set("pactbreaker.replay.play", created.id); // simple bots need no second for a game: show it move by move
+        location.hash = `#/replay/${created.id}`;
+        return;
+      }
       location.hash = `#/game/${created.id}`;
     } catch (error) {
       state.creating = false;

@@ -269,16 +269,16 @@ export function createChat(container, options) {
     if (typeof data.text === "string" && data.text.trim()) {
       const note = el("p", { class: "c-offer-note" }, data.text);
       children.push(note);
-      const listen = listenButton(data.text, from);
+      const listen = listenButton(data.text, from, data.no);
       if (listen) children.push(listen);
     }
     return el("div", { class: "c-offer-card" }, children);
   }
-  function listenButton(text, seat) {
-    if (!speechFn || typeof text !== "string" || !text) return null;
+  function listenButton(text, seat, no) {
+    if (!speechFn || !isInt(no) || typeof text !== "string" || !text) return null;
     const btn = el("button", { type: "button", class: "c-listen", "aria-label": "Listen" }, "Listen");
     btn.addEventListener("click", () => {
-      try { speechFn(text, seatInt(seat)); } catch { toast("Could not play the sound.", "error"); }
+      try { speechFn(text, seatInt(seat), no); } catch { toast("Could not play the sound.", "error"); }
     });
     return btn;
   }
@@ -497,14 +497,14 @@ export function createChat(container, options) {
       case "reply": {
         const kids = [headerNode(entry),
           el("p", { class: "c-text" }, entry.kind === "reply" && !entry.text ? "No reply was sent." : entry.text)];
-        const listen = entry.text ? listenButton(entry.text, entry.seat) : null;
+        const listen = entry.text ? listenButton(entry.text, entry.seat, entry.no) : null;
         if (listen) kids.push(listen);
         node = el("article", attrs, kids);
         break;
       }
       case "live": {
         const kids = [headerNode(entry), el("p", { class: "c-text" }, liveWords(entry.text)), el("p", { class: "c-live-note" }, "writing…")];
-        const listen = entry.text ? listenButton(entry.text, entry.seat) : null;
+        const listen = entry.text ? listenButton(entry.text, entry.seat, entry.no) : null;
         if (listen) kids.push(listen);
         node = el("article", attrs, kids);
         break;
@@ -1026,7 +1026,7 @@ export function createChat(container, options) {
       el("h3", { class: "c-form-head" }, `Message from ${seatName(from)}`),
       typeof entry.text === "string" && entry.text ? el("p", { class: "c-waiting-text" }, entry.text) : el("p", { class: "c-waiting-text" }, "A message is waiting for your reply."));
     if (typeof entry.text === "string" && entry.text) {
-      const listen = listenButton(entry.text, from);
+      const listen = listenButton(entry.text, from, entry.no);
       if (listen) card.appendChild(listen);
     }
     const text = textArea("c-reply-text", "Your reply", "", 2);

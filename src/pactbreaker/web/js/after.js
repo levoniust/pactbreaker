@@ -4,7 +4,8 @@ import { api, admin, tokens, ApiError } from "./api.js";
 import { apply, boardAt, describe, important, MARKS } from "./board.js";
 import { createMap } from "./map.js";
 import { current as currentTheme } from "./themes.js";
-import { clear, el, loadCss, svg, toast } from "./ui.js";
+import { store, clear, el, loadCss, svg, toast } from "./ui.js";
+import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
 function isObj(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -138,6 +139,100 @@ function showReplay(container, id) {
   let lastTimelineWidth = 0;
   let resizeObserver = null;
 
+  // -- sound -----------------------------------------------------------------------------------
+  const IMPORTANT_SOUNDS = new Set(["conquer", "betrayal", "pact", "plague", "knockout", "victory"]);
+  const SPOKEN_KINDS = new Set(["message", "reply", "offer", "answer"]);
+  let viewerSeat = null;
+  let speechReady = false;
+  let soundPanelEl = null;
+  let soundPanelOutside = null;
+
+  function soundPlay(kind, opts) {
+    if (audioSettings.muted || audioSettings.sound <= 0) return false;
+    const hook = typeof window !== "undefined" ? window.__sounds : null;
+    if (typeof hook === "function") {
+      try { hook(kind, opts || {}); } catch { /* a test hook never breaks the game */ }
+      return true;
+    }
+    return play(kind, opts);
+  }
+
+  // The same sounds as the play screen; at the fast speed only the important ones, and the
+  // spoken messages only at 1x. Nothing here runs for a jump or a drag: goTo says so.
+  function replaySound(ev) {
+    if (!ev || destroyed) return;
+    const kind = forEvent(ev, viewerSeat);
+    if (kind) {
+      if (speedMs < 400 && !IMPORTANT_SOUNDS.has(kind)) return; // fast: only the important ones sound
+      soundPlay(kind);
+    }
+    if (speedMs === 800) replaySpeak(ev); // the spoken messages only at 1x
+  }
+
+  function replaySpeak(ev) {
+    if (!SPOKEN_KINDS.has(ev?.type) || !isInt(ev?.no) || !speechReady) return;
+    const text = ev.data?.text;
+    if (typeof text !== "string" || !text) return;
+    const promise = voice.speak(id, ev.no, {});
+    if (promise && typeof promise.finally === "function") {
+      promise.finally(() => { if (destroyed) voice.stop(); });
+    }
+  }
+
+  function soundIcon() {
+    return svg("svg", { viewBox: "0 0 24 24", width: "24", height: "24", "aria-hidden": "true", focusable: "false" },
+      svg("path", { d: "M4 9.5h3.5L12 5v14L7.5 14.5H4z" }),
+      svg("g", { class: "a-sound-waves" },
+        svg("path", { d: "M15.5 8.5a5 5 0 0 1 0 7" }),
+        svg("path", { d: "M18 6a8.5 8.5 0 0 1 0 12" })),
+      svg("line", { class: "a-sound-slash", x1: "4", y1: "20", x2: "20", y2: "4" }));
+  }
+
+  const soundButton = el("button", { type: "button", class: "a-sound", "aria-label": "Sound",
+    onclick: () => { if (soundPanelEl) closeSoundPanel(); else openSoundPanel(); } }, soundIcon());
+  updateSoundButton();
+
+  function updateSoundButton() {
+    soundButton.classList.toggle("a-sound--muted", Boolean(audioSettings.muted));
+  }
+
+  function toggleMute() {
+    audioSettings.muted = !audioSettings.muted;
+    updateSoundButton();
+    toast(audioSettings.muted ? "Sound off" : "Sound on");
+  }
+
+  function openSoundPanel() {
+    if (soundPanelEl || destroyed) return;
+    const panel = audioPanel();
+    const boxes = panel.querySelectorAll('input[type="checkbox"]');
+    boxes[boxes.length - 1]?.addEventListener("change", updateSoundButton);
+    soundPanelEl = el("div", { class: "a-soundpanel", role: "dialog", "aria-label": "Sound", tabindex: "-1" }, panel);
+    document.body.appendChild(soundPanelEl);
+    const rect = soundButton.getBoundingClientRect();
+    const width = 280;
+    soundPanelEl.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
+    soundPanelEl.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 160))}px`;
+    soundPanelOutside = (event) => {
+      if (!soundPanelEl) return;
+      if (soundPanelEl.contains(event.target) || soundButton.contains(event.target)) return;
+      closeSoundPanel();
+    };
+    document.addEventListener("pointerdown", soundPanelOutside, true);
+    soundPanelEl.focus();
+    updateSoundButton();
+  }
+
+  function closeSoundPanel() {
+    if (!soundPanelEl) return;
+    document.removeEventListener("pointerdown", soundPanelOutside, true);
+    soundPanelOutside = null;
+    soundPanelEl.remove();
+    soundPanelEl = null;
+    try { soundButton.focus(); } catch { /* the button may be gone */ }
+    updateSoundButton();
+  }
+
   clear(container);
   const loading = el("main", { class: "panel stack a-panel" }, el("h1", { tabindex: -1 }, "Replay"), el("p", {}, "Loading the replay…"));
   container.appendChild(loading);
@@ -171,16 +266,16 @@ function showReplay(container, id) {
     playing = true;
     playButton.textContent = "Pause";
     playButton.setAttribute("aria-pressed", "true");
-    if (index >= events.length - 1) goTo(0, false);
+    if (index >= events.length - 1) goTo(0, false, true);
     timer = setInterval(() => { if (index >= events.length - 1) stopPlaying(); else goTo(index + 1, false); }, speedMs);
-    goTo(index, false);
+    goTo(index, false, true);
   }
 
   function togglePlay() {
     if (playing) stopPlaying(); else startPlaying();
   }
 
-  function goTo(nextIndex, manual = true) {
+  function goTo(nextIndex, manual = true, silent = false) {
     if (!events.length || !loaded) return;
     const target = Math.max(0, Math.min(events.length - 1, nextIndex));
     if (manual) stopPlaying();
@@ -191,6 +286,7 @@ function showReplay(container, id) {
     if (wasPlaying && events[index]?.type === "roll" && speedMs >= 800 && map && !destroyed) {
       try { map.showAttack([events[index]]); } catch { /* attack art is decoration */ }
     }
+    if (!manual && !silent) replaySound(events[index]);
     positionText.textContent = `Event ${index + 1} of ${events.length} · Round ${currentBoard.round}`;
     sentenceEl.textContent = currentSentence();
     prevButton.disabled = index === 0;
@@ -537,7 +633,7 @@ function showReplay(container, id) {
   const root = el("div", { class: "a" });
   const resultLine = el("h1", { class: "a-result-line", tabindex: -1 }, "Replay");
   const rankingList = el("ol", { class: "a-ranking", "aria-label": "Final ranking" });
-  const header = el("header", { class: "a-header" }, resultLine, rankingList,
+  const header = el("header", { class: "a-header" }, resultLine, rankingList, soundButton,
     el("nav", { class: "a-nav" },
       el("a", { class: "btn small", href: "#/" }, "Start menu"),
       el("a", { class: "btn small", href: "#/scores" }, "Scores")));
@@ -547,7 +643,7 @@ function showReplay(container, id) {
   const endWinnerText = el("p", { class: "a-end-winner" }, "Winner");
   const endOverlay = el("div", { class: "a-end", hidden: true }, endWinnerText,
     el("div", { class: "row" },
-      el("button", { type: "button", class: "btn primary small", onclick: () => { stopPlaying(); goTo(0, false); startPlaying(); } }, "Play again"),
+      el("button", { type: "button", class: "btn primary small", onclick: () => { stopPlaying(); goTo(0, false, true); startPlaying(); } }, "Play again"),
       el("a", { class: "btn small", href: "#/" }, "Start menu")));
   mapBox.appendChild(endOverlay);
   const sentenceEl = el("p", { class: "a-sentence", "aria-live": "polite" }, "Loading…");
@@ -570,7 +666,7 @@ function showReplay(container, id) {
   const betrayalButton = el("button", { type: "button", class: "btn small", onclick: () => { const t = Number(betrayalButton.dataset.target); if (t >= 0) goTo(t); } }, "Next betrayal");
   const speedGroup = el("div", { class: "a-speed", role: "group", "aria-label": "Play speed" });
   const speedButtons = [];
-  for (const [label, ms] of [["Slow", 800], ["Normal", 400], ["Fast", 150]]) {
+  for (const [label, ms] of [["Slow", 800], ["Normal", 400], ["Fast", 200]]) {
     const b = el("button", { type: "button", class: "btn small", "aria-pressed": String(ms === speedMs),
       onclick: () => {
         speedMs = ms;
@@ -609,9 +705,12 @@ function showReplay(container, id) {
 
   function onKey(event) {
     const target = event.target;
+    if (soundPanelEl && event.key === "Escape") { closeSoundPanel(); return; }
+    if (soundPanelEl && target && typeof target.closest === "function" && soundPanelEl.contains(target)) return;
     if (!target || typeof target.closest !== "function") return;
     if (!container.contains(target) && target !== document.body) return;
     if (target.closest("input, select, textarea")) return;
+    if (String(event.key || "").toLowerCase() === "m") { toggleMute(); return; }
     if (target.closest(".a-tab")) {
       if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
         event.preventDefault();
@@ -644,6 +743,8 @@ function showReplay(container, id) {
     if (destroyed) return;
     const view = isObj(loadedView) ? loadedView : {};
     events = Array.isArray(view.events) ? view.events.filter(isObj) : [];
+    viewerSeat = isInt(view.you?.seat) ? view.you.seat : null;
+    void voice.available().then((ok) => { if (!destroyed) speechReady = Boolean(ok); }).catch(() => {});
     if (!view.world || !events.length) {
       toast("This game has no replay yet.", "error");
       clear(container);
@@ -672,7 +773,11 @@ function showReplay(container, id) {
     buildTimeline();
     buildPacts();
     loaded = true;
-    goTo(0, false);
+    goTo(0, false, true);
+    if (store.get("pactbreaker.replay.play", null) === id) { // just started on the new game page
+      store.set("pactbreaker.replay.play", null);
+      startPlaying();
+    }
     if ("ResizeObserver" in window && timelineEl) {
       resizeObserver = new ResizeObserver(() => {
         if (!loaded || destroyed) return;
@@ -688,6 +793,8 @@ function showReplay(container, id) {
     destroy() {
       destroyed = true;
       stopPlaying();
+      voice.stop(); // leaving the page stops everything
+      closeSoundPanel();
       document.removeEventListener("keydown", onKey);
       try { resizeObserver?.disconnect(); } catch { /* already gone */ }
       try { map?.destroy(); } catch { /* already gone */ }

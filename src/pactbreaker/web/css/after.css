@@ -105,3 +105,14 @@
 @media (prefers-reduced-motion: reduce) {
   .a *, .a *::before, .a *::after { animation: none !important; transition: none !important; }
 }
+
+/* -- the sound button in the header, and the small panel it opens ----------------------------- */
+
+.a-sound { flex: 0 0 44px; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: var(--radius); background: transparent; clip-path: none; color: var(--dim); }
+.a-sound:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: none; color: var(--text); }
+.a-sound svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.a-sound-slash { display: none; }
+.a-sound--muted { color: var(--danger); }
+.a-sound--muted .a-sound-slash { display: block; }
+.a-sound--muted .a-sound-waves { display: none; }
+.a-soundpanel { position: fixed; z-index: 60; width: 280px; max-width: calc(100vw - 16px); padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); }

@@ -347,6 +347,19 @@ def test_new_game_basics_and_problems(web):
     assert_clean(web)
 
 
+def test_a_game_of_only_bots_is_shown_from_its_first_move(web):
+    page = open_screen(web, "#/new")
+    page.get_by_label("Number of players").wait_for(timeout=8000)
+    seat_select(page, 1).select_option("bot")
+    page.get_by_role("button", name="Small, 12 lands").click()
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.wait_for_url(re.compile(r"#/replay/"), timeout=12000)
+    page.get_by_role("button", name="Pause", exact=True).wait_for(timeout=8000)  # it plays by itself
+    page.get_by_text(re.compile(r"Event ([5-9]|1\d) of")).wait_for(timeout=12000)
+    page.reload()
+    page.get_by_role("button", name="Play", exact=True).wait_for(timeout=8000)  # once, not at every visit
+
+
 def test_new_game_screenshots(web):
     made = []
     for viewport in ((1280, 800), (820, 1180), (390, 844)):

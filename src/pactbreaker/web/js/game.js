@@ -1,5 +1,6 @@
-import { el, clear, toast, dialog, confirmDialog, loadCss, store } from "./ui.js";
+import { el, svg, clear, toast, dialog, confirmDialog, loadCss, store } from "./ui.js";
 import { api, live, tokens, ApiError } from "./api.js";
+import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { boardFromView, apply as boardApply, describe as boardDescribe, important as boardImportant } from "./board.js";
 import { createMap, MARKS } from "./map.js";
 import { THEMES, applyTheme, current as currentTheme } from "./themes.js";
@@ -85,6 +86,114 @@ export function show(container, params) {
   let moveTo = null;
   let moveArmies = 1;
 
+  // -- sound -----------------------------------------------------------------------------------
+  const IMPORTANT_SOUNDS = new Set(["conquer", "betrayal", "pact", "plague", "knockout", "victory"]);
+  let quietCatchUp = false; // what arrives after a lost connection stays silent
+  let reconnectQuietTimer = null;
+  let soundPanelEl = null;
+  let soundPanelOutside = null;
+  let speechCheck = null;
+
+  function soundPlay(kind, opts) {
+    if (audioSettings.muted || audioSettings.sound <= 0) return false;
+    const hook = typeof window !== "undefined" ? window.__sounds : null;
+    if (typeof hook === "function") {
+      try { hook(kind, opts || {}); } catch { /* a test hook never breaks the game */ }
+      return true;
+    }
+    return play(kind, opts);
+  }
+
+  function eventSound(entry, burst) {
+    if (quietCatchUp || destroyed) return;
+    if (entry?.type === "placed" && entry?.seat === mySeat()) return; // the clicks already sounded
+    const kind = forEvent(entry, mySeat());
+    if (!kind) return;
+    if (burst && !IMPORTANT_SOUNDS.has(kind)) return; // fast bots: only the important ones
+    soundPlay(kind);
+  }
+
+  function speechAvailable() {
+    if (!speechCheck) speechCheck = voice.available().catch(() => false);
+    return speechCheck;
+  }
+
+  // Read one message aloud; if the screen is gone while the line is fetched, stop it again.
+  function speakLine(no, seat) {
+    if (destroyed || !isInt(no)) return;
+    const who = isInt(seat) ? seat : null;
+    const promise = voice.speak(id, no, { seat: who, name: seatInfo(who).name });
+    if (promise && typeof promise.finally === "function") {
+      promise.finally(() => { if (destroyed) voice.stop(); });
+    }
+  }
+
+  function autoSpeak(entry) {
+    if (!audioSettings.autoSpeak || quietCatchUp) return;
+    const to = entry?.data?.to;
+    if (to !== "all" && to !== mySeat()) return; // public words, and private words to this player
+    void speechAvailable().then((ok) => {
+      if (ok && !destroyed && !audioSettings.muted && isInt(entry?.no)) speakLine(entry.no, entry.data?.from);
+    });
+  }
+
+  function soundIcon() {
+    return svg("svg", { viewBox: "0 0 24 24", width: "24", height: "24", "aria-hidden": "true", focusable: "false" },
+      svg("path", { d: "M4 9.5h3.5L12 5v14L7.5 14.5H4z" }),
+      svg("g", { class: "g-sound-waves" },
+        svg("path", { d: "M15.5 8.5a5 5 0 0 1 0 7" }),
+        svg("path", { d: "M18 6a8.5 8.5 0 0 1 0 12" })),
+      svg("line", { class: "g-sound-slash", x1: "4", y1: "20", x2: "20", y2: "4" }));
+  }
+
+  const soundButton = el("button", { type: "button", class: "g-sound", "aria-label": "Sound",
+    onclick: () => { if (soundPanelEl) closeSoundPanel(); else openSoundPanel(); } }, soundIcon());
+
+  function updateSoundButton() {
+    soundButton.classList.toggle("g-sound--muted", Boolean(audioSettings.muted));
+  }
+
+  function toggleMute() {
+    audioSettings.muted = !audioSettings.muted;
+    updateSoundButton();
+    toast(audioSettings.muted ? "Sound off" : "Sound on");
+  }
+
+  function openSoundPanel() {
+    if (soundPanelEl || destroyed) return;
+    const panel = audioPanel();
+    const boxes = panel.querySelectorAll('input[type="checkbox"]');
+    boxes[boxes.length - 1]?.addEventListener("change", updateSoundButton); // the mute box keeps the button in step
+    soundPanelEl = el("div", { class: "g-soundpanel", role: "dialog", "aria-label": "Sound", tabindex: "-1" }, panel);
+    document.body.appendChild(soundPanelEl);
+    const rect = soundButton.getBoundingClientRect();
+    const width = 280;
+    soundPanelEl.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
+    soundPanelEl.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - 160))}px`;
+    soundPanelOutside = (event) => {
+      if (!soundPanelEl) return;
+      if (soundPanelEl.contains(event.target) || soundButton.contains(event.target)) return;
+      closeSoundPanel();
+    };
+    document.addEventListener("pointerdown", soundPanelOutside, true);
+    soundPanelEl.focus();
+    updateSoundButton();
+  }
+
+  function closeSoundPanel() {
+    if (!soundPanelEl) return;
+    document.removeEventListener("pointerdown", soundPanelOutside, true);
+    soundPanelOutside = null;
+    soundPanelEl.remove();
+    soundPanelEl = null;
+    try { soundButton.focus(); } catch { /* the button may be gone */ }
+    updateSoundButton();
+  }
+
+  function onPageHide() {
+    voice.stop();
+  }
+
   const pace = store.get("pactbreaker.game.pace", "normal");
   const dicePref = store.get("pactbreaker.game.dice", "show");
   let paceValue = PACE_MS[pace] !== undefined ? pace : "normal";
@@ -120,7 +229,9 @@ export function show(container, params) {
     statusLine,
     pauseWrap,
     optionsButton,
+    soundButton,
   );
+  updateSoundButton();
   optionsEl.append(
     controlsEl,
     optionsHostEl,
@@ -635,6 +746,7 @@ export function show(container, params) {
         onclick: () => {
           placing.set(placeSelected, (placing.get(placeSelected) || 0) + remaining);
           placeHistory.push({ territory: placeSelected, armies: remaining });
+          soundPlay("place");
           renderTurn();
         } }, "Place them all here"),
       el("button", { type: "button", class: "btn small", disabled: placeHistory.length === 0, onclick: undoPlacement }, "Undo"),
@@ -656,6 +768,7 @@ export function show(container, params) {
     placing.set(territoryId, (placing.get(territoryId) || 0) + count);
     placeHistory.push({ territory: territoryId, armies: count });
     placeSelected = territoryId;
+    soundPlay("place"); // every click on your own land sounds
     renderTurn();
   }
 
@@ -1042,7 +1155,7 @@ export function show(container, params) {
     }, 120);
   }
 
-  function applyEvent(entry, immediate = false) {
+  function applyEvent(entry, immediate = false, burst = false) {
     if (!entry || typeof entry !== "object" || !board) return;
     if (isInt(entry.no) && isInt(board.lastNo) && entry.no <= board.lastNo) return;
     try {
@@ -1058,6 +1171,8 @@ export function show(container, params) {
       try { map?.showPlague(ids); } catch { /* decoration */ }
     }
     try { map?.update(board, { animate: ["conquered", "placed", "black_death", "final_plague"].includes(entry.type) }); } catch { /* map may not be ready */ }
+    eventSound(entry, burst); // the sound lands with the picture it belongs to
+    autoSpeak(entry);
     if (boardImportant(entry)) {
       const line = safe(() => boardDescribe(entry, board), "");
       if (line) setLatest(line);
@@ -1090,7 +1205,8 @@ export function show(container, params) {
     if (!queue.length) return;
     const pending = queue;
     queue = [];
-    for (const entry of pending) applyEvent(entry);
+    const burst = pending.length > 6; // more than six waited: only the important ones sound
+    for (const entry of pending) applyEvent(entry, false, burst);
   }
 
   async function processQueue() {
@@ -1102,8 +1218,9 @@ export function show(container, params) {
           flushQueue();
           break;
         }
+        const burst = queue.length > 6; // more than six wait: only the important ones sound
         const entry = queue.shift();
-        applyEvent(entry);
+        applyEvent(entry, false, burst);
         // only what can be seen takes time; a long queue goes faster instead of being skipped
         const share = QUIET.has(entry.type) ? 0 : entry.type === "roll" ? 0.6 : 1;
         const visible = queue.filter((other) => !QUIET.has(other.type)).length + 1;
@@ -1111,6 +1228,7 @@ export function show(container, params) {
       }
     } finally {
       draining = false;
+      if (quietCatchUp && !queue.length && !destroyed) quietCatchUp = false; // the catch-up is over
     }
   }
 
@@ -1156,6 +1274,13 @@ export function show(container, params) {
       onState: (state) => {
         if (state === "refused") {
           toast("You no longer have access to this game.", "error");
+        } else if (state === "reconnecting") {
+          quietCatchUp = true; // what the page catches up on after a lost connection stays silent
+          clearTimeout(reconnectQuietTimer);
+          reconnectQuietTimer = setTimeout(() => {
+            reconnectQuietTimer = null;
+            if (!destroyed && !queue.length && !draining) quietCatchUp = false;
+          }, 1500);
         }
       },
     });
@@ -1293,6 +1418,7 @@ export function show(container, params) {
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
     const key = String(event.key || "").toLowerCase();
     if (event.key === "Escape") {
+      if (soundPanelEl) { closeSoundPanel(); return; }
       if (optionsOpen) { setOptionsOpen(false); return; }
       cancelSelection();
       return;
@@ -1304,6 +1430,12 @@ export function show(container, params) {
       return;
     }
     if (key === "e") { void endTurnKey(); return; }
+    if (key === "m") {
+      // M mutes; but M right after I and L is part of the cheat, not a mute
+      const recent = keySequence.filter((entry) => Date.now() - entry.at < 900).map((entry) => entry.key);
+      const inCheat = recent.length >= 2 && recent[recent.length - 2] === "i" && recent[recent.length - 1] === "l";
+      if (!inCheat) { toggleMute(); return; }
+    }
     if (!["i", "l", "m"].includes(key)) return;
     heldKeys.add(key);
     if (heldKeys.has("i") && heldKeys.has("l") && heldKeys.has("m")) {
@@ -1326,10 +1458,18 @@ export function show(container, params) {
     try {
       const module = await import("./chat.js");
       if (destroyed || typeof module.createChat !== "function") return;
+      const speechOk = await speechAvailable();
+      if (destroyed) return;
+      const speech = speechOk ? (text, seat, no) => {
+        if (destroyed || !isInt(no)) return;
+        if (voice.playing) { voice.stop(); return; } // a click while it speaks stops it
+        speakLine(no, seat);
+      } : null;
       chat = module.createChat(chatEl, {
         game: { ...view, id },
         api,
         onSend: (action) => sendAction(action),
+        ...(speech ? { speech } : {}),
       });
       if (view) {
         chatNo = Math.max(chatNo, view.events?.at(-1)?.no || 0); // it has read these from the view itself
@@ -1409,6 +1549,7 @@ export function show(container, params) {
     }, 1000);
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("keyup", onKeyUp);
+    document.addEventListener("pagehide", onPageHide);
   }
 
   void init();
@@ -1418,6 +1559,10 @@ export function show(container, params) {
       destroyed = true;
       if (timer) clearInterval(timer);
       if (drainTimer) clearTimeout(drainTimer);
+      clearTimeout(reconnectQuietTimer);
+      voice.stop(); // leaving the page stops everything
+      closeSoundPanel();
+      document.removeEventListener("pagehide", onPageHide);
       try { liveHandle?.close(); } catch { /* already closed */ }
       try { chat?.destroy(); } catch { /* already destroyed */ }
       try { map?.destroy(); } catch { /* already destroyed */ }
