@@ -346,7 +346,7 @@ async function playNow(button) {
   try {
     let name = String(store.get(NAME_KEY, "") || "").trim();
     if (!name) {
-      const input = el("input", { type: "text", maxlength: 40, value: "", "aria-label": "Your name" });
+      const input = el("input", { type: "text", maxlength: 40, value: TABLE_NAMES[0], "aria-label": "Your name" });
       const answer = await dialog({
         title: "Your name",
         body: field({ label: "Your name", help: "The table will know you by it. Remembered on this device.", input }),
