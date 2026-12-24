@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
 import json
 import math
 import os
@@ -275,13 +276,15 @@ class Series:
         records, _ = self._load_results()
         return [record["id"] for record in records]
 
-    def _append_result(self, record: dict[str, Any]) -> None:
-        """One line, flushed and fsynced, before the next game starts.
+    def _append_result(self, record: dict[str, Any]) -> bool:
+        """One line, flushed and fsynced, before the next game starts. False: another worker has written this game.
 
         Several workers share the file: looking for a broken last line and cutting it away must not
         overlap with another worker's append, or its finished game would be cut away too."""
         with _folder_lock(self.folder):
-            _, truncated = self._load_results()
+            written, truncated = self._load_results()
+            if any(other["id"] == record["id"] for other in written):
+                return False
             if truncated is not None:
                 with open(self.results_path, "r+b") as handle:
                     handle.truncate(truncated)
@@ -300,6 +303,7 @@ class Series:
                 handle.write(json.dumps(record, sort_keys=True) + "\n")
                 handle.flush()
                 os.fsync(handle.fileno())
+        return True
 
     def _note_failure(self, game_id: Any, why: str) -> None:
         with self._lock:
@@ -390,13 +394,16 @@ class Series:
             self._note_failure(spec["id"], "the game ended without a ranking")
             return "failed"
         try:
-            self._append_result(record)
+            if not self._append_result(record):
+                return "done"
         except Exception as exc:
             self._note_failure(spec["id"], f"could not write the result: {exc}")
             return "failed"
         if self.scoreboard is not None and record.get("ranking"):
             try:
-                self.scoreboard.record(_scoreboard_entry(record, spec))
+                # known by folder and game: a result line lost by hand is played again, but not rated twice
+                place = hashlib.sha256(str(self.folder.resolve()).encode()).hexdigest()[:16]
+                self.scoreboard.record({**_scoreboard_entry(record, spec), "id": f"{place}:{spec['id']}"})
             except Exception as exc:
                 self._note_failure(spec["id"], f"scoreboard: {exc}")
         return "done"

@@ -1166,12 +1166,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             games.append(item)
         self._json(200, {"games": games})
 
+    def _seat_name(self, raw: dict, index: int) -> str:
+        """The name of a seat on one line: it is shown to people and told to models."""
+        name = " ".join("".join(ch if ch.isprintable() else " " for ch in self._str(raw, "name", maximum=100)).split())
+        self._need(name != "", f"seat {index}: the name is empty")
+        return name
+
     def _seat_spec(self, raw: Any, known_models: set[str], index: int) -> dict:
         """One seat spec, validated exactly as at creation; used for create and replace alike."""
         self._need(isinstance(raw, dict), f"seat {index} must be an object")
         kind = raw.get("kind")
         self._need(kind in _SEAT_KINDS, f"seat {index}: kind must be person, llm or bot")
-        spec: dict[str, Any] = {"kind": kind, "name": self._str(raw, "name", maximum=100)}
+        spec: dict[str, Any] = {"kind": kind, "name": self._seat_name(raw, index)}
         if kind == "llm":
             model_id = raw.get("model_id")
             self._need(isinstance(model_id, str) and model_id in known_models,
@@ -1258,23 +1264,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._room_info(record, meta)
         self._json(201, self._tokens(record))
 
-    def _hide_who_plays(self, seats: list[dict]) -> None:
+    def _hide_who_plays(self, seats: list[dict]) -> dict[int, str]:
         """A seat named after its model or its bot would tell every player whom they face: it gets a plain name.
 
-        Which model sits where is shown to people when the minds are open, never at the table."""
+        Which model sits where is shown to people when the minds are open, never at the table. The start of such a
+        word tells it as well ("Greed" for the greedy bot). Returns the names given, by seat."""
+        given: dict[int, str] = {}
         taken = {str(seat["name"]).casefold() for seat in seats}
-        for seat in seats:
+        for number, seat in enumerate(seats):
             if seat["kind"] == "person":
                 continue
-            told = {str(seat.get("bot") or "").casefold(), str(seat.get("model_id") or "").casefold()}
+            told = {str(seat.get(key) or "").casefold() for key in ("bot", "model_id", "personality")}
             for entry in self.server.book.list() if seat["kind"] == "llm" else []:
                 if entry["id"] == seat.get("model_id"):
                     told |= {str(entry.get("name") or "").casefold(), str(entry.get("model") or "").casefold()}
             name = str(seat["name"]).casefold()
-            if any(word and word in name for word in told):
+            parts = [part for part in re.split(r"[\W_]+", name) if len(part) >= 4]
+            starts = [piece for word in told for piece in re.split(r"[\W_]+", word) if piece]
+            if any(word and word in name for word in told) \
+                    or any(piece.startswith(part) for part in parts for piece in starts):
                 seat["name"] = next(plain for plain in (*_PLAIN_NAMES, *(f"Player {n}" for n in range(1, 20)))
                                     if plain.casefold() not in taken)
                 taken.add(seat["name"].casefold())
+                given[number] = seat["name"]
+        return given
+
+    @staticmethod
+    def _rename_players(game: Game, given: dict[int, str]) -> None:
+        """A save from elsewhere carries the old names in its state and its first event too. Only the loaded copy
+        changes; the saved events stay as they are, their chain of hashes would break."""
+        for number, name in given.items():
+            game.state.players[number].name = name
+            for event in game.events:
+                names = event["data"].get("names") if event.get("type") == "game_started" else None
+                if isinstance(names, list) and number < len(names):
+                    names[number] = name
 
     def _open_saved(self, game_id: str) -> None:
         """POST /api/games/ID/open (admin): load a saved game, paused, with new tokens.
@@ -1316,7 +1340,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
             known_models = {m["id"] for m in self.server.book.list()}
             seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
-            self._hide_who_plays(seats)  # also in a save from before names were hidden
+            self._rename_players(game, self._hide_who_plays(seats))  # also in a save from before names were hidden
             # seats given away before a restart stay free: they are not tokened again here
             record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
                                     counted=bool(meta.get("counted", True)), paused=True,
@@ -1574,7 +1598,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
                 known_models = {m["id"] for m in self.server.book.list()}
                 seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
-                self._hide_who_plays(seats)
+                self._rename_players(game, self._hide_who_plays(seats))
                 defer_cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
                 watch_entry = self.server.watch_vault.get(game_id) if getattr(self.server, "watch_vault", None) else None
                 record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
@@ -2428,11 +2452,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if ranking:
                         # habits first: both books take the game at most once (the book keeps game ids,
                         # the scoreboard the recorded flag), so a retry after a fault cannot double-count
-                        self._record_habits(record)
+                        kept = self._record_habits(record)
                         self.server.scoreboard.record({"ranking": ranking, "counted": True,
-                                                       "reason": f"game {record.id}"})
-                        record.recorded = True
-                        self.server.store.set_meta(record.id, recorded=True)
+                                                       "reason": f"game {record.id}", "id": record.id})
+                        if kept:  # otherwise both are tried again later; neither counts a game twice
+                            self.server.store.set_meta(record.id, recorded=True)
+                            record.recorded = True
         except Exception as exc:
             self.server.log_lines.append(f"scoreboard record failed: {type(exc).__name__}")
         self._maybe_interviews(record)
@@ -2549,10 +2574,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 items.sort(key=lambda entry: entry.get("seat") if isinstance(entry.get("seat"), int) else 0)
                 self._set_interviews(record, {"state": "running", "items": items})
 
-            _interview.run(seats, ask, save, record.interview_stop)
+            answers = _interview.run(seats, ask, save, record.interview_stop)
             if not record.interview_stop.is_set():
-                current = self._interviews_meta(record)
-                self._set_interviews(record, {"state": "done", "items": (current or {}).get("items", [])})
+                # what was answered now comes from memory: a write that failed on the way loses nothing
+                items = {item["seat"]: item for item in (self._interviews_meta(record) or {}).get("items", [])
+                         if isinstance(item, dict) and isinstance(item.get("seat"), int)}
+                items.update({item["seat"]: item for item in answers})
+                self._set_interviews(record, {"state": "done", "items": [items[seat] for seat in sorted(items)]})
         except Exception as exc:
             self.server.log_lines.append(f"interviews failed: {type(exc).__name__}")
         finally:
@@ -2574,8 +2602,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             entries.append({"setup": row["setup"], "games": row["games"], **said})
         self._json(200, {"entries": entries})
 
-    def _record_habits(self, record: GameRecord) -> None:
-        """Add one finished counted game to the HabitBook; a fault here never stops a game."""
+    def _record_habits(self, record: GameRecord) -> bool:
+        """Add one finished counted game to the HabitBook; a fault here never stops a game. False: not written."""
         try:
             state = record.game.state
             settings = state.settings
@@ -2590,9 +2618,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     continue  # never a name of a person
                 if seat < len(seats):
                     entries.append({"setup": self._setup_key(record, seat), "counts": seats[seat]})
-            self.server.habits_book.add(record.id, entries)
+            return self.server.habits_book.add(record.id, entries)
         except Exception as exc:
             self.server.log_lines.append(f"habits record failed: {type(exc).__name__}")
+            return False
 
     # -- /api/series (admin): tournaments ------------------------------------------------------
 

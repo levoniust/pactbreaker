@@ -90,7 +90,7 @@ def test_names_do_not_break_the_phone_layout(web):
     # make the other seat whose turn it is (if we are first, place armies; if the other
     # is first, the game is already waiting for them)
     title = page.locator(".g-turn-title").inner_text() if page.locator(".g-turn-title").count() else ""
-    if "Place" in title:
+    if "Set up" in title:
         _place_first_land(page)
     sentence = page.locator(".g-turn-sentence")
     sentence.wait_for(timeout=10000)

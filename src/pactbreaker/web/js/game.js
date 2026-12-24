@@ -1098,16 +1098,18 @@ export function show(container, params) {
     const total = due();
     const placed = [...placing.values()].reduce((sum, value) => sum + value, 0);
     const remaining = Math.max(0, total - placed);
+    const setUp = phaseNow() === "placement"; // once, before round 1; it looks like the new armies of every turn
+    const why = setUp ? "Your starting armies, only once. " : view?.round === 1 ? "Every turn begins with new armies. " : "";
     const sentence = remaining === 0
       ? "All placed. Use Place armies to carry on."
       : placeSelected !== null && isInt(placeSelected)
         ? `${landName(placeSelected)} is chosen: each click on a land adds 1 army, or put the rest here.`
-        : matchMedia("(pointer: coarse)").matches ? "Each tap on one of your lands adds 1 army. Press and hold adds 5."
-          : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.";
+        : matchMedia("(pointer: coarse)").matches ? why + "Each tap on one of your lands adds 1 army. Press and hold adds 5."
+          : why + "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.";
     const details = (pickReason || adviceText) ? el("div", { class: "g-turn-details" },
       ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : [])) : null;
-    turnShell(panel, remaining === 0 ? `All ${total} placed. Press Place armies` : `Place armies: ${remaining} of ${total} left`, sentence, [
+    turnShell(panel, remaining === 0 ? `All ${total} placed. Press Place armies` : setUp ? `Set up: ${remaining} of ${total} armies left` : `New armies: ${remaining} of ${total} left`, sentence, [
       el("button", { type: "button", class: "btn small", disabled: adviceBusy || remaining === 0, onclick: suggestPlacement }, "Suggest"),
       el("button", { type: "button", class: "btn small", disabled: placeSelected === null || remaining === 0,
         onclick: () => {
@@ -1259,7 +1261,10 @@ export function show(container, params) {
     const result = board ? attackAdvice(board, seat, entries) : null;
     adviceBusy = false;
     if (!result) {
-      adviceText = "No good attack at 60% or better right now.";
+      const best = entries.reduce((top, entry) => (!top || entry.chance > top.chance ? entry : top), null);
+      adviceText = "No good attack at 60% or better right now."
+        + (best ? ` The best is ${landName(best.from)} against ${landName(best.to)}: ${percentOf(best.chance)}.` : "")
+        + " To stop attacking, press No more attacks.";
     } else {
       attackFrom = result.from;
       attackTo = result.to;

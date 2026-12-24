@@ -941,7 +941,8 @@ class Store:
             raise SaveError("bad_state", f"cannot rebuild fork source: {exc}") from exc
         new_meta = dict(meta)
         new_meta["counted"] = False
-        new_meta.pop("interviews", None)  # the copy has its own end, and its own interviews after it
+        if src_state.get("phase") != "over":  # the copy goes on: it has its own end, and its own interviews after it
+            new_meta.pop("interviews", None)
         new_meta.pop("cheat", None)  # the copy starts with minds closed, also when it is opened again later
         round_ = src_state.get("round", 1)
         turn_no = src_state.get("turn_no", 0)

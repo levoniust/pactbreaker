@@ -60,10 +60,16 @@ def _players(view: Any) -> list[dict[str, Any]]:
     return []
 
 
+def _one_line(text: str) -> str:
+    """No line breaks, control characters or double quotes: nothing a player wrote can look like a line of ours."""
+    safe = "".join(ch if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Zl", "Zp") else " " for ch in text)
+    return " ".join(safe.replace('"', "'").split())
+
+
 def _name(view: Any, seat: int) -> str:
     for player in _players(view):
         if player.get("seat") == seat and isinstance(player.get("name"), str) and player["name"].strip():
-            return player["name"]
+            return _one_line(player["name"]) or f"Player {seat + 1}"
     return f"Player {seat + 1}"
 
 
@@ -150,8 +156,7 @@ def _note_list(notes: Any) -> list[str]:
     out = []
     for item in notes:
         if isinstance(item, str) and item.strip():
-            safe = "".join(ch if unicodedata.category(ch) not in ("Cc", "Cf", "Cs") else " "
-                           for ch in item).strip()
+            safe = _one_line(item)
             if safe:
                 out.append(safe)
     return out
@@ -302,18 +307,11 @@ def _seat_parts(entry: Any) -> dict[str, Any]:
 def _call_ask(ask: Any, seat: dict[str, Any], messages: list[dict[str, str]], timeout: float) -> Any:
     try:
         params = inspect.signature(ask).parameters
-        accepts = set(params)
-        if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()) \
-                or "timeout" in accepts or "effort" in accepts:
-            kwargs: dict[str, Any] = {}
-            if "timeout" in accepts or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
-                kwargs["timeout"] = timeout
-            if "effort" in accepts or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
-                kwargs["effort"] = EFFORT
-            return ask(seat, messages, **kwargs)
     except (ValueError, TypeError):
-        pass
-    return ask(seat, messages)
+        params = {}
+    anything = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    offered = {"timeout": timeout, "effort": EFFORT}
+    return ask(seat, messages, **{key: value for key, value in offered.items() if anything or key in params})
 
 
 def _answer_text(result: Any) -> str | None:
@@ -341,6 +339,8 @@ def run(seats: Any, ask: Any, save: Any, stop: Any = None) -> list[dict[str, Any
         if seat.get("kind") is not None and seat.get("kind") != "llm":
             continue
         number = seat.get("seat") if _is_int(seat.get("seat")) else 0
+        if any(item["seat"] == number for item in results):
+            continue  # every seat is asked once
         messages = questions(seat.get("view"), number, seat.get("notes"))
         outcome: dict[str, Any] = {}
         box: dict[str, Any] = {}

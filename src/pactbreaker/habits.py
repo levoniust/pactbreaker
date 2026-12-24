@@ -91,6 +91,9 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
     winner: int | None = None
     started = False
 
+    def at_table(value: Any) -> bool:
+        return _is_int(value) and 0 <= value < len(counts)
+
     def lands_of(seat: int) -> int:
         return sum(1 for o in owner if o == seat)
 
@@ -133,7 +136,7 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
                 armies[frm] = max(0, armies[frm] - n)
                 armies[dst] = n
                 owner[dst] = seat
-                if _is_int(seat):
+                if at_table(seat):
                     counts[seat]["lands_taken"] += 1
                     if world is not None:
                         region = _region_of(world, dst)
@@ -157,7 +160,7 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
                 if _is_int(t) and 0 <= t < len(owner):
                     armies[t] = 0
                     owner[t] = None
-        elif kind == "turn_started" and _is_int(seat) and seat < len(counts):
+        elif kind == "turn_started" and at_table(seat):
             counts[seat]["turns"] += 1
             counts[seat]["turns_with_talk"] += 1 if can_talk else 0
         elif kind == "attack_started":
@@ -165,7 +168,7 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
             defender = data.get("defender")
             src_armies = data.get("armies")
             defenders = data.get("defenders")
-            if not (_is_int(attacker) and 0 <= attacker < len(counts)):
+            if not (at_table(attacker)):
                 continue
             open_attacks.append({"attacker": attacker, "defender": defender if _is_int(defender) else None})
             counts[attacker]["attacks_started"] += 1
@@ -174,7 +177,7 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
                                          attack_dice=attack_dice, defend_dice=defend_dice)
             if chance < 0.5:
                 counts[attacker]["attacks_low_chance"] += 1
-            if _is_int(defender) and defender < len(counts):
+            if at_table(defender):
                 rivals = [lands_of(s) for s in range(len(counts)) if s != attacker and lands_of(s) > 0]
                 if len(set(rivals)) > 1:
                     counts[attacker]["attacks_with_choice"] += 1
@@ -190,7 +193,7 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
                     counts[attack["attacker"]]["attacks_won"] += 1
         elif kind == "message":
             frm, to, text = data.get("from"), data.get("to"), data.get("text")
-            if _is_int(frm) and frm < len(counts):
+            if at_table(frm):
                 letters = len(text) if isinstance(text, str) else 0
                 if to == "all":
                     counts[frm]["messages_public"] += 1
@@ -200,13 +203,13 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
                     counts[frm]["letters_private"] += letters
         elif kind == "offer":
             frm, to = data.get("from"), data.get("to")
-            if _is_int(frm) and frm < len(counts):
+            if at_table(frm):
                 counts[frm]["pacts_offered"] += 1
-            if _is_int(to) and to < len(counts):
+            if at_table(to):
                 counts[to]["offers_received"] += 1
         elif kind == "answer":
             frm = data.get("from")
-            if _is_int(frm) and frm < len(counts) and data.get("answer") == "accept":
+            if at_table(frm) and data.get("answer") == "accept":
                 counts[frm]["offers_accepted"] += 1
         elif kind == "pact_signed":
             pact_id = data.get("pact_id")
@@ -216,14 +219,14 @@ def habits(events: list[dict], seats: list[dict] | None, world: Any = None,
                 pacts[pact_id] = {"last_round": round_no + rounds}
         elif kind == "pact_broken":
             by = data.get("by")
-            if _is_int(by) and by < len(counts):
+            if at_table(by):
                 counts[by]["pacts_broken"] += 1
                 pact = pacts.get(data.get("pact_id"))
                 if pact and round_no == pact["last_round"]:
                     counts[by]["pacts_broken_last_round"] += 1
         elif kind == "pact_ended":
             for kept_seat in data.get("kept") or []:
-                if _is_int(kept_seat) and 0 <= kept_seat < len(counts):
+                if at_table(kept_seat):
                     counts[kept_seat]["pacts_kept"] += 1
         elif kind == "eliminated":
             dead = data.get("seat")  # the envelope seat is the player who was active, not the one out
@@ -287,13 +290,13 @@ class HabitBook:
                 return
         self._data = data
 
-    def add(self, game_id: str, entries: list[dict]) -> None:
-        """Add one finished game; a game id already in the book changes nothing."""
+    def add(self, game_id: str, entries: list[dict]) -> bool:
+        """Add one finished game; a game id already in the book changes nothing. False: it could not be written."""
         if not isinstance(game_id, str) or not game_id:
             raise ValueError("game_id must be a non-empty string")
         with self._lock:
             if game_id in self._data["games"]:
-                return
+                return True
             merged: dict[str, dict[str, int]] = {}
             for entry in entries if isinstance(entries, list) else []:
                 if not isinstance(entry, dict):
@@ -315,8 +318,9 @@ class HabitBook:
             try:
                 self._save(new)
             except Exception:
-                return  # the file stays as it was; the game is not recorded, and nothing stops
+                return False  # the file stays as it was; the game is not recorded, and nothing stops
             self._data = new
+            return True
 
     def entries(self) -> list[dict]:
         """One row per setup seen so far: setup, games and its counts, by setup key."""

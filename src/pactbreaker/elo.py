@@ -67,7 +67,7 @@ class Scoreboard:
     """One JSON file with ratings, per-setup records and the log of every game, counted or not.
 
     `record(result)` takes {"ranking": [[key, ...], ...] best first, "counted": bool = True,
-    "reason": str}. Uncounted games (cheat code, Open minds, handicaps) are listed but change
+    "reason": str, "id": str}; a game with an id that was recorded before is left out. Uncounted games (cheat code, Open minds, handicaps) are listed but change
     nothing. Every write goes to a new file first and then replaces the old one, so a kill at
     any moment leaves the previous file intact.
     """
@@ -96,7 +96,10 @@ class Scoreboard:
                     raise ValueError("ranking entries must be setup key strings")
         counted = bool(result.get("counted", True))
         reason = str(result.get("reason", ""))
+        game_id = result.get("id")
         with self._lock:
+            if game_id is not None and any(entry.get("id") == game_id for entry in self._data["log"]):
+                return  # this game is on the board already
             before = copy.deepcopy(self._data)
             entry: dict[str, Any] = {
                 "game": len(self._data["log"]) + 1,
@@ -104,6 +107,8 @@ class Scoreboard:
                 "counted": counted,
                 "reason": reason,
             }
+            if game_id is not None:
+                entry["id"] = game_id
             setups = {key for group in ranking for key in group}
             for key in setups:  # seen even in an uncounted game; counters move only when counted
                 self._data["stats"].setdefault(key, {"games": 0, "wins": 0, "losses": 0, "ties": 0})

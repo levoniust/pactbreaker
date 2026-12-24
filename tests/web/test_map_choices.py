@@ -63,23 +63,34 @@ def to_attack(page):
 def test_placement_title_counts_down_and_preview_shows_plus(page_game):
     page, game = page_game
     page.locator(".g-turn").wait_for(timeout=5000)
-    assert wait_turn_text(page, "Place armies:"), page.locator(".g-turn").inner_text()
+    assert wait_turn_text(page, "Set up:"), page.locator(".g-turn").inner_text()
     title = page.locator(".g-turn-title").inner_text()
-    match = re.match(r"Place armies: (\d+) of (\d+) left", title)
+    match = re.match(r"Set up: (\d+) of (\d+) armies left", title)
     assert match, title
     remaining, total = int(match.group(1)), int(match.group(2))
     land = page.locator(".pb-land.pb-pickable").first
     land.click()
     page.wait_for_timeout(200)
     assert "+1" in land.locator(".pb-land-army").text_content()
-    assert page.locator(".g-turn-title").inner_text() == f"Place armies: {remaining - 1} of {total} left"
+    assert page.locator(".g-turn-title").inner_text() == f"Set up: {remaining - 1} of {total} armies left"
+    assert_clean(page._web)
+
+
+def test_setting_up_and_new_armies_look_different(page_game):
+    page, _ = page_game
+    assert wait_turn_text(page, "Your starting armies, only once.")
+    page.locator(".pb-land.pb-pickable").first.click()
+    page.get_by_role("button", name="Place them all here", exact=True).click(timeout=5000)
+    page.get_by_role("button", name="Place armies", exact=True).click(timeout=5000)
+    page.locator(".g-turn-title", has_text="New armies:").wait_for(timeout=8000)
+    assert "Every turn begins with new armies." in page.locator(".g-turn").inner_text()
     assert_clean(page._web)
 
 
 def test_placement_suggest_chooses_without_placing(page_game):
     page, game = page_game
     page.locator(".g-turn").wait_for(timeout=5000)
-    assert wait_turn_text(page, "Place armies:")
+    assert wait_turn_text(page, "Set up:")
     page.get_by_role("button", name="Suggest", exact=True).click()
     page.locator(".g-advice").wait_for(timeout=5000)
     page.locator(".pb-land.pb-from").wait_for(timeout=5000)
@@ -288,7 +299,7 @@ def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
         while time.monotonic() - start < 12.0:
             if page.locator(".g-turn").count() and page.locator(".g-turn-title").count():
                 title = page.locator(".g-turn-title").inner_text()
-                if title.startswith("Place armies:") or title.startswith("All "):
+                if title.startswith(("Set up:", "New armies:")) or title.startswith("All "):
                     break
             page.wait_for_timeout(120)
         pickable = page.locator(".pb-land.pb-pickable")
@@ -309,7 +320,7 @@ def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
         # wait until it is the person's turn again (title counts down again)
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            if page.locator(".g-turn-title").count() and page.locator(".g-turn-title").inner_text().startswith("Place armies:"):
+            if page.locator(".g-turn-title").count() and page.locator(".g-turn-title").inner_text().startswith(("Set up:", "New armies:")):
                 break
             page.wait_for_timeout(150)
         if page.locator(".g-waited").count():
