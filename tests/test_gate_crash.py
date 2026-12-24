@@ -9,6 +9,7 @@ real-server run skips until server.py, store.py and engine.py all exist.
 
 from __future__ import annotations
 
+import itertools
 import hashlib
 import importlib.util
 import json
@@ -543,8 +544,9 @@ def test_a_finished_game_is_checked_and_replaced(monkeypatch, tmp_path):
     fake_argv(monkeypatch, tmp_path)
     monkeypatch.setenv("FAKE_INTERVAL", "0.01")
     short = {"players": 2, "territories": 12, "regions": 3, "win_mode": "round_limit", "round_limit": 1}
+    delays = itertools.cycle((0.05, 0.05, 0.8))  # now and then long enough to finish, on a busy computer too
     result = run_campaign(8, ["greedy", "defender"], folder=str(tmp_path / "run"), parallel=1,
-                          kill_delay=lambda: 0.05, settings=short)
+                          kill_delay=lambda: next(delays), settings=short)
     assert result["errors"] == [], result["errors"]
     assert result["ok"], result
     assert result["counted"] >= 8

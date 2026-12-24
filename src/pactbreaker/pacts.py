@@ -452,18 +452,18 @@ def _break_pact(state: Any, pact: Pact, breaker: int, why: str, emit: Any) -> bo
     if pact.status != "active" or breaker not in (pact.a, pact.b):
         return False
     victim = _other(pact, breaker)
-    was_collected = pact.collected
-    pact.status = "broken"
-    pact.broken_by = breaker
-    _player(state, breaker).pacts_broken += 1
-    if was_collected:
+    if pact.collected:
         victim_player = _player(state, victim)
         victim_player.reserve += _stake_total(pact, breaker) + _stake_total(pact, victim)
     else:
         stake_taken = _take(state, breaker, pact.stakes.get(breaker, ()))
         sweet_taken = _take(state, breaker, pact.sweeteners.get(breaker, ()))
         _player(state, victim).reserve += sum(n for _t, n in stake_taken) + sum(n for _t, n in sweet_taken)
-        _emit_armies_left(emit, breaker, stake_taken, sweet_taken)
+        pact.stakes[breaker], pact.sweeteners[breaker] = stake_taken, sweet_taken  # what was there, not what was promised
+        _emit_armies_left(emit, breaker, stake_taken, sweet_taken)  # still partners: in the fog the victim sees it too
+    pact.status = "broken"
+    pact.broken_by = breaker
+    _player(state, breaker).pacts_broken += 1
     _emit(
         emit,
         "pact_broken",

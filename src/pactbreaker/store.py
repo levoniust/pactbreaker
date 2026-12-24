@@ -1148,7 +1148,10 @@ class TokenVault:
             return self._persist()
 
     def _persist(self) -> bool:
-        """Write the in-memory entries atomically with mode 0600. Called with the lock held."""
+        """Write the in-memory entries atomically with mode 0600. Called with the lock held.
+
+        After a failure memory keeps the new state on purpose: the next write that works puts it right. Going back
+        would bring a link to life again that somebody has just ended."""
         tmp_path: str | None = None
         try:
             parent = os.path.dirname(os.path.abspath(self.path))
