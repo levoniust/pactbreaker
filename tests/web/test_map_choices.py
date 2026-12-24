@@ -187,9 +187,9 @@ def test_attack_suggest_chooses_without_sending(page_game):
     assert to_attack(page)
     before = view_of(page._web, game)
     page.get_by_role("button", name="Suggest", exact=True).click()
-    page.locator(".g-advice", has_text=re.compile("^(Suggested|No good attack|Take|.*region)")).wait_for(timeout=6000)
+    page.locator(".g-advice, .g-region", has_text=re.compile("^(Suggested|No good attack|With it all of)")).wait_for(timeout=6000)
     # the map is random: now and then no attack has a chance of 60 %, and then nothing may be chosen
-    chosen = 0 if "No good attack" in page.locator(".g-advice").inner_text() else 1
+    chosen = 0 if "No good attack" in page.locator(".g-advice, .g-region").inner_text() else 1
     assert page.locator(".pb-land.pb-from").count() == chosen
     assert page.locator(".pb-land.pb-to").count() == chosen
     after = view_of(page._web, game)
@@ -512,3 +512,110 @@ def test_a_guest_is_told_what_only_the_host_may_do(gweb, where):
     page.get_by_role("link", name="Back to the start menu").click()
     page.get_by_role("heading", name="Pactbreaker").first.wait_for(timeout=5000)
     context.close()
+
+
+def test_the_panel_tells_how_far_a_region_is(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page.get_by_role("button", name="Suggest").wait_for(timeout=8000)
+    view = view_of(gweb, game)
+    lands, regions = view["territories"], {r["id"]: r for r in view["world"]["regions"]}
+    mine = [i for i, land in enumerate(lands) if land["owner"] == 0]
+    for number in mine[:4]:
+        page.locator(f'.pb-land[data-id="{number}"]').press("Enter")
+        page.wait_for_timeout(150)
+        region = regions[view["world"]["territories"][number]["region"]]
+        members = [i for i, land in enumerate(view["world"]["territories"]) if land["region"] == region["id"]]
+        held = sum(i in mine for i in members)
+        line = page.locator(".g-region").inner_text()
+        assert region["name"] in line and f"+{region['bonus']} " in line, line
+        if held == len(members):
+            assert "is yours" in line
+        elif held == len(members) - 1:
+            assert line.startswith("Only ") and "is missing" in line
+        else:
+            assert f"You hold {held} of {len(members)} lands" in line
+        asked = page.locator(".pb-region-label.is-asked")
+        assert asked.count() == 1 and asked.get_attribute("data-region") == str(region["id"])
+        page.get_by_role("button", name="Undo").click()
+    assert_clean(gweb)
+
+
+def test_an_attack_says_what_it_does_to_a_region(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page._web = gweb
+    assert to_attack(page)
+    seen = set()
+    view = view_of(gweb, game)
+    world, owner = view["world"], [land["owner"] for land in view["territories"]]
+    for pair in world["edges"]:
+        for source, target in (pair, pair[::-1]):
+            if owner[source] != 0 or owner[target] in (0, None) or view["territories"][source]["armies"] < 2:
+                continue
+            if page.get_by_role("button", name="Cancel").count():
+                page.get_by_role("button", name="Cancel").click()
+            for land in (source, target):
+                page.locator(f'.pb-land[data-id="{land}"]').press("Enter")
+                page.wait_for_timeout(80)
+            if "attacks" not in page.locator(".g-turn-title").inner_text():
+                continue
+            region = world["territories"][target]["region"]
+            others = [owner[i] for i, land in enumerate(world["territories"]) if land["region"] == region and i != target]
+            line = page.locator(".g-region")
+            if all(who == 0 for who in others):
+                assert "is yours" in line.inner_text()
+                seen.add("mine")
+            elif all(who == owner[target] for who in others):
+                assert line.inner_text().startswith("It takes ")
+                seen.add("theirs")
+            else:
+                assert line.count() == 0
+                seen.add("nothing")
+    assert seen
+    assert_clean(gweb)
+
+
+def test_typing_into_a_name_field_replaces_the_name(gweb):
+    page = gweb.new_page((1280, 800))
+    page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", gweb.admin_token)
+    page.goto(f"{gweb.base_url.rstrip('/')}/#/new")
+    page.reload()
+    field = page.get_by_label("Seat 1: name at the table")
+    field.wait_for(timeout=8000)
+    assert field.input_value()
+    field.click(delay=120)  # as slow as a hand
+    page.wait_for_timeout(100)
+    page.keyboard.type("Robin")
+    assert field.input_value() == "Robin"
+    field.click()  # a second click sets the cursor as usual
+    page.keyboard.press("End")
+    page.keyboard.type("a")
+    assert field.input_value() == "Robina"
+    assert_clean(gweb)
+
+
+def test_a_round_limit_starts_with_a_number_that_works(gweb):
+    page = gweb.new_page((1280, 800))
+    page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", gweb.admin_token)
+    page.goto(f"{gweb.base_url.rstrip('/')}/#/new")
+    page.reload()
+    win = page.get_by_label("The way to win")
+    win.wait_for(timeout=8000)
+    win.select_option("round_limit")
+    rounds = page.locator(".s-top input[type=number]")
+    assert rounds.input_value() == "12"
+    page.wait_for_timeout(900)
+    assert page.locator(".s-problem:visible").count() == 0
+    rounds.click()
+    rounds.fill("")
+    page.keyboard.type("10", delay=60)  # and nothing else: the field keeps the cursor
+    page.wait_for_timeout(1300)
+    assert rounds.input_value() == "10" and page.evaluate("document.activeElement.value") == "10"
+    page.get_by_role("button", name="Start", exact=True).click()
+    page.wait_for_url("**/#/game/*", timeout=8000)
+    game = page.url.rsplit("/", 1)[1].split("?")[0]
+    seen = page.evaluate("id => JSON.parse(localStorage.getItem('pactbreaker.tokens'))[id]", game)
+    status, view, *_ = gweb.request("GET", f"/api/games/{game}", token=seen["host"] or seen["token"])
+    assert view["settings"]["round_limit"] == 10 and view["settings"]["win_mode"] == "round_limit"
+    assert_clean(gweb)

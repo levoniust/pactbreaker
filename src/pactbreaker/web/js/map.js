@@ -785,14 +785,16 @@ export function createMap(container, worldInput, themeInput) {
   }
 
   function refreshRegionVisibility() {
+    const chosen = territoryById.get(selection?.to ?? selection?.from)?.region; // the panel speaks of this one
     for (const [regionId, label] of regionLabelById) {
+      label.classList.toggle("is-asked", regionId === chosen);
       if (regionMode.get(regionId) !== "hover") {
         label.style.display = "";
         continue;
       }
       const hoverRegion = hoveredId !== null ? territoryById.get(hoveredId)?.region : undefined;
       const focusRegion = focusedId !== null ? territoryById.get(focusedId)?.region : undefined;
-      label.style.display = hoverRegion === regionId || focusRegion === regionId ? "" : "none";
+      label.style.display = hoverRegion === regionId || focusRegion === regionId || chosen === regionId ? "" : "none";
     }
   }
 
@@ -951,6 +953,7 @@ export function createMap(container, worldInput, themeInput) {
     }));
   }
   function applySelection() {
+    refreshRegionVisibility();
     const hasChoices = selection.choices.size > 0;
     for (const entry of landById.values()) {
       const isChoice = selection.choices.has(entry.territory.id);

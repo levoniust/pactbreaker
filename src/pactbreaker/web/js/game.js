@@ -552,6 +552,38 @@ export function show(container, params) {
     return `${enemies.length > 1 ? "Strongest enemy next to it" : "The enemy next to it"}: ${seatInfo(ownerOf(top)).name} on ${landName(top)} with ${armiesOf(top)}.`;
   }
 
+  /** The region a land is in: {name, bonus, members} or null when it gives nothing. */
+  function regionOf(territoryId) {
+    const lands = view?.world?.territories || [];
+    const number = lands[territoryId]?.region;
+    const region = (view?.world?.regions || []).find((entry) => entry.id === number);
+    if (!region?.bonus) return null;
+    return { name: region.name, bonus: region.bonus, members: lands.map((land, index) => index).filter((index) => lands[index].region === number) };
+  }
+
+  const aTurn = (bonus) => `+${bonus} ${bonus === 1 ? "army" : "armies"} every turn`;
+
+  /** How far I am with the region of my land, in one sentence. */
+  function regionProgress(territoryId) {
+    const region = regionOf(territoryId);
+    if (!region) return "";
+    const missing = region.members.filter((entry) => ownerOf(entry) !== mySeat());
+    if (!missing.length) return `All of ${region.name} is yours: ${aTurn(region.bonus)}.`;
+    if (missing.length === 1) return `Only ${landName(missing[0])} is missing for all of ${region.name}: ${aTurn(region.bonus)}.`;
+    return `You hold ${region.members.length - missing.length} of ${region.members.length} lands of ${region.name} (all of them: ${aTurn(region.bonus)}).`;
+  }
+
+  /** What taking this land does to its region: mine complete, or somebody's bonus gone. */
+  function regionPrize(territoryId) {
+    const region = regionOf(territoryId);
+    if (!region) return "";
+    const others = region.members.filter((entry) => entry !== territoryId);
+    if (others.every((entry) => ownerOf(entry) === mySeat())) return `With it all of ${region.name} is yours: ${aTurn(region.bonus)}.`;
+    const owner = ownerOf(territoryId);
+    if (isInt(owner) && others.every((entry) => ownerOf(entry) === owner)) return `It takes ${region.name} from ${seatInfo(owner).name}, who gets ${aTurn(region.bonus)} for it.`;
+    return "";
+  }
+
   function attackSources() {
     const seat = mySeat();
     return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasEnemyNeighbour(entry));
@@ -1149,8 +1181,10 @@ export function show(container, params) {
         ? `${landName(placeSelected)} will have ${armiesOf(placeSelected) + (placing.get(placeSelected) || 0)}. ${nextDoor(placeSelected)}`
         : matchMedia("(pointer: coarse)").matches ? why + "Each tap on one of your lands adds 1 army. Press and hold adds 5."
           : why + (TOUCH ? "Each tap on one of your lands adds 1 army. Press and hold adds 5." : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.");
-    const details = (pickReason || adviceText) ? el("div", { class: "g-turn-details" },
+    const region = remaining > 0 && placeSelected !== null ? regionProgress(placeSelected) : "";
+    const details = (pickReason || adviceText || region) ? el("div", { class: "g-turn-details" },
       ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
+      ...(region ? [el("p", { class: "g-region" }, region)] : []),
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : [])) : null;
     turnShell(panel, remaining === 0 ? `All ${total} placed. Press Place armies` : setUp ? `Set up: ${remaining} of ${total} armies left` : `New armies: ${remaining} of ${total} left`, sentence, [
       el("button", { type: "button", class: "btn small", disabled: adviceBusy || remaining === 0, onclick: suggestPlacement }, "Suggest"),
@@ -1261,6 +1295,7 @@ export function show(container, params) {
       attackFrom !== null && attackTo !== null ? (oddsShown || "Chance: working out...") : "");
     const details = el("div", { class: "g-turn-details" }, ...(attackFrom !== null && attackTo !== null ? [stopControl, moveInControl, oddsLine] : []),
       ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
+      ...(attackTo !== null && regionPrize(attackTo) ? [el("p", { class: "g-region" }, regionPrize(attackTo))] : []),
       ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : []));
     if (attackFrom !== null && attackTo !== null && armiesKnown(attackTo)) void refreshOdds(attackFrom, attackTo, stopWhen, oddsLine);
     const actions = [];
@@ -1319,7 +1354,8 @@ export function show(container, params) {
       stopWhen = 1;
       oddsShown = null;
       pickReason = null;
-      adviceText = result.completesRegion ? result.reason : "Suggested: the best chance you have now.";
+      adviceText = result.completesRegion ? "" : // the line about the region says why
+        "Suggested: the best chance you have now.";
     }
     renderTurn();
   }

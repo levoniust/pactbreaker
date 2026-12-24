@@ -91,6 +91,7 @@ const SHAPE_HELP = {
 const CHOICE_WORDS = { shape: SHAPE_WORDS, win_mode: WIN_LABELS };
 const CHOICE_HELP = { shape: SHAPE_HELP, win_mode: WIN_HELP };
 // settings shown only at the top of the new-game page, never again in More settings
+const USUAL_ROUNDS = 12; // as in the quick game
 const TOP_ONLY = new Set(["players", "win_mode", "domination_share", "round_limit"]);
 // a 0 that means off or no limit, shown with a switch instead of a bare number
 const ZERO_WORDS = {
@@ -734,6 +735,10 @@ function newGameScreen(container) {
 
   function setValue(name, value) {
     state.changes[name] = value;
+    if (name === "win_mode") { // the way to win brings a number that works, instead of an error to repair
+      if (value === "round_limit" && !(effective("round_limit") >= 1)) state.changes.round_limit = USUAL_ROUNDS;
+      else if (value !== "round_limit" && state.changes.round_limit === USUAL_ROUNDS) delete state.changes.round_limit;
+    }
     if (name === "players") {
       adjustSeats();
       renderTop();
@@ -808,10 +813,19 @@ function newGameScreen(container) {
       return btn;
     };
     input.addEventListener("change", () => {
+      clearTimeout(typed);
       const raw = String(input.value).trim();
       const shown = Number(raw);
       if (raw === "" || !Number.isFinite(shown)) { input.value = String(shownValue); return; }
       onChange(toValue(shown));
+    });
+    let typed = null; // a number counts while it is typed, not only when the field is left
+    input.addEventListener("input", () => {
+      clearTimeout(typed);
+      typed = setTimeout(() => {
+        const shown = Number(input.value);
+        if (input.isConnected && input.value.trim() !== "" && Number.isFinite(shown) && shown >= min && shown <= max && shown !== shownValue) onChange(toValue(shown));
+      }, 500);
     });
     // the arrows move by one step, the way the buttons do, and not onto the browser's step grid
     input.addEventListener("keydown", (event) => {
@@ -1012,6 +1026,7 @@ function newGameScreen(container) {
       value: seat.name || "",
       placeholder: seat.open ? "Your friend chooses this later" : "Name at the table",
       "aria-label": `Seat ${index + 1}: name at the table`,
+      onfocus: (event) => { const field = event.target; requestAnimationFrame(() => { if (document.activeElement === field) field.select(); }); }, // typing replaces the name
       oninput: (event) => {
         seat.name = event.target.value;
         persistSeats();

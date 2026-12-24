@@ -475,6 +475,9 @@
   .pb-has-badges .pb-land-name { visibility: hidden; } /* room for numbers and chances; the panel below names both lands */
 }
 
+.pb-map-svg .pb-region-label.is-asked,
+.pb-map-svg.pb-has-badges .pb-region-label.is-asked { opacity: 1; fill: var(--accent); }
+
 .pb-land-plus {
   font-size: 0.6em;
   fill: var(--text);

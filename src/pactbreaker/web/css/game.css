@@ -941,3 +941,5 @@
     font-size: 20px;
   }
 }
+
+.g-region { margin: 0; color: var(--accent); }
