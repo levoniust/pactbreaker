@@ -551,12 +551,18 @@
 }
 
 /* the fixed bar at the bottom: the estimate and the big Start button */
-.s-bar {
+/* the fixed bottom of the new-game screen: the paid-model box sits above the bar */
+.s-bottom {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 20;
+  display: flex;
+  flex-direction: column;
+}
+
+.s-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -565,6 +571,38 @@
   background: var(--panel);
   border-top: 1px solid var(--line);
   box-shadow: 0 -6px 18px rgb(0 0 0 / 0.25);
+}
+
+/* the paid-model box: shown only while a seat is a cloud model */
+.s-cloud-box {
+  padding: 10px clamp(12px, 4vw, 32px);
+  background: var(--panel);
+  border-top: 2px solid var(--warn);
+}
+
+.s-cloud-box[hidden],
+.s-cloud-estimate[hidden] {
+  display: none;
+}
+
+.s-cloud-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-weight: 600;
+}
+
+.s-cloud-help,
+.s-cloud-estimate {
+  margin: 4px 0 0;
+  color: var(--dim);
+}
+
+/* the bottom area is taller with the box shown; keep the page content clear of it */
+body.has-cloud-box .s-new {
+  padding-bottom: 300px;
 }
 
 .s-bar-text {

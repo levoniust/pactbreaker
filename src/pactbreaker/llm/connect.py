@@ -48,6 +48,11 @@ class Refused(ConnectError):
     """HTTP 4xx other than 408 and 429: the request itself is wrong; waiting will not help."""
 
 
+class UsedUp(Offline, Refused):
+    """The request limit of the game is spent. Nothing is sent; like an offline model the game waits, until
+    the limit is raised: emergency moves would be a bad deal for somebody who pays."""
+
+
 class NeedsKey(Refused):
     """HTTP 401 or 403: the server answers, but only with a key."""
 
@@ -96,11 +101,18 @@ class Budget:
         self._lock = threading.Lock()
 
     def take(self) -> None:
-        """Spend one request. Raises Refused, before anything is sent, when the limit is used up."""
+        """Spend one request. Raises UsedUp, before anything is sent, when the limit is reached."""
         with self._lock:
             if self.used >= self.limit:
-                raise Refused("the request limit for this game is used up")
+                raise UsedUp("the request limit for this game is used up")
             self.used += 1
+
+    def allow(self, more: int) -> None:
+        """`more` requests from now on, whatever was left of the old limit."""
+        if isinstance(more, bool) or not isinstance(more, int) or more < 1:
+            raise ValueError("more must be an integer >= 1")
+        with self._lock:
+            self.limit = self.used + more
 
 
 @dataclass

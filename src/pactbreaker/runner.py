@@ -294,7 +294,7 @@ class Runner:
 
     def _llm_turn(self, seat: int, w: dict[str, Any], gen: int, epoch: int) -> None:
         """Ask the LlmSeat until its turn is done, refused into a fallback, or dropped for the others."""
-        from .llm.connect import Offline
+        from .llm.connect import Offline, UsedUp
         from .llm.seat import LlmSeat
 
         obj = self._llm.get(seat)
@@ -344,7 +344,8 @@ class Runner:
                         return
                     with contextlib.suppress(Exception):  # nothing new to save: a failure must not end the retries
                         self._save([])
-                    self._set_state("offline", seat, f"model offline: {exc}")
+                    self._set_state("offline", seat, "the paid questions of this game are used up"
+                                    if isinstance(exc, UsedUp) else f"model offline: {exc}")
                 if not self._wait_retry(seat, gen, epoch):
                     return
                 retry_error = None

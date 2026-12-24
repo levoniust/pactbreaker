@@ -286,6 +286,8 @@ Server and saves:
 - `POST /api/import` only stores the save and answers `{"id"}`. `open` starts it, always paused. Seats of a save are checked like at creation.
 - A cloud budget is only made from `cloud_requests` in the body of the call that starts the game (create, open, fork), never from a
   save. `continue` and `replace` go on with the same budget.
+  When it is used up the game waits (`offline`, no emergency moves) until `resume` or `continue` brings a new `cloud_requests`: that many more
+  from then on. The host's view has `cloud: {limit, used}`.
 - Export of a running game: admin token only (it holds the dice key, and the host may be a player). When over: every seat too.
 
 ### elo.py

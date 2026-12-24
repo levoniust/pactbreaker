@@ -1602,6 +1602,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                "status": self._filter_status(record.status(), caller.role == "host")}
         if caller.role == "host":
             out["room"] = record.room  # the host shares the code; seat views never carry it
+            if any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in record.seats):
+                budget = record.budget
+                out["cloud"] = {"limit": budget.limit if budget else None, "used": budget.used if budget else 0}
         return out
 
     def _model_name(self, model_id: Any) -> str | None:
@@ -1701,9 +1704,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._json(200, {"status": record.status()})
 
     def _needs_budget(self, record: GameRecord) -> bool:
-        """A cloud seat with no Budget: restored games carry none, so the host must give a new one."""
-        return record.budget is None and any(
+        """A cloud seat with no Budget (restored games carry none) or a used up one: the host must give a new limit."""
+        return (record.budget is None or record.budget.used >= record.budget.limit) and any(
             s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in record.seats)
+
+    @staticmethod
+    def _new_limit(record: GameRecord, more: int) -> None:
+        """`more` paid requests from now on; what was used stays counted."""
+        if record.budget is None:
+            record.budget = Budget(more)
+        else:
+            record.budget.allow(more)
 
     def _rebuild_runner(self, record: GameRecord) -> None:
         """A new runner on the last saved state, with the record's current Budget. Call with `switch` held."""
@@ -1731,7 +1742,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._fail(400, "bad_request", "a cloud model needs cloud_requests in the body")
             return
         with record.switch:
-            record.budget = Budget(cloud_requests)
+            self._new_limit(record, cloud_requests)
             record.cloud_requests = cloud_requests
             self._rebuild_runner(record)
         self._json(200, {"status": record.status()})
@@ -1760,7 +1771,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._fail(400, "bad_request", "a cloud model needs cloud_requests in the body")
                 return
             if cloud_requests is not None and self._needs_budget(record):
-                record.budget = Budget(cloud_requests)
+                self._new_limit(record, cloud_requests)
                 record.cloud_requests = cloud_requests
             self._rebuild_runner(record)
             self._json(200, {"status": record.status()})

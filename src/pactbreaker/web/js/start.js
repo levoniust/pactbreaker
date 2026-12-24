@@ -23,6 +23,13 @@ const TEST_FRESH_MS = 3600 * 1000; // a test older than an hour is run again
 const QUICK_TEST_MS = 25 * 1000; // Play now waits at most this long per model
 const DEFAULT_LLM_SECONDS = 10; // a guess for a model that was never tested; a test replaces it
 
+// the paid-model limit of a new game: the number is shown, never chosen for anyone
+const CLOUD_LIMIT_DEFAULT = 200;
+const CLOUD_LIMIT_STEP = 50;
+const CLOUD_LIMIT_MAX = 1000000;
+const CLOUD_QUESTION_WORDS = "One question is one ask to the model; a turn takes about 3 to 12 of them, "
+  + "and when the limit is reached the game pauses and nothing is lost.";
+
 const EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 const BOT_WAYS = {
   greedy: "Attacks a lot", opportunist: "Waits for its chance", defender: "Defends", random: "Plays by chance",
@@ -494,6 +501,7 @@ function newGameScreen(container) {
     creating: false,
     mapProbe: null,
     search: "",
+    cloudLimit: CLOUD_LIMIT_DEFAULT, // the paid-model limit of this game, shown in its box
   };
 
   const root = el("main", { class: "s-new stack stack--tight" });
@@ -513,7 +521,7 @@ function newGameScreen(container) {
   const moreBody = el("div", { class: "stack stack--tight" });
   moreBox.appendChild(moreSummary);
   moreBox.appendChild(moreBody);
-  // the fixed bar at the bottom: the estimate and Start
+  // the fixed bar at the bottom: the estimate and Start, and above it the paid-model box
   const bar = el("div", { class: "s-bar" });
   const estimateBox = el("p", { class: "s-estimate", role: "status", "aria-live": "polite" },
     "Working out how long this game takes…");
@@ -521,6 +529,20 @@ function newGameScreen(container) {
   const startButton = el("button", { type: "button", class: "primary s-start", onclick: () => startGame() }, "Start");
   bar.appendChild(el("div", { class: "s-bar-text" }, estimateBox, missingBox));
   bar.appendChild(startButton);
+  const cloudStepper = makeStepper(null, CLOUD_LIMIT_DEFAULT, (value) => {
+    state.cloudLimit = Math.max(1, Math.min(CLOUD_LIMIT_MAX, Math.round(value)));
+    cloudStepper.syncValue(state.cloudLimit);
+  }, {
+    step: CLOUD_LIMIT_STEP, whole: true, minimum: 1, maximum: CLOUD_LIMIT_MAX,
+    label: "questions in this game", id: "cloud-limit",
+  });
+  const cloudEstimate = el("p", { class: "s-cloud-estimate", hidden: true });
+  const cloudBox = el("div", { class: "s-cloud-box", hidden: true, role: "group", "aria-label": "Paid model" },
+    el("p", { class: "s-cloud-title" }, el("span", {}, "Paid model: at most"), cloudStepper,
+      el("span", {}, "questions in this game")),
+    el("p", { class: "s-cloud-help" }, CLOUD_QUESTION_WORDS),
+    cloudEstimate);
+  const bottom = el("div", { class: "s-bottom" }, cloudBox, bar);
 
   root.appendChild(el("div", { class: "s-page-head" }, el("a", { class: "btn small", href: "#/" }, "Back"),
     el("h1", { tabindex: -1 }, "New game")));
@@ -528,7 +550,7 @@ function newGameScreen(container) {
   root.appendChild(mainGrid);
   root.appendChild(moreBox);
   container.appendChild(root);
-  document.body.appendChild(bar); // fixed, so it lives outside #app
+  document.body.appendChild(bottom); // fixed, so it lives outside #app
 
   const problemSpans = {}; // setting name -> the spans that show its problems
   let worldGen = 0;
@@ -661,18 +683,26 @@ function newGameScreen(container) {
     const options = opts || {};
     const label = options.label || (spec && spec.label) || humanize(spec && spec.name);
     const percent = Boolean(options.percent);
-    const min = percent ? 0 : (spec && spec.minimum !== null && spec.minimum !== undefined ? spec.minimum : 0);
-    const max = percent ? 100 : (spec && spec.maximum !== null && spec.maximum !== undefined ? spec.maximum : 1000);
+    const step = options.step > 0 ? options.step : 1;
+    const whole = Boolean(options.whole); // counts only, like the paid-model limit
+    const min = percent ? 0 : (options.minimum !== undefined ? options.minimum
+      : (spec && spec.minimum !== null && spec.minimum !== undefined ? spec.minimum : 0));
+    const max = percent ? 100 : (options.maximum !== undefined ? options.maximum
+      : (spec && spec.maximum !== null && spec.maximum !== undefined ? spec.maximum : 1000));
     const toShown = (v) => percent ? Math.round(Number(v) * 100) : Math.round(Number(v));
-    const toValue = (shown) => percent ? Math.round(Number(shown)) / 100 : Number(shown);
+    const toValue = (shown) => {
+      const n = percent ? Math.round(Number(shown)) / 100 : Number(shown);
+      return whole ? Math.round(n) : n;
+    };
     const input = el("input", {
       type: "number", inputmode: "numeric",
-      min: String(min), max: String(max), step: "1",
+      min: String(min), max: String(max), step: String(step),
       value: String(toShown(value)), "aria-label": label,
     });
     if (options.id) input.id = options.id;
+    let shownValue = toShown(value);
     const stepBy = (delta) => {
-      const next = Number(input.value) + delta;
+      const next = Number(input.value) + delta * step;
       onChange(toValue(Math.max(min, Math.min(max, next))));
     };
     const button = (delta, word) => {
@@ -697,8 +727,15 @@ function newGameScreen(container) {
     input.addEventListener("change", () => {
       const raw = String(input.value).trim();
       const shown = Number(raw);
-      if (raw === "" || !Number.isFinite(shown)) { input.value = String(toShown(value)); return; }
+      if (raw === "" || !Number.isFinite(shown)) { input.value = String(shownValue); return; }
       onChange(toValue(shown));
+    });
+    // the arrows move by one step, the way the buttons do, and not onto the browser's step grid
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        stepBy(event.key === "ArrowUp" ? 1 : -1);
+      }
     });
     const wrap = el("div", { class: "s-stepper" }, button(-1, "Decrease"), input, button(1, "Increase"));
     if (percent) wrap.appendChild(el("span", { class: "s-stepper-unit", "aria-hidden": "true" }, "%"));
@@ -714,6 +751,7 @@ function newGameScreen(container) {
     }
     const sync = (v) => {
       const shown = toShown(v);
+      shownValue = shown;
       if (document.activeElement !== input || input.value !== String(shown)) input.value = String(shown);
       input.disabled = Boolean(options.zeroWord) && shown === 0;
       const minus = wrap.querySelector(".s-step-btn");
@@ -846,6 +884,7 @@ function newGameScreen(container) {
       }, "Add a seat"),
       el("span", { class: "s-help" }, "Two to six seats."),
     ));
+    renderCloud();
   }
 
   function seatRow(seat, index) {
@@ -882,6 +921,7 @@ function newGameScreen(container) {
           onchange: (event) => {
             seat.model_id = event.target.value;
             persistSeats();
+            renderCloud();
             soon("checks", refreshChecks);
           },
         });
@@ -1361,6 +1401,7 @@ function newGameScreen(container) {
     }
     state.checking = false;
     renderProblems();
+    renderCloud();
     renderEstimate();
     renderStart();
   }
@@ -1400,19 +1441,64 @@ function newGameScreen(container) {
     state.unmatched = unmatched;
   }
 
+  // the seats of this game that are paid models, with their place at the table
+  function isCloudModel(modelId) {
+    const model = state.models.find((entry) => entry.id === modelId);
+    return Boolean(model && model.cloud);
+  }
+
+  function cloudSeats() {
+    return state.seats
+      .map((seat, index) => ({ seat, index }))
+      .filter((entry) => entry.seat.kind === "llm" && isCloudModel(entry.seat.model_id));
+  }
+
+  // the line next to Start: which seats are paid models, so the limit is not a surprise
+  function cloudSummary() {
+    const paid = cloudSeats();
+    if (!paid.length) return "";
+    const names = paid.map(({ seat, index }) => {
+      const model = state.models.find((entry) => entry.id === seat.model_id);
+      return `${(model && model.name) || "a paid model"} (seat ${index + 1})`;
+    });
+    return ` Paid models: ${names.join(", ")}.`;
+  }
+
+  // the settings only give a round count when the way to win is a round limit
+  function cloudEstimateText() {
+    if (effective("win_mode") !== "round_limit") return "";
+    const rounds = Number(effective("round_limit"));
+    if (!Number.isInteger(rounds) || rounds < 1) return "";
+    const paid = cloudSeats().length;
+    if (!paid) return "";
+    return `About ${rounds * paid * 3} to ${rounds * paid * 12} questions for this game: `
+      + `${rounds} ${rounds === 1 ? "round" : "rounds"}, ${paid} paid ${paid === 1 ? "seat" : "seats"}, `
+      + "about 3 to 12 questions per turn.";
+  }
+
+  // the box appears only while a seat is a paid model; nothing is sent without it
+  function renderCloud() {
+    const paid = cloudSeats().length;
+    cloudBox.hidden = paid === 0;
+    document.body.classList.toggle("has-cloud-box", paid > 0);
+    const text = paid ? cloudEstimateText() : "";
+    cloudEstimate.textContent = text;
+    cloudEstimate.hidden = !text;
+  }
+
   function renderEstimate() {
     const hasAi = state.seats.some((seat) => seat.kind === "llm");
     if (!hasAi) {
-      estimateBox.textContent = "As fast as you play.";
+      estimateBox.textContent = "As fast as you play." + cloudSummary();
       return;
     }
     const estimate = state.estimate;
     if (!estimate) {
-      estimateBox.textContent = "The server has no time estimate for these settings.";
+      estimateBox.textContent = "The server has no time estimate for these settings." + cloudSummary();
       return;
     }
     const slowest = estimate.slowest ? ` Slowest: ${estimate.slowest}.` : "";
-    estimateBox.textContent = `${capFirst(duration(estimate.expected))}.${slowest}`;
+    estimateBox.textContent = `${capFirst(duration(estimate.expected))}.${slowest}${cloudSummary()}`;
   }
 
   function missingThings() {
@@ -1480,6 +1566,7 @@ function newGameScreen(container) {
       });
       const body = { settings: sentSettings(), seats: seatSpecs, open_minds: false };
       if (openIndices.length) body.open_seats = openIndices;
+      if (cloudSeats().length) body.cloud_requests = state.cloudLimit;
       if (state.ownMap) {
         // the drawn map itself decides the world; no world code goes with it
         body.map = {

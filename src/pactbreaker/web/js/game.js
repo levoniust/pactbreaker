@@ -10,6 +10,12 @@ const PACE_MS = { slow: 900, normal: 450, fast: 120, instant: 0 };
 const QUIET = new Set(["turn_ended", "round_ended", "attack_started", "attack_ended", "armies_left", "pact_conflict", "dice_revealed"]);
 const PACE_LABELS = { slow: "Slow", normal: "Normal", fast: "Fast", instant: "At once" };
 
+// the paid-model limit: the same number and words the new-game page shows
+const CLOUD_LIMIT_DEFAULT = 200;
+const CLOUD_LIMIT_STEP = 50;
+const CLOUD_QUESTION_WORDS = "One question is one ask to the model; a turn takes about 3 to 12 of them, "
+  + "and when the limit is reached the game pauses and nothing is lost.";
+
 function isInt(value) {
   return Number.isInteger(value);
 }
@@ -28,6 +34,58 @@ function phaseLabel(phase) {
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// the server's way of saying a cloud game needs a new limit: after a restart, or when it is used up
+function needsCloudLimit(error) {
+  return error instanceof ApiError && /cloud_requests/.test(String(error.message || ""));
+}
+
+// the small dialog that asks for a new limit, in the same words as the new-game box
+async function cloudLimitDialog() {
+  let value = CLOUD_LIMIT_DEFAULT;
+  const input = el("input", {
+    type: "number", inputmode: "numeric", min: "1", step: String(CLOUD_LIMIT_STEP),
+    value: String(value), "aria-label": "questions in this game",
+  });
+  input.style.width = "6rem";
+  input.style.textAlign = "center";
+  const stepBy = (delta) => {
+    value = Math.max(1, value + delta);
+    input.value = String(value);
+  };
+  input.addEventListener("change", () => {
+    const typed = Math.round(Number(input.value));
+    value = Number.isFinite(typed) && typed >= 1 ? typed : value;
+    input.value = String(value);
+  });
+  const answer = await dialog({
+    title: "Paid model limit",
+    body: el("div", { class: "stack stack--tight" },
+      el("p", { class: "row" },
+        el("span", {}, "Paid model: at most"),
+        el("button", { type: "button", class: "btn small", "aria-label": "50 fewer questions", onclick: () => stepBy(-CLOUD_LIMIT_STEP) }, "− 50"),
+        input,
+        el("button", { type: "button", class: "btn small", "aria-label": "50 more questions", onclick: () => stepBy(CLOUD_LIMIT_STEP) }, "+ 50"),
+        el("span", {}, "questions in this game")),
+      el("p", {}, CLOUD_QUESTION_WORDS)),
+    buttons: [{ label: "Cancel", value: null }, { label: "Give the limit", value: true, primary: true }],
+  });
+  if (answer !== true) return null;
+  const typed = Math.round(Number(input.value));
+  return Number.isFinite(typed) && typed >= 1 ? typed : CLOUD_LIMIT_DEFAULT;
+}
+
+// run the call; when the game wants a new limit, ask for it and run again
+async function withNewLimit(run) {
+  try {
+    return await run(undefined);
+  } catch (error) {
+    if (!needsCloudLimit(error)) throw error;
+    const limit = await cloudLimitDialog();
+    if (limit === null) return; // the host let it go: the game stays as it is
+    return await run({ cloud_requests: limit });
+  }
 }
 
 export function show(container, params) {
@@ -454,6 +512,11 @@ export function show(container, params) {
     updateTitle();
   }
 
+  /** True when the paid questions of this game are used up; only the host's status says so. */
+  function limitReached() {
+    return /paid questions/.test(status?.message || "");
+  }
+
   function renderPause() {
     clear(pauseWrap);
     if (!isHost()) return;
@@ -462,10 +525,14 @@ export function show(container, params) {
       pauseWrap.append(el("button", { type: "button", class: "btn small", disabled: true }, "Pausing..."));
     } else if (state === "paused") {
       pauseWrap.append(el("button", { type: "button", class: "btn small primary",
-        onclick: async () => { await hostCall(() => api.resume(id)); } }, "Paused, go on"));
+        onclick: async () => { await hostCall(() => withNewLimit((body) => api.resume(id, body))); } },
+        "Paused, go on"));
+    } else if (state === "offline" && limitReached()) {
+      pauseWrap.append(el("button", { type: "button", class: "btn small primary",
+        onclick: async () => { await hostCall(() => withNewLimit((body) => api.resume(id, body))); } }, "Allow more questions"));
     } else if (state === "stopped" || state === "error") {
       pauseWrap.append(el("button", { type: "button", class: "btn small primary",
-        onclick: async () => { await hostCall(() => api.goOn(id)); } }, "Go on"));
+        onclick: async () => { await hostCall(() => withNewLimit((body) => api.goOn(id, body))); } }, "Go on"));
     } else {
       pauseWrap.append(
         el("button", { type: "button", class: "btn small",
@@ -477,6 +544,9 @@ export function show(container, params) {
   function renderOptionsHost() {
     clear(optionsHostEl);
     if (!isHost()) return;
+    if (isInt(view?.cloud?.limit)) {
+      optionsHostEl.append(el("p", { class: "g-paid" }, `Paid questions: ${view.cloud.used} of ${view.cloud.limit}`));
+    }
     if (["pausing", "paused", "stopped", "error"].includes(status?.state)) return;
     optionsHostEl.append(
       el("button", { type: "button", class: "btn small danger",

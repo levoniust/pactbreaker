@@ -527,9 +527,9 @@ def test_offline_during_talk_question_is_asked_again(tmp_path, monkeypatch):
     _assert_healthy(game, before, store, game_id, 2, nev)
 
 
-def test_budget_used_up_falls_back_without_losing_the_turn(tmp_path):
-    """A shared Budget runs out: the refused request is never sent, the seat falls back on its
-    turn, and the game still finishes with every turn accounted for."""
+def test_budget_used_up_waits_without_losing_the_turn(tmp_path):
+    """A shared Budget runs out: the refused request is never sent and the game waits, with no emergency
+    move; with a higher limit it goes on from there."""
     game = _game(54, players=2)
     nev = len(game.events)
     before = _snapshot(game)
@@ -539,13 +539,25 @@ def test_budget_used_up_falls_back_without_losing_the_turn(tmp_path):
         budget = Budget(2)
         model = ChatModel(pretend.url, "pretend-good", effort="", budget=budget)
         specs = [{"kind": "llm", "name": "P0", "model": model, "time_limit": 30}, *_bot_seats(1)]
+        runner = Runner(game, specs, store, game_id, publish=None, sleep=time.sleep)
+        runner.start()
+        try:
+            end = time.monotonic() + 8
+            while runner.status()["state"] != "offline" and time.monotonic() < end:
+                time.sleep(0.01)
+            status = runner.status()
+            assert status["state"] == "offline" and "used up" in status["message"], status
+            time.sleep(0.3)
+            assert budget.used == 2, f"the budget was not respected: used={budget.used}"
+            # placement + talk reached the model; the turn question was refused before it was sent
+            assert _request_count(pretend, seat=0) == 2, "a refused request was still sent"
+            assert not [e for e in game.events if e["type"] == "fallback"], "an emergency move for somebody who pays"
+        finally:
+            runner.stop()
+        budget.allow(10_000)
+        game, _meta = store.load(game_id)
         runner, state = _run_to_end(game, specs, store, game_id)
         assert state == "over", f"the game did not finish: {state}"
-        assert budget.used == 2, f"the budget was not respected: used={budget.used}"
-        # placement + talk reached the model; the turn question was refused before it was sent
-        assert _request_count(pretend, seat=0) == 2, "a refused request was still sent"
-        assert [e for e in game.events if e["type"] == "fallback" and e["seat"] == 0], \
-            "the seat with no budget never fell back"
     _assert_healthy(game, before, store, game_id, 2, nev)
 
 

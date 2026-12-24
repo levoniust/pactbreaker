@@ -210,8 +210,8 @@ export const api = {
   pause(id) {
     return call("POST", `/api/games/${enc(id)}/pause`, undefined, gameToken(id, "host"));
   },
-  resume(id) {
-    return call("POST", `/api/games/${enc(id)}/resume`, undefined, gameToken(id, "host"));
+  resume(id, body) { // a cloud game after a restart needs {cloud_requests} in the body
+    return call("POST", `/api/games/${enc(id)}/resume`, body, gameToken(id, "host"));
   },
   stop(id) {
     return call("POST", `/api/games/${enc(id)}/stop`, undefined, gameToken(id, "host"));
@@ -252,8 +252,8 @@ export const api = {
   scoreboard() {
     return call("GET", "/api/scoreboard");
   },
-  goOn(id) { // after a stop or an error; resume() is for a pause
-    return call("POST", `/api/games/${enc(id)}/continue`, undefined, gameToken(id, "host"));
+  goOn(id, body) { // after a stop or an error; resume() is for a pause; a cloud game may need {cloud_requests}
+    return call("POST", `/api/games/${enc(id)}/continue`, body, gameToken(id, "host"));
   },
   speech() { // admin callers also get url, model, voices and has_key
     return call("GET", "/api/speech", undefined, adminToken());
