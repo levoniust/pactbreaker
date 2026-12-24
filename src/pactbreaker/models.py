@@ -169,6 +169,7 @@ class ModelBook:
         self.test_timeout = float(test_timeout)
         self.slow_seconds = float(slow_seconds)
         self._lock = threading.RLock()
+        self._gone: dict[str, dict] = {}  # removed models: name and thinking level only, games may still count
         self._entries = self._load()
 
     def __repr__(self) -> str:
@@ -210,9 +211,17 @@ class ModelBook:
         """Forget a model. An unknown id raises RuleError('unknown_model')."""
         with self._lock:
             entries = list(self._entries)
-            del entries[self._index(model_id)]
-            self._save(entries)  # only then is memory changed: a failed save keeps the model
-            self._entries = entries
+            entry = entries.pop(self._index(model_id))
+            gone = {**self._gone, model_id: {"model": entry["model"], "effort": entry["effort"]}}
+            self._save(entries, gone)  # only then is memory changed: a failed save keeps the model
+            self._entries, self._gone = entries, gone
+
+    def identity(self, model_id: Any) -> tuple[str, str] | None:
+        """Model name and thinking level of an id, also of a removed one: a game that still runs keeps its rating."""
+        with self._lock:
+            found = next((e for e in self._entries if e["id"] == model_id), None)
+            found = found or (self._gone.get(model_id) if isinstance(model_id, str) else None)
+            return (str(found["model"]), str(found["effort"] or "")) if found else None
 
     def list(self) -> list[dict]:
         """One dict per model, without keys: `has_key` says whether one is stored."""
@@ -352,6 +361,9 @@ class ModelBook:
             raise RuleError("corrupt_book", "the model book file cannot be read") from None
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("models"), list):
             raise RuleError("corrupt_book", "the model book file has an unknown shape")
+        gone = data.get("gone")  # not in older files
+        self._gone = {k: {"model": v["model"], "effort": v["effort"]} for k, v in (gone if isinstance(gone, dict) else {}).items()
+                      if isinstance(v, dict) and isinstance(v.get("model"), str) and isinstance(v.get("effort"), str)}
         entries = []
         for item in data["models"]:
             needed = {"id", "name", "url", "model", "effort", "slots", "cloud"}
@@ -368,9 +380,11 @@ class ModelBook:
                 raise RuleError("corrupt_book", "a model entry in the book is damaged") from None
         return entries
 
-    def _save(self, entries: list[dict] | None = None) -> None:
+    def _save(self, entries: list[dict] | None = None, gone: dict[str, dict] | None = None) -> None:
         """Write a new file, then replace the old one: a crash never leaves half a book."""
         data = {"version": 1, "models": self._entries if entries is None else entries}
+        if gone or self._gone:
+            data["gone"] = self._gone if gone is None else gone
         directory = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(directory, exist_ok=True)
         fd, temp = tempfile.mkstemp(prefix=".models-", suffix=".tmp", dir=directory)

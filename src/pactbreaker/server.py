@@ -2866,7 +2866,8 @@ class GameServer(http.server.ThreadingHTTPServer):
         """The thinking level a seat plays with: its own, or the one its model is set to."""
         if spec.get("effort"):
             return str(spec["effort"])
-        return next((str(m.get("effort") or "") for m in self.book.list() if m.get("id") == spec.get("model_id")), "")
+        known = self.book.identity(spec.get("model_id"))
+        return known[1] if known else ""
 
     def note_pace(self, record: GameRecord) -> None:
         """Keep how long the models of a finished game took per answer. A fault here never stops a game."""
@@ -2938,11 +2939,8 @@ class GameServer(http.server.ThreadingHTTPServer):
         personality is a new key. A tournament entrant has no "kind"."""
         kind = spec.get("kind") or ("llm" if spec.get("model_id") else "bot" if spec.get("bot") else "person")
         if kind == "llm":
-            model = str(spec.get("model_id") or "")
-            for entry in self.book.list():
-                if entry.get("id") == model:
-                    model = str(entry.get("model") or model)
-                    break
+            known = self.book.identity(spec.get("model_id"))  # also of a model that was removed during the game
+            model = known[0] if known else str(spec.get("model_id") or "")
             return setup_key(model, str(self._effort(spec) or ""), spec.get("personality"))
         if kind == "bot":
             return setup_key(f"bot:{spec.get('bot') or spec.get('name') or ''}", "", spec.get("personality"))

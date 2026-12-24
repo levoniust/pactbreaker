@@ -404,6 +404,7 @@ be saved, trying again") and goes on with a fresh question, so a model answer is
 class ModelBook:   # JSON file, readable by its owner only; keys never leave it
     def add(self, name, url, model, key=None, effort="xhigh", slots=1, cloud=False) -> str;  def remove(self, model_id) -> None
     def list(self) -> list[dict]      # without keys, "has_key": bool
+    def identity(self, model_id) -> (model, effort) | None  # also of a removed model: its running games keep their rating
     def open(self, model_id, effort=None) -> ChatModel
     def test(self, model_id) -> dict  # {"verdict": "ready"|"slow"|"unsuitable", "why", "seconds", "legal": "5/5", "efforts": [...]}
 ```
