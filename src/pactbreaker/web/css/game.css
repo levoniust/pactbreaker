@@ -485,6 +485,14 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.g-chat > .c-chat {
+  flex: 1 0 auto; /* as tall as its column, whatever the size of the screen */
+  height: 0;
+  min-height: min(100%, 360px);
 }
 
 .g-ranking {

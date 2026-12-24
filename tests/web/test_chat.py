@@ -312,7 +312,8 @@ def test_waiting_offer_card_and_accept(site):
     assert card.locator(".c-note-link").text_content() == "Add a note"
     summary = card.locator(".c-offer-summary").text_content()
     assert "break" in summary and summary.endswith(".")
-    assert summary.count(".") == 1  # one sentence
+    assert "You put up 2 armies as a deposit and give 1 army as a gift. Bea puts up 4 armies as a deposit." in summary
+    assert "its deposit goes to the other side" in summary
     card.get_by_role("button", name="Accept").click()
     page.wait_for_timeout(100)
     actions = sent(page)

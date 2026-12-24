@@ -201,7 +201,9 @@ export function createChat(container, options) {
   function promiseSentence(terms, a, b) { return KIND_SENTENCES[isObject(terms) ? terms.kind : ""] || "Both sides promise what the pact says."; }
   function breakSentence(terms) {
     if (isObject(terms) && terms.kind === "end_pact") return "If both sides agree, the deposits come back and nothing is lost.";
-    return "If a side breaks it, that side's deposit goes to the other side, and the break stays on the breaker's record.";
+    const deposits = isObject(terms) && isObject(terms.stakes) && Object.values(terms.stakes).some((value) => value > 0);
+    return deposits ? "If a side breaks it, its deposit goes to the other side, and the break stays on its record."
+      : "If a side breaks it, that stays on its record. There is no deposit to lose.";
   }
   // One sentence saying exactly what is being offered.
   function summarySentence(terms, fromSeat, toSeat, perspective) {
@@ -232,11 +234,15 @@ export function createChat(container, options) {
     if (me === from) head = `You offer ${seatName(to)} ${main}`;
     else if (me === to) head = `${seatName(from)} offers you ${main}`;
     else head = `${seatName(from)} offers ${seatName(to)} ${main}`;
-    const parts = [head];
-    if (myDeposit || myGift) parts.push(`you put up ${armiesWord(myDeposit)} as a deposit and give ${armiesWord(myGift)}`);
-    if (otherDeposit || otherGift) parts.push(`${other === null ? "they" : seatName(other)} put up ${armiesWord(otherDeposit)} and give ${armiesWord(otherGift)}`);
-    parts.push(`and if a side breaks it, that side's deposit goes to the other side`);
-    return parts.join(", ") + ".";
+    // only what is really on the table is named
+    const sentence = (who, one, deposit, gift) => {
+      const bits = [];
+      if (deposit) bits.push(`${one ? "puts" : "put"} up ${armiesWord(deposit)} as a deposit`);
+      if (gift) bits.push(`${one ? "gives" : "give"} ${armiesWord(gift)} as a gift`);
+      return bits.length ? ` ${who} ${bits.join(" and ")}.` : "";
+    };
+    return head + "." + sentence(me === from || me === to ? "You" : seatName(me), !(me === from || me === to), myDeposit, myGift)
+      + sentence(other === null ? "They" : seatName(other), other !== null, otherDeposit, otherGift) + " " + breakSentence(t);
   }
   function sideBlock(terms, seat, heading) {
     const deposit = amount(terms && terms.stakes, seat);

@@ -134,10 +134,17 @@ def test_an_attack_against_me_is_shown_too(gweb):
     raise AssertionError("nobody attacked in eight games")
 
 
+@pytest.mark.timeout(60)
 def test_turns_of_fast_bots_are_told_and_can_be_skipped(gweb):
-    page = open_game(gweb, gweb.new_game(["person", "greedy", "greedy", "greedy"], settings=quick_settings()))
-    page._web = gweb
-    assert to_attack(page)
+    for _ in range(3):  # three greedy bots can knock a person out before the first attack
+        page = open_game(gweb, gweb.new_game(["person", "greedy", "greedy", "greedy"], settings=quick_settings()))
+        page._web = gweb
+        if to_attack(page):
+            break
+        text = page.locator(".g-turn").inner_text()
+        page.close()
+    else:
+        raise AssertionError(f"never came to an attack: {text}")
     page.evaluate("""() => { const pick = [...document.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'instant'));
       pick.value = 'slow'; pick.dispatchEvent(new Event('change')); }""")
     page.get_by_role("button", name="End turn").click()
@@ -276,3 +283,19 @@ def test_dice_on_the_map_are_readable_and_inside_on_a_phone(gweb):
     assert found
     for width, left, right, top in found:
         assert width >= 20 and left >= -2 and right >= -2 and top >= -2, found
+
+
+def test_the_chat_fills_its_column_on_a_large_screen(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    for width, height in ((1920, 1080), (1280, 800)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.wait_for_timeout(300)
+        left = page.evaluate("""() => document.querySelector('.g-chatwrap').getBoundingClientRect().bottom
+          - document.querySelector('.c-chat').getBoundingClientRect().bottom""")
+        assert 0 <= left <= 16, (width, left)
+    page.get_by_role("button", name="Offer a pact").click() if page.get_by_role("button", name="Offer a pact").is_enabled() else None
+    page.wait_for_timeout(200)
+    offer = page.locator(".c-offer-panel")
+    if offer.count() and offer.first.is_visible():  # nothing is put up, so no deposit can be lost
+        assert "goes to the other side" not in offer.first.inner_text()
+    assert_clean(gweb)
