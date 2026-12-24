@@ -173,9 +173,7 @@ def test_somebody_without_the_host_link_can_paste_it_and_start(web, whole):
     assert page.evaluate("localStorage.getItem('pactbreaker.admin')") is None  # a wrong key is not kept
     page.get_by_label("Host link").fill((web.base_url + "#admin=" if whole else " ") + web.admin_token + " ")
     page.get_by_label("Host link").press("Enter")
-    page.get_by_role("button", name="Start", exact=True).wait_for(timeout=8000)
-    page.goto(web.base_url)
-    page.get_by_role("button", name="Play now").wait_for(timeout=5000)
+    page.get_by_role("button", name="Play now").wait_for(timeout=8000)  # the three steps, not the page with every setting
 
 
 def test_menu_shows_the_right_choices(web):
@@ -225,14 +223,16 @@ def test_menu_screenshots(web):
 
 def test_play_now_asks_the_name_once_then_remembers(web):
     page = open_screen(web, "#/")
-    page.get_by_role("button", name="Play now").wait_for(timeout=5000)
-    page.get_by_role("button", name="Play now").click()
-
-    dialog = page.locator("dialog")
-    dialog.wait_for(timeout=5000)
-    assert dialog.get_by_text("Your name").count() >= 1
-    dialog.locator("input").fill("Robin")
-    dialog.get_by_role("button", name="Remember and play").click()
+    play = page.get_by_role("button", name="Play now")
+    play.wait_for(timeout=5000)
+    play.click()
+    page.get_by_text("Type the name the others will see").wait_for(timeout=3000)
+    name = page.get_by_label("Your name")
+    assert name.evaluate("e => e === document.activeElement")  # the cursor is already there
+    assert web.request("GET", "/api/games", token=web.admin_token)[1]["games"] == []
+    name.fill("Robin")
+    assert page.get_by_text("Type the name the others will see").count() == 0 or page.locator(".q-start .s-problem").is_hidden()
+    name.press("Enter")
 
     page.wait_for_url(re.compile(r"#/game/"), timeout=8000)
     status, games, _ = web.request("GET", "/api/games", token=web.admin_token)
@@ -243,7 +243,7 @@ def test_play_now_asks_the_name_once_then_remembers(web):
     assert status == 200
     assert detail["players"][0]["name"] == "Robin"
     kinds = [p["name"] for p in detail["players"][1:]]
-    assert kinds == ["Ada", "Ben", "Cleo"]  # simple bots under names that do not tell what they are
+    assert len(set(kinds)) == 3 and set(kinds) <= {"Ada", "Ben", "Cleo", "Dan"}  # simple bots under names that do not tell what they are
 
     # the second click goes straight to a game: the name is remembered on this device
     page.evaluate("h => { location.hash = h; }", "#/")
@@ -269,10 +269,8 @@ def test_play_now_seats_a_responding_ai(web):
 
         page = open_screen(web, "#/")
         page.get_by_role("button", name="Play now").wait_for(timeout=5000)
+        page.get_by_label("Your name").fill("Robin")
         page.get_by_role("button", name="Play now").click()
-        page.locator("dialog").wait_for(timeout=5000)
-        page.locator("dialog input").fill("Robin")
-        page.locator("dialog").get_by_role("button", name="Remember and play").click()
         page.wait_for_url(re.compile(r"#/game/"), timeout=12000)
 
         game_id = page.url.split("#/game/")[1]
@@ -286,6 +284,142 @@ def test_play_now_seats_a_responding_ai(web):
         assert len(names) == 4
     finally:
         book.stop()
+
+
+def _started(web, page):
+    page.wait_for_url(re.compile(r"#/(game|replay)/"), timeout=15000)
+    return next(r for r in web.httpd.games() if r.id == page.url.rsplit("/", 1)[1])
+
+
+@pytest.mark.parametrize("length, lands, mode", [("Short", 15, "round_limit"), ("Normal", 24, "last_standing"), ("Long", 48, "last_standing")])
+def test_the_three_steps_make_the_game_they_say(web, length, lands, mode):
+    page = open_screen(web, "#/")
+    page.get_by_role("group", name="How many opponents?").get_by_role("button", name="2 opponents", exact=True).click()
+    page.get_by_role("button", name=re.compile("^" + length)).click()
+    page.get_by_label("Your name").fill("Ben")  # also the name of a usual opponent
+    assert page.locator(".q-seat").all_inner_texts()[0].endswith("Ben") and page.locator(".q-seat").count() == 3
+    page.get_by_role("button", name="Play now").click()
+    settings = _started(web, page).game.state.settings
+    assert (settings.players, settings.territories, settings.win_mode) == (3, lands, mode)
+    if length == "Short":
+        assert settings.round_limit == 10
+    names = [p.name for p in web.httpd.games()[0].game.state.players]
+    assert names[0] == "Ben" and len(set(names)) == 3
+    # the choices are kept for the next time
+    page.goto(web.base_url)
+    page.get_by_role("button", name=re.compile("^" + length)).wait_for(timeout=5000)
+    assert page.get_by_role("button", name=re.compile("^" + length)).get_attribute("aria-pressed") == "true"
+    assert page.locator(".q-seat").count() == 3
+    assert_clean(web)
+
+
+def test_the_steps_keep_a_seat_for_each_friend(web):
+    page = open_screen(web, "#/")
+    page.get_by_role("button", name=re.compile("^Friends")).click()
+    page.get_by_role("group", name="How many friends?").get_by_role("button", name="4 friends", exact=True).click()
+    computers = page.get_by_role("group", name="And computers?")
+    assert computers.get_by_role("button").all_inner_texts() == ["0", "1"]  # six seats at most
+    assert computers.get_by_role("button", name="1 computer", exact=True).get_attribute("aria-pressed") == "true"
+    page.get_by_label("Your name").fill("Robin")
+    page.get_by_role("button", name="Play now").click()
+    page.get_by_role("heading", name="Seats for your friends").wait_for(timeout=10000)
+    code = page.locator(".s-room-code").inner_text()
+    guest = web.new_page()
+    guest.goto(f"{web.base_url}/#/join/{code}")
+    guest.get_by_text("The seats still free").wait_for(timeout=8000)
+    page.get_by_role("button", name="Go to the game").click()
+    record = _started(web, page)
+    assert [s["kind"] for s in record.seats] == ["person"] * 5 + ["bot"]
+
+
+def test_only_watching_needs_no_name(web):
+    page = open_screen(web, "#/")
+    page.get_by_role("button", name=re.compile("^I only watch")).click()
+    assert page.get_by_label("Your name").is_hidden()
+    page.get_by_role("group", name="How many players?").get_by_role("button", name="2 players", exact=True).click()
+    page.get_by_role("button", name=re.compile("^Short")).click()
+    page.get_by_role("button", name="Watch now").click()
+    record = _started(web, page)
+    assert [s["kind"] for s in record.seats] == ["bot", "bot"]
+    # nothing tells who won before the end comes
+    page.get_by_role("heading", name="Who will win?").wait_for(timeout=8000)
+    assert not re.search(r"\bwon\b|\b1\. ", page.locator(".a-header").inner_text())
+    assert page.locator(".a-timeline").is_hidden() and page.locator(".a-highlights").is_hidden()
+    assert page.locator(".a-tab:visible").count() == 1
+    assert page.get_by_role("button", name="Play on from here").count() == 0
+    page.get_by_role("button", name="Show the result").click()
+    page.get_by_role("heading", name=re.compile("won · |No winner")).wait_for(timeout=3000)
+    assert page.locator(".a-timeline").is_visible() and page.locator(".a-chart-line").count() == 2
+    assert page.get_by_role("button", name="Show the result").count() == 0
+    assert_clean(web)
+
+
+def test_the_steps_never_take_a_paid_model_by_themselves(web):
+    book = BookModel()
+    try:
+        assert web.request("POST", "/api/models", {"name": "Paid", "url": book.url, "model": "bookpass", "cloud": True},
+                           token=web.admin_token)[0] == 201
+        page = open_screen(web, "#/")
+        page.get_by_label("Your name").fill("Robin")
+        page.get_by_role("button", name="Play now").click()
+        assert [s["kind"] for s in _started(web, page).seats] == ["person", "bot", "bot", "bot"]
+    finally:
+        book.stop()
+
+
+def test_every_setting_goes_on_from_the_steps(web):
+    page = open_screen(web, "#/")
+    page.get_by_role("group", name="How many opponents?").get_by_role("button", name="5 opponents", exact=True).click()
+    page.get_by_role("button", name=re.compile("^Short")).click()
+    page.get_by_label("Your name").fill("Robin")
+    page.get_by_role("link", name="New game with every setting").click()
+    page.get_by_role("button", name="Start", exact=True).wait_for(timeout=8000)
+    page.locator(".s-now", has_text="6 players · 30 lands · ends after 10 rounds").wait_for(timeout=5000)
+    assert page.get_by_label("Seat 1: name at the table").input_value() == "Robin"
+    assert page.locator(".s-problem:visible").count() == 0
+    assert_clean(web)
+
+
+def test_only_a_typed_name_goes_on_to_every_setting_too(web):
+    page = open_screen(web, "#/")
+    page.get_by_label("Your name").fill("Robin")
+    page.get_by_role("link", name="New game with every setting").click()
+    seat = page.get_by_label("Seat 1: name at the table")
+    seat.wait_for(timeout=8000)
+    assert seat.input_value() == "Robin"
+
+
+def test_after_a_failed_start_the_steps_work_again(web):
+    page = open_screen(web, "#/")
+    page.get_by_label("Your name").fill("Robin")
+    page.route("**/api/games", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+    play = page.get_by_role("button", name="Play now")
+    play.click()
+    page.locator(".toast").first.wait_for(timeout=8000)
+    page.wait_for_function("document.activeElement?.classList.contains('q-play')", timeout=5000)
+    assert play.is_enabled() and page.get_by_label("Your name").is_enabled()
+    page.unroute("**/api/games")
+    play.click()
+    _started(web, page)
+
+
+def test_strange_choices_in_the_storage_do_no_harm(web):
+    page = open_screen(web, "#/")
+    for bad in ('"x"', "[1]", '{"who":"nobody","length":7,"computers":99,"friends":-3,"extra":"a","watched":null}', "null"):
+        page.evaluate("v => localStorage.setItem('pactbreaker.quick-plan', v)", bad)
+        page.reload()
+        page.get_by_role("button", name="Play now").wait_for(timeout=5000)
+        assert 2 <= page.locator(".q-seat").count() <= 6
+    assert_clean(web)
+
+
+@pytest.mark.parametrize("viewport", [(1280, 800), (390, 844)])
+def test_play_now_is_in_sight_without_scrolling(web, viewport):
+    page = open_screen(web, "#/", viewport)
+    for who in ("Computers", "Friends", "I only watch"):
+        page.get_by_role("button", name=re.compile("^" + who)).click()
+        box = page.locator(".q-play").bounding_box()
+        assert box["y"] + box["height"] <= viewport[1], who
 
 
 # --- a new game -------------------------------------------------------------------

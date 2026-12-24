@@ -132,6 +132,7 @@ function showReplay(container, id) {
   let playing = false;
   let speedMs = 800;
   let index = 0;
+  let endHidden = false; // a game just started for watching: its end is not told yet
   let events = [];
   let thoughts = [];
   let thoughtsRefused = false;
@@ -451,6 +452,7 @@ function showReplay(container, id) {
     betrayalButton.dataset.target = String(nextBetrayal);
     for (const entry of clusterButtons) entry.button.classList.toggle("a-now", entry.indices.includes(index));
     if (bigPlayButton) bigPlayButton.hidden = playing || index !== 0;
+    if (endHidden && endIndex >= 0 && index >= endIndex) hideTheEnd(false);
     if (endOverlay) endOverlay.hidden = !(overEvent && endIndex >= 0 && index >= endIndex);
     renderNarration();
     renderThoughts();
@@ -751,8 +753,24 @@ function showReplay(container, id) {
     }
   }
 
+  /** Somebody watches a new game that simple bots have already played out: nothing on the page tells the end before it comes. */
+  function hideTheEnd(hidden) {
+    endHidden = hidden;
+    root.classList.toggle("a-fresh", hidden);
+    showEndButton.hidden = !hidden;
+    if (hidden) activateTab(tabs[0]);
+    buildHeader();
+    if (!hidden) { buildChart(); buildTimeline(); updateNowLine(); } // they had no width while hidden
+  }
+
   function buildHeader() {
     const seats = finalBoard?.seats || [];
+    if (endHidden) {
+      resultLine.textContent = "Who will win?";
+      clear(rankingList);
+      seats.forEach((s) => rankingList.appendChild(el("li", { class: `seat-${s.seat}` }, `${markFor(s.seat)} ${seatName(seats, s.seat)}`, playedBy(s.seat))));
+      return;
+    }
     const rounds = overEvent && isInt(overEvent.round) ? overEvent.round : (finalBoard?.round ?? 1);
     if (overEvent) {
       const data = isObj(overEvent.data) ? overEvent.data : {};
@@ -792,8 +810,9 @@ function showReplay(container, id) {
     return who ? el("span", { class: "a-by" }, ` (${who})`) : null;
   }
   const rankingList = el("ol", { class: "a-ranking", "aria-label": "Final ranking" });
+  const showEndButton = el("button", { type: "button", class: "btn small", hidden: true, onclick: () => hideTheEnd(false) }, "Show the result");
   const header = el("header", { class: "a-header" }, resultLine, rankingList, soundButton,
-    el("nav", { class: "a-nav" },
+    el("nav", { class: "a-nav" }, showEndButton,
       el("a", { class: "btn small", href: "#/" }, "Start menu"),
       el("a", { class: "btn small", href: "#/scores" }, "Scores")));
   const mapBox = el("div", { class: "a-map", "aria-label": "Map" });
@@ -962,6 +981,7 @@ function showReplay(container, id) {
     goTo(0, false, true);
     if (store.get("pactbreaker.replay.play", null) === id) { // just started on the new game page
       store.set("pactbreaker.replay.play", null);
+      if (overEvent) hideTheEnd(true);
       startPlaying();
     }
     if ("ResizeObserver" in window && timelineEl) {

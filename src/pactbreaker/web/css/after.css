@@ -140,3 +140,5 @@
 .a-hl-item:hover { border-color: var(--accent); }
 .a-hl-title { display: block; font-weight: 700; }
 .a-by, .g-by { color: var(--dim); font-weight: 400; }
+/* the end is not told yet: no curves, no highlights, no later pacts; "Play on from here" was taken for going on */
+.a-fresh .a-timeline, .a-fresh .a-highlights, .a-fresh .a-tab:nth-child(n+2), .a-fresh .a-fork { display: none; }

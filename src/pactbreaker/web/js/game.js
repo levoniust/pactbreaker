@@ -1243,7 +1243,13 @@ export function show(container, params) {
       el("button", { type: "button", class: "btn small", disabled: adviceBusy || remaining === 0, onclick: suggestPlacement }, "Suggest"),
       el("button", { type: "button", class: "btn small", disabled: remaining === 0,
         onclick: () => {
-          if (placeSelected === null) { showPickReason("First click the land that gets them, then press Place all."); return; }
+          if (placeSelected === null) { // people expect the game to do it for them: the same land as Suggest
+            const best = board ? placeAdvice(board, mySeat(), remaining) : null;
+            if (!best) { showPickReason("First click the land that gets them, then press Place all."); return; }
+            placeSelected = best.territory;
+            pickReason = null;
+            adviceText = `All went to ${landName(best.territory)}. ${best.reason} Undo takes them back.`;
+          }
           placing.set(placeSelected, (placing.get(placeSelected) || 0) + remaining);
           placeHistory.push({ territory: placeSelected, armies: remaining });
           soundPlay("place");

@@ -7,6 +7,7 @@ import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
 import { hostOnly } from "./hostkey.js";
 import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, store, toast } from "./ui.js";
+import { quickStart, seatsOf, SHORT_ROUNDS } from "./quickstart.js";
 import * as turnbell from "./turnbell.js";
 
 // --- fixed word lists -------------------------------------------------------
@@ -51,6 +52,7 @@ export function mapSizes(players) {
     { lands: Math.min(60, Math.max(48, 12 * n)), label: "Large" },
   ];
 }
+const groupsFor = (lands) => Math.max(3, Math.round(lands / 5));
 const PRESET_LABELS = {
   standard: "Standard", quick: "Quick", duel: "Duel", campaign: "Campaign",
   snake_pit: "Snake pit", pure_strategy: "Pure strategy",
@@ -249,14 +251,14 @@ async function goOn(id) {
   }
 }
 
-const HOST_THINGS = "Play now, new games, the model book and saved games need";
+const HOST_THINGS = "New games, the model book and saved games need";
 
 // --- the menu (#/) ----------------------------------------------------------
 
 function menuScreen(container) {
   loadCss("start.css");
   const isAdmin = admin.has();
-  const root = el("main", { class: "s-menu stack stack--loose" });
+  const root = el("main", { class: `s-menu stack stack--loose${isAdmin ? " s-menu--host" : ""}` });
 
   const hero = el("header", { class: "s-hero" });
   const heroWorld = el("div", { class: "s-hero-world", "aria-hidden": "true" });
@@ -265,7 +267,7 @@ function menuScreen(container) {
   root.appendChild(heroWorld);
   hero.appendChild(el("h1", { class: "s-title", tabindex: -1 }, "Pactbreaker"));
   hero.appendChild(el("p", { class: "s-tagline" },
-    "A turn based game of conquest. Talk, make pacts, break them, with friends and AIs around the table."));
+    "Conquer the map. Make pacts. Break them."));
   root.appendChild(hero);
 
   const choices = el("div", { class: "s-choices", role: "group", "aria-label": "What do you want to do?" });
@@ -273,17 +275,7 @@ function menuScreen(container) {
   root.appendChild(goOnBox);
   const bellRow = el("div", { class: "s-bell-row", hidden: true });
   root.appendChild(bellRow);
-  if (isAdmin) {
-    const playButton = el("button", { type: "button", class: "s-card s-card--main", onclick: () => playNow(playButton) },
-      el("span", { class: "s-card-title" }, "Play now"),
-      el("span", { class: "s-card-sub" }, "You against 3 AIs or bots, medium map"),
-    );
-    choices.appendChild(playButton);
-    choices.appendChild(el("a", { class: "s-card", href: "#/new" },
-      el("span", { class: "s-card-title" }, "New game"),
-      el("span", { class: "s-card-sub" }, "Choose everything"),
-    ));
-  }
+  if (isAdmin) root.appendChild(quickStart({ onPlay: playNow, onAll: (plan, changed) => { handedOver = changed ? plan : null; } }));
   if (!isAdmin) {
     choices.appendChild(el("a", { class: "s-card s-card--main", href: "#/new" },
       el("span", { class: "s-card-title" }, "Start a game"),
@@ -411,58 +403,119 @@ function fillCards(box, bellRow) {
   };
 }
 
-async function playNow(button) {
-  button.disabled = true;
-  const oldLabel = button.textContent;
-  button.textContent = "Setting up…";
-  const restore = () => {
-    button.disabled = false;
-    button.textContent = oldLabel;
-  };
+let handedOver = null; // the choices of the start page, for the page with every setting
+
+/** The settings a plan of the start page stands for. */
+function planSettings(plan) {
+  const { me, friends, computers } = seatsOf(plan);
+  const players = (me ? 1 : 0) + friends + computers;
+  const size = { short: 0, normal: 1, long: 2 }[plan.length];
+  const lands = mapSizes(players)[size].lands;
+  const settings = { players, territories: lands, regions: groupsFor(lands) };
+  if (plan.length === "short") Object.assign(settings, { win_mode: "round_limit", round_limit: SHORT_ROUNDS });
+  return settings;
+}
+
+/** The seats of a plan, in the words of the new-game page; bots until somebody better answers. */
+function planSeats(plan) {
+  const { me, friends, computers } = seatsOf(plan);
+  const seats = me ? [{ kind: "me", name: plan.name || TABLE_NAMES[0] }] : [];
+  for (let i = 0; i < friends; i += 1) seats.push({ kind: "person", open: true, name: friends > 1 ? `Friend ${i + 1}` : "Friend" });
+  for (let i = 0; i < computers; i += 1) {
+    seats.push({ kind: "bot", bot: BOT_NAMES[seats.length % BOT_NAMES.length], name: tableName(seats) });
+  }
+  return seats;
+}
+
+async function playNow(plan, say) {
   try {
-    let name = String(store.get(NAME_KEY, "") || "").trim();
-    if (!name) {
-      const input = el("input", { type: "text", maxlength: 40, value: TABLE_NAMES[0], "aria-label": "Your name" });
-      const answer = await dialog({
-        title: "Your name",
-        body: el("div", { class: "field" }, el("p", { class: "help" }, "The table will know you by it. Remembered on this device."), input),
-        buttons: [
-          { label: "Cancel", value: null },
-          { label: "Remember and play", value: input, primary: true },
-        ],
-      });
-      name = answer && answer.value ? String(answer.value).trim() : "";
-      if (!name) {
-        restore();
-        return;
-      }
-      store.set(NAME_KEY, name);
-    }
-
-    // opponents: models from the book that answer, else simple bots
+    const seats = planSeats(plan);
+    const free = seats.filter((seat) => seat.kind === "bot");
+    // models from the book that answer now sit down first; a paid one only when somebody chose it for a seat
     const book = await api.models().catch(() => ({ models: [] }));
-    const candidates = ((book && book.models) || []).slice(0, 3);
+    const candidates = ((book && book.models) || []).filter((model) => !model.cloud).slice(0, free.length);
+    if (candidates.length) say("Asking the AIs if they are awake. This can take half a minute.");
     const results = await Promise.all(candidates.map((m) => quickTest(m)));
-    const opponents = [];
-    candidates.forEach((model, i) => {
-      const result = results[i];
-      if (result && (result.verdict === "ready" || result.verdict === "slow")) {
-        opponents.push({ kind: "llm", name: tableName([{ name }, ...opponents]), model_id: model.id });
-      }
+    const awake = candidates.filter((model, i) => ["ready", "slow"].includes(results[i]?.verdict));
+    awake.forEach((model, i) => Object.assign(free[i], { kind: "llm", model_id: model.id }));
+    say("Drawing the map…");
+    const created = await api.createGame({
+      settings: planSettings(plan),
+      seats: seats.map((seat) => (seat.kind === "llm" ? { kind: "llm", name: seat.name, model_id: seat.model_id }
+        : seat.kind === "bot" ? { kind: "bot", name: seat.name, bot: seat.bot } : { kind: "person", name: seat.name })),
+      open_seats: seats.flatMap((seat, i) => (seat.open ? [i] : [])),
     });
-    while (opponents.length < 3) {
-      const bot = BOT_NAMES[(opponents.length + 1) % BOT_NAMES.length];
-      opponents.push({ kind: "bot", bot, name: tableName([{ name }, ...opponents]) });
-    }
-
-    const seats = [{ kind: "person", name }, ...opponents];
-    const created = await api.createGame({ settings: {}, seats });
-    tokens.save(created.id, { seat: 0, token: created.seat_tokens["0"], host: created.host_token });
-    location.hash = `#/game/${created.id}`;
+    const mine = seats[0].kind === "me";
+    tokens.save(created.id, { seat: mine ? 0 : null, token: mine ? created.seat_tokens["0"] : null, host: created.host_token });
+    if (seats.some((seat) => seat.open)) await roomDialog(created);
+    await enterGame(created.id, seats);
   } catch (error) {
     toast(error.message, "error");
-    restore();
   }
+}
+
+/** Off to the game; one that only simple bots play is over at once and shown move by move. */
+async function enterGame(id, seats) {
+  if (seats.every((seat) => seat.kind === "bot") && await playedOut(id)) {
+    store.set("pactbreaker.replay.play", id);
+    location.hash = `#/replay/${id}`;
+    return;
+  }
+  location.hash = `#/game/${id}`;
+}
+
+/** True once a game is over, false when it takes longer than anybody waits for. */
+async function playedOut(id) {
+  for (let i = 0; i < 30; i += 1) {
+    const view = await api.view(id).catch(() => null);
+    if (view?.phase === "over") return true;
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+  }
+  return false;
+}
+
+async function copyWatchLink(id) {
+  try {
+    const result = await api.watchLink(id, {});
+    await copyText(`${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+  }
+}
+
+async function endWatchLink(id) {
+  try {
+    await api.watchLink(id, { off: true });
+    toast("The watch link is ended.", "good");
+  } catch (error) {
+    toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+  }
+}
+
+async function roomDialog(created) {
+  const code = String(created.room || "");
+  const address = `${location.origin}/#/join/${code}`;
+  await dialog({
+    title: "Seats for your friends",
+    body: el("div", { class: "stack" },
+      el("p", {}, "Send them this link, or tell them the code. Their seats stay free until they come."),
+      el("p", { class: "s-room-code mono" }, code),
+      el("p", { class: "mono s-room-address" }, address),
+      el("div", { class: "row" },
+        el("button", { type: "button", onclick: () => copyText(address) }, "Copy the link"),
+        el("button", { type: "button", onclick: () => copyText(code) }, "Copy the code"),
+      ),
+      el("details", {}, el("summary", {}, "Somebody only wants to watch"),
+        el("div", { class: "stack stack--tight" },
+          el("p", { class: "s-help" },
+            "Watchers see only the public board, public talk and public pacts — no private talk, secret pacts, thoughts, model names or army numbers while fog of war is on — until the game is over, when they see what everyone at the table sees."),
+          el("div", { class: "row" },
+            el("button", { type: "button", onclick: () => { void copyWatchLink(created.id); } }, "Copy a link for watching"),
+            el("button", { type: "button", onclick: () => { void endWatchLink(created.id); } }, "End the watch link"),
+          ))),
+    ),
+    buttons: [{ label: "Go to the game", value: true, primary: true }],
+  });
 }
 
 function lookDialog() {
@@ -537,9 +590,14 @@ function svgLike(spec) {
 
 // --- a new game (#/new) ------------------------------------------------------
 
+/** The heading of one step of the new-game page. */
+function stepHead(n, title) {
+  return el("h2", { class: "s-step-head" }, el("span", { class: "q-number", "aria-hidden": "true" }, String(n)), title);
+}
+
 function newGameScreen(container) {
   loadCss("start.css");
-  if (hostOnly(container, admin.has(), HOST_THINGS)) return { destroy() {} };
+  if (hostOnly(container, admin.has(), HOST_THINGS, "#/")) return { destroy() {} }; // then the three steps, not every setting
 
   const timers = new Map();
   const soon = (key, fn) => {
@@ -563,12 +621,14 @@ function newGameScreen(container) {
     }
   };
 
-  const saved = store.get(SEATS_KEY, null);
+  const plan = handedOver; // somebody comes from the start page with choices made there
+  handedOver = null;
+  const saved = plan ? planSeats(plan) : store.get(SEATS_KEY, null);
   const state = {
     specs: [],
     presets: {},
     preset: "standard",
-    changes: {},
+    changes: plan ? planSettings(plan) : {},
     seats: Array.isArray(saved) && saved.length ? saved : [
       { kind: "me", name: String(store.get(NAME_KEY, "") || TABLE_NAMES[0]) },
       { kind: "bot", bot: "greedy", name: "Ben" },
@@ -638,6 +698,7 @@ function newGameScreen(container) {
   const bottom = el("div", { class: "s-bottom" }, cloudBox, bar);
 
   root.appendChild(pageHead("New game"));
+  root.appendChild(el("p", { class: "s-lead" }, "Everything is filled in already. Change what you like, then press Start."));
   root.appendChild(kindsBox);
   root.appendChild(topBox);
   root.appendChild(mainGrid);
@@ -878,6 +939,7 @@ function newGameScreen(container) {
   function renderTop() {
     topSyncs.clear();
     clear(topBox);
+    topBox.appendChild(stepHead(2, "How big, and how does it end?"));
     if (state.ownMap) {
       // a saved map has its own size: the size choice becomes its number of lands
       topBox.appendChild(el("div", { class: "stack stack--tight" },
@@ -955,7 +1017,6 @@ function newGameScreen(container) {
   }
   /** Lands and groups together: about five lands in a group, unless somebody chose the groups. */
   function followLands(lands) {
-    const groupsFor = (count) => Math.max(3, Math.round(count / 5));
     const untouched = state.changes.regions === undefined || state.changes.regions === state.ownGroups;
     state.changes.territories = lands;
     if (untouched) {
@@ -996,7 +1057,7 @@ function newGameScreen(container) {
 
   function renderSeats() {
     clear(seatsBox);
-    seatsBox.appendChild(el("h2", {}, "The seats"));
+    seatsBox.appendChild(stepHead(3, "Who plays?"));
     const list = el("div", { class: "s-seats stack stack--tight" });
     state.seats.forEach((seat, i) => list.appendChild(seatRow(seat, i)));
     seatsBox.appendChild(list);
@@ -1191,7 +1252,7 @@ function newGameScreen(container) {
 
   function renderWorld() {
     clear(worldBox);
-    worldBox.appendChild(el("div", { class: "row s-world-head" }, el("h2", {}, "The world"),
+    worldBox.appendChild(el("div", { class: "row s-world-head" }, stepHead(4, "Which world?"),
       state.ownMap ? null : el("button", { type: "button", class: "small", onclick: () => refreshWorld(undefined) }, "Another world")));
 
     const choice = el("select", {
@@ -1304,6 +1365,7 @@ function newGameScreen(container) {
   /** What kind of game: the first question, everything below follows it and can be changed. */
   function renderKinds() {
     clear(kindsBox);
+    kindsBox.appendChild(stepHead(1, "What kind of game?"));
     for (const key of Object.keys(PRESET_LABELS).filter((name) => state.presets[name])) {
       kindsBox.appendChild(el("button", {
         type: "button",
@@ -1746,16 +1808,6 @@ function newGameScreen(container) {
     return value;
   }
 
-  /** True once a game is over, false when it takes longer than anybody waits for. */
-  async function playedOut(id) {
-    for (let i = 0; i < 30; i += 1) {
-      const view = await api.view(id).catch(() => null);
-      if (view?.phase === "over") return true;
-      await new Promise((resolve) => { setTimeout(resolve, 200); });
-    }
-    return false;
-  }
-
   async function startGame() {
     if (state.creating) return;
     state.creating = true;
@@ -1807,59 +1859,12 @@ function newGameScreen(container) {
       });
       state.creating = false;
       if (openIndices.length) await roomDialog(created);
-      if (state.seats.every((s) => s.kind === "bot") && await playedOut(created.id)) {
-        store.set("pactbreaker.replay.play", created.id); // simple bots need no second for a game: show it move by move
-        location.hash = `#/replay/${created.id}`;
-        return;
-      }
-      location.hash = `#/game/${created.id}`;
+      await enterGame(created.id, state.seats);
     } catch (error) {
       state.creating = false;
       toast(error.message, "error");
       renderStart();
     }
-  }
-
-  async function copyWatchLink(id) {
-    try {
-      const result = await api.watchLink(id, {});
-      await copyText(`${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "The server could not do that.", "error");
-    }
-  }
-
-  async function endWatchLink(id) {
-    try {
-      await api.watchLink(id, { off: true });
-      toast("The watch link is ended.", "good");
-    } catch (error) {
-      toast(error instanceof Error ? error.message : "The server could not do that.", "error");
-    }
-  }
-
-  async function roomDialog(created) {
-    const code = String(created.room || "");
-    const address = `${location.origin}/#/join/${code}`;
-    await dialog({
-      title: "Seats for your friends",
-      body: el("div", { class: "stack" },
-        el("p", {}, "Give them this code. It opens the game and keeps their seat free until they come."),
-        el("p", { class: "s-room-code mono" }, code),
-        el("div", { class: "row" },
-          el("button", { type: "button", onclick: () => copyText(code) }, "Copy the code"),
-          el("span", { class: "mono s-room-address" }, address),
-        ),
-        el("p", { class: "s-help" }, "The address opens the join screen with the code already filled in."),
-        el("p", { class: "s-help" },
-          "Watchers see only the public board, public talk and public pacts — no private talk, secret pacts, thoughts, model names or army numbers while fog of war is on — until the game is over, when they see what everyone at the table sees."),
-        el("div", { class: "row" },
-          el("button", { type: "button", onclick: () => { void copyWatchLink(created.id); } }, "Copy a link for watching"),
-          el("button", { type: "button", onclick: () => { void endWatchLink(created.id); } }, "End the watch link"),
-        ),
-      ),
-      buttons: [{ label: "Go to the game", value: true, primary: true }],
-    });
   }
 
   // -- boot ---------------------------------------------------------------------------

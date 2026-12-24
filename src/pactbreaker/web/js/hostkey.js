@@ -34,13 +34,16 @@ function hostForm(done) {
   }, input, problem, el("div", { class: "row" }, button, el("a", { class: "btn", href: "#/" }, "Back to the start menu")));
 }
 
-export function hostOnly(root, isHost, what) {
+export function hostOnly(root, isHost, what, then = "") {
   if (isHost) return false;
   clear(root);
   root.appendChild(el("main", { class: "panel stack" },
     el("h1", { tabindex: -1 }, "Are you the host?"),
     el("p", {}, `${what} the host link once in this browser. It is the address with #admin= in it that the server prints when it starts.`),
-    hostForm(() => location.reload()),
+    hostForm(() => {
+      if (then) history.replaceState(null, "", then);
+      location.reload();
+    }),
     el("p", { class: "dim" }, "Not the host? Ask the person who runs this server to start a game and give you the room code."),
   ));
   root.querySelector("h1")?.focus?.();

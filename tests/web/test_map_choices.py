@@ -670,11 +670,14 @@ def test_islands_fill_the_space_and_never_touch(gweb):
     assert same  # one big land stays as it is
 
 
-def test_place_all_says_what_it_needs(gweb):
+def test_place_all_without_a_land_places_them_and_can_be_undone(gweb):
     game = gweb.new_game([{"kind": "person", "name": "Ada"}, {"kind": "bot", "bot": "defender", "name": "Ben"}])
     page = open_game(gweb, game)
     page.get_by_role("button", name="Place all", exact=True).click(timeout=15000)
-    page.locator(".g-pick-reason", has_text="First click the land").wait_for(timeout=3000)
+    page.get_by_role("button", name="Place armies", exact=True).wait_for(timeout=3000)
+    assert "All went to " in page.locator(".g-advice").inner_text()
+    page.get_by_role("button", name="Undo", exact=True).click()
+    page.locator(".g-turn-title", has_text="6 of 6 armies left").wait_for(timeout=3000)
     assert_clean(gweb)
 
 
