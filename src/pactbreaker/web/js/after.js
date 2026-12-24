@@ -428,6 +428,15 @@ function showReplay(container, id) {
     if (playing) stopPlaying(); else startPlaying();
   }
 
+  /** Where the film stands. "Event 11 of 573" alone told nobody how long it still goes on. */
+  function showPosition() {
+    const last = Math.max(currentBoard?.round ?? 1, overEvent && isInt(overEvent.round) ? overEvent.round : (finalBoard?.round ?? 1));
+    const left = Math.round(((events.length - 1 - index) * speedMs) / 1000);
+    const time = left <= 0 ? "" : left < 60 ? " · under 1 min left" : ` · ${Math.round(left / 60)} min left`;
+    positionText.replaceChildren(el("span", { class: "a-event-no" }, `Event ${index + 1} of ${events.length} · `), // not on a phone: no room
+      `Round ${currentBoard?.round ?? 1} of ${last}${time}`);
+  }
+
   function goTo(nextIndex, manual = true, silent = false) {
     if (!events.length || !loaded) return;
     const target = Math.max(0, Math.min(events.length - 1, nextIndex));
@@ -440,7 +449,7 @@ function showReplay(container, id) {
       try { map.showAttack([events[index]]); } catch { /* attack art is decoration */ }
     }
     if (!manual && !silent) replaySound(events[index]);
-    positionText.textContent = `Event ${index + 1} of ${events.length} · Round ${currentBoard.round}`;
+    showPosition();
     sentenceEl.textContent = currentSentence();
     prevButton.disabled = index === 0;
     nextButton.disabled = index >= events.length - 1;
@@ -850,6 +859,7 @@ function showReplay(container, id) {
     const b = el("button", { type: "button", class: "btn small", "aria-pressed": String(ms === speedMs),
       onclick: () => {
         speedMs = ms;
+        if (events.length && loaded) showPosition();
         for (const other of speedButtons) other.setAttribute("aria-pressed", String(other === b));
         if (playing) { clearInterval(timer); timer = setInterval(() => { if (index >= events.length - 1) stopPlaying(); else goTo(index + 1, false); }, speedMs); }
       } }, label);

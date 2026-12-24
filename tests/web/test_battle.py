@@ -663,3 +663,34 @@ def test_every_enemy_land_in_reach_shows_the_chance_a_click_gives(gweb):
     page.locator(".g-turn-title", has_text=" attacks ").wait_for(timeout=4000)
     page.locator(".g-turn", has_text=f"Chance to take it: {shown}").wait_for(timeout=4000)
     assert_clean(gweb)
+
+
+def test_a_long_wait_says_that_the_game_goes_on(gweb):
+    """A friend who had joined by link waited for the other person, thought the game was stuck and went looking for another way in."""
+    for _ in range(60):  # one in which the other person begins
+        game = gweb.new_game(["person", "person"], settings=quick_settings())
+        record = next(record for record in gweb.httpd.games() if record.id == game["id"])
+        if record.game.state.turn.seat == 1:
+            break
+    page = open_game(gweb, game)
+    page.clock.install()
+    page.reload()
+    page.locator(".g-turn-title", has_text="Not your turn").wait_for(timeout=8000)
+    line = page.locator(".g-long-wait")
+    assert line.count() == 1 and not line.is_visible()
+    page.clock.run_for(32000)
+    line.filter(has_text="has been deciding for 30 seconds. You have nothing to press").wait_for(timeout=4000)
+    page.clock.run_for(100000)
+    line.filter(has_text="has been deciding for 2 minutes").wait_for(timeout=4000)
+    view = view_of(gweb, game, 1)  # something happens: the count begins anew
+    land = next(i for i, entry in enumerate(view["territories"]) if entry["owner"] == 1)
+    status, answer, _ = gweb.request("POST", f"/api/games/{game['id']}/act", {"number": view["number"], "action": {
+        "type": "place", "placements": [{"territory": land, "armies": view["you"]["facts"]["armies_due"]}]}}, token=game["seat_tokens"]["1"])
+    assert status == 200, answer
+    for _ in range(40):
+        page.clock.run_for(500)
+        if not page.locator(".g-long-wait:visible").count():
+            break
+        page.wait_for_timeout(50)
+    assert not page.locator(".g-long-wait:visible").count()
+    assert_clean(gweb)

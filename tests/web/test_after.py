@@ -5,6 +5,7 @@ Playwright against the real server with bots. No test waits longer than 15 s.
 
 from __future__ import annotations
 
+import re
 import json
 import time
 
@@ -101,6 +102,12 @@ def test_replay_shows_result_map_timeline_and_panels(web):
     assert labels == ["Lands", "Pacts", "Knocked out and plague"], labels
     assert web.page.locator(".a-nowline").count() == 1
     assert web.page.locator(".a-position").inner_text().startswith("Event 1 of ")
+    # "Event 11 of 573" told a newcomer nothing: the round, and how long the film still goes on at this speed
+    position = web.page.locator(".a-position").inner_text()
+    found = re.search(r"Event 1 of (\d+) · Round \d+ of \d+ · (?:under 1|(\d+)) min left$", position)
+    assert found, position
+    seconds = (int(found[1]) - 1) * 0.8
+    assert int(found[2] or 0) == (0 if seconds < 60 else int(seconds / 60 + 0.5)), position
     assert "What happened" in web.page.locator(".a").inner_text()
     # tabs: What happened is first and selected
     assert web.page.locator('.a-tab[aria-selected="true"]').inner_text() == "What happened"

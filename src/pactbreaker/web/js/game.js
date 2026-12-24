@@ -196,6 +196,8 @@ export function show(container, params) {
   let oddsShown = null;
   let moveFrom = null;
   let moveTo = null;
+  let quietNumber = null; // the last thing that happened, and when this page saw it: for "has been deciding for"
+  let quietSince = Date.now();
   let moveArmies = 1;
   let adviceText = null;
   let adviceStage = null;
@@ -1224,6 +1226,10 @@ export function show(container, params) {
       if (!isHost() && nextSeatAfter(turnSeat) === mySeat()) {
         turnEl.append(el("p", { class: "g-you-next" }, "You are next."));
       }
+      if (!isHost() && !mine && isInt(mySeat())) {
+        turnEl.append(el("p", { class: "g-long-wait", hidden: true }));
+        renderLongWait();
+      }
       if (!isHost() && !mine && view.round === 1 && isInt(mySeat())) { // somebody new waits for the very first time
         turnEl.append(el("p", { class: "g-first-wait" },
           `Your lands are the bright ones with ${seatInfo(mySeat()).mark}. When it is your turn, this box shows you what to do.`));
@@ -1247,6 +1253,21 @@ export function show(container, params) {
     } else {
       turnShell(turnEl, "Your turn", "Watch the map and the talk window.", []);
     }
+  }
+
+  /** Somebody thinks for long: without a sign of life the page looks frozen, and newcomers go looking for another way in. */
+  function renderLongWait() {
+    const number = currentNumber();
+    if (number !== quietNumber) { quietNumber = number; quietSince = Date.now(); }
+    const line = turnEl.querySelector(".g-long-wait");
+    if (!line) return;
+    const waited = Math.floor((Date.now() - quietSince) / 1000);
+    const seat = turnSeatNow();
+    line.hidden = waited < 15 || !isInt(seat) || !["running", "waiting"].includes(status?.state);
+    if (line.hidden) return;
+    const time = waited < 60 ? `${waited - (waited % 5)} seconds` : waited < 120 ? "1 minute" : `${Math.floor(waited / 60)} minutes`;
+    const text = `${seatInfo(seat).name} has been deciding for ${time}. You have nothing to press: the game goes on by itself after that.`;
+    if (line.textContent !== text) line.textContent = text;
   }
 
   function focusChat() {
@@ -2536,6 +2557,7 @@ export function show(container, params) {
     timer = setInterval(() => {
       if (status && ["running", "pausing", "waiting"].includes(status.state)) seconds += 1;
       if (status?.state === "running") renderHeader();
+      renderLongWait();
     }, 1000);
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("keyup", onKeyUp);
