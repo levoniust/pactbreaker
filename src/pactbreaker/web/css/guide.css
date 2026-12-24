@@ -214,3 +214,11 @@
   .gu-overlay { align-items: flex-end; padding: 0.5rem; background: linear-gradient(transparent 20%, rgba(10, 12, 24, 0.75) 65%); }
   .gu-dialog { max-height: 48vh; }
 }
+
+.gu-skip {
+  margin-right: auto;
+}
+
+.gu-skip[hidden] {
+  display: none;
+}

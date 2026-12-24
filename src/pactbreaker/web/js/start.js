@@ -428,7 +428,7 @@ async function playNow(button) {
       const input = el("input", { type: "text", maxlength: 40, value: TABLE_NAMES[0], "aria-label": "Your name" });
       const answer = await dialog({
         title: "Your name",
-        body: field({ label: "Your name", help: "The table will know you by it. Remembered on this device.", input }),
+        body: el("div", { class: "field" }, el("p", { class: "help" }, "The table will know you by it. Remembered on this device."), input),
         buttons: [
           { label: "Cancel", value: null },
           { label: "Remember and play", value: input, primary: true },

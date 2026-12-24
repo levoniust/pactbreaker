@@ -395,6 +395,7 @@ export function startGuide(container, opts) {
   const body = el("div", { class: "gu-step-body" });
   const back = el("button", { type: "button", class: "gu-btn" }, "Back");
   const next = el("button", { type: "button", class: "gu-btn gu-primary" }, "Next");
+  const skip = el("button", { type: "button", class: "gu-btn gu-skip" }, "Skip");
   const overlay = el(
     "div",
     { class: "gu-overlay", role: "dialog", "aria-modal": "true", "aria-labelledby": "gu-guide-title" },
@@ -404,7 +405,7 @@ export function startGuide(container, opts) {
       counter,
       title,
       body,
-      el("div", { class: "gu-step-buttons" }, back, next),
+      el("div", { class: "gu-step-buttons" }, skip, back, next),
     ),
   );
 
@@ -416,6 +417,7 @@ export function startGuide(container, opts) {
     clear(body);
     for (const n of s.body()) body.appendChild(n);
     back.disabled = step === 0;
+    skip.hidden = step === STEPS.length - 1; // the last step ends by itself
     clear(next);
     next.textContent = step === STEPS.length - 1 ? "Play" : "Next";
     next.focus();
@@ -436,7 +438,7 @@ export function startGuide(container, opts) {
       close();
     } else if (e.key === "Tab") {
       // keep focus inside the dialog
-      const focusables = overlay.querySelectorAll("button:not([disabled])");
+      const focusables = overlay.querySelectorAll("button:not([disabled]):not([hidden])");
       if (!focusables.length) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
@@ -450,6 +452,7 @@ export function startGuide(container, opts) {
     }
   }
 
+  skip.addEventListener("click", close);
   back.addEventListener("click", () => {
     if (step > 0) {
       step -= 1;

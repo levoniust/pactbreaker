@@ -32,6 +32,7 @@
 .s-hero-world text,
 .s-hero-world .pb-gridlines,
 .s-hero-world .pb-sea,
+.s-hero-world .pb-mountains,
 .s-hero-world .pb-map-legend {
   display: none !important; /* the map sets the display of its names itself */
 }

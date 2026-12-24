@@ -165,6 +165,26 @@ def test_guide_overlay_steps(browser, site):
         ctx.close()
 
 
+def test_the_introduction_can_be_skipped(browser, site):
+    ctx, page, errors = open_page(browser, site, 390, 844)
+    try:
+        page.evaluate("""async () => {
+            const m = await import("/js/guide.js");
+            m.startGuide(document.getElementById("app"), { onClose: () => { window.guideClosed = true; } });
+        }""")
+        skip = page.get_by_role("button", name="Skip", exact=True)
+        for _step in range(5):
+            assert skip.is_visible()
+            page.locator(".gu-primary").click()
+        assert skip.is_hidden()  # the last step has "Play"
+        page.get_by_role("button", name="Back", exact=True).last.click()
+        skip.click()
+        assert page.locator(".gu-overlay").count() == 0 and page.evaluate("window.guideClosed") is True
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
 # --- odd inputs -----------------------------------------------------------------------------
 
 
