@@ -5,7 +5,7 @@
 
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
-import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, store, toast } from "./ui.js";
+import { clear, confirmDialog, dialog, duration, el, field, hostOnly, loadCss, pageHead, store, toast } from "./ui.js";
 import * as turnbell from "./turnbell.js";
 
 // --- fixed word lists -------------------------------------------------------
@@ -241,21 +241,9 @@ async function goOn(id) {
   }
 }
 
+const HOST_THINGS = "Play now, new games, the model book and saved games need";
 function adminSentence() {
-  return "Play now, new games, the model book and saved games need the admin link. "
-    + "Ask the person who runs this server for the link that starts with #admin=.";
-}
-
-function needsAdmin(root) {
-  if (admin.has()) return false;
-  clear(root);
-  root.appendChild(el("main", { class: "panel stack" },
-    el("h1", { tabindex: -1 }, "This screen needs the admin link"),
-    el("p", {}, adminSentence()),
-    el("div", { class: "row" }, el("a", { class: "btn", href: "#/" }, "Back to the start menu")),
-  ));
-  root.querySelector("h1")?.focus?.();
-  return true;
+  return `${HOST_THINGS} the admin link. Ask the person who runs this server for the link that starts with #admin=.`;
 }
 
 // --- the menu (#/) ----------------------------------------------------------
@@ -542,7 +530,7 @@ function svgLike(spec) {
 
 function newGameScreen(container) {
   loadCss("start.css");
-  if (needsAdmin(container)) return { destroy() {} };
+  if (hostOnly(container, admin.has(), HOST_THINGS)) return { destroy() {} };
 
   const timers = new Map();
   const soon = (key, fn) => {
@@ -1903,7 +1891,7 @@ function newGameScreen(container) {
 
 function modelsScreen(container) {
   loadCss("start.css");
-  if (needsAdmin(container)) return { destroy() {} };
+  if (hostOnly(container, admin.has(), HOST_THINGS)) return { destroy() {} };
 
   const root = el("main", { class: "s-models stack stack--loose" });
   container.appendChild(root);
@@ -2348,7 +2336,7 @@ function addModelDialog(done) {
 
 function savesScreen(container) {
   loadCss("start.css");
-  if (needsAdmin(container)) return { destroy() {} };
+  if (hostOnly(container, admin.has(), HOST_THINGS)) return { destroy() {} };
 
   const root = el("main", { class: "s-saves stack stack--loose" });
   container.appendChild(root);

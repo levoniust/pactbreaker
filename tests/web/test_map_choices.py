@@ -500,3 +500,15 @@ def test_an_upright_tablet_has_room_to_talk(gweb, size):
     if size[1] > 1000:  # all of it on one screen
         assert page.evaluate("document.documentElement.scrollHeight <= innerHeight + 1")
     assert_clean(gweb)
+
+
+@pytest.mark.parametrize("where", ["new", "models", "saves", "tournaments", "tournaments/abc", "speech"])
+def test_a_guest_is_told_what_only_the_host_may_do(gweb, where):
+    context = gweb._browser.new_context()
+    page = context.new_page()
+    page.goto(f"{gweb.base_url.rstrip("/")}/#/{where}")
+    page.get_by_role("heading", name="This screen needs the admin link").wait_for(timeout=5000)
+    assert page.get_by_role("button").count() == 0  # nothing to press that could not work
+    page.get_by_role("link", name="Back to the start menu").click()
+    page.get_by_role("heading", name="Pactbreaker").first.wait_for(timeout=5000)
+    context.close()

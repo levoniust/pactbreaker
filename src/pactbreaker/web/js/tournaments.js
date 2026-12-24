@@ -4,8 +4,8 @@
 // and shows the answer. The new form is as short as the start page: who plays, how many
 // games, Start — everything else sits in one closed "More settings" group.
 
-import { api, tokens, ApiError } from "./api.js";
-import { clear, el, pageHead, svg, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
+import { admin, api, tokens, ApiError } from "./api.js";
+import { clear, el, pageHead, svg, hostOnly, loadCss, toast, confirmDialog, field, store, duration } from "./ui.js";
 
 const STATE_WORDS = { running: "Running", stopped: "Stopped", done: "Done", error: "Error" };
 // The same bots the server knows (its book refuses any other name).
@@ -1054,6 +1054,7 @@ function showOne(container, id) {
 export function show(container, params) {
   const parts = Array.isArray(params) ? params : [];
   if (!container) return { destroy() {} };
+  if (hostOnly(container, admin.has(), "Tournaments need")) return { destroy() {} };
   if (parts.length >= 2 && typeof parts[1] === "string" && parts[1]) {
     return showOne(container, parts[1]);
   }

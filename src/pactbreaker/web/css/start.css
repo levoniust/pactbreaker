@@ -237,7 +237,7 @@
 .s-top {
   flex-wrap: wrap;
   gap: 10px 20px;
-  align-items: end;
+  align-items: start;
 }
 
 .s-top .stack > label {
@@ -395,6 +395,12 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 8px;
+}
+
+@media (min-width: 520px) and (max-width: 990px) {
+  .s-kinds {
+    grid-template-columns: repeat(3, 1fr); /* six kinds: two full rows */
+  }
 }
 
 .s-preset {

@@ -326,3 +326,24 @@ def test_the_hint_to_write_something_goes_away_while_writing(gweb):
     page.keyboard.type("Hello")  # the field is ready to write in
     assert page.locator("#c-msg-text").input_value() == "Hello" and not hint.first.is_visible()
     assert_clean(gweb)
+
+
+def test_a_click_on_the_dice_skips_them_but_not_a_double_click_on_attack(gweb):
+    page, _, _, _ = ready_to_attack(gweb)
+    assert "Press Attack, or click the land again." in page.locator(".g-turn-sentence").inner_text()
+    seen = page.evaluate("""async () => {
+      const { openBattle } = await import('/js/battle.js');
+      const host = document.body.appendChild(document.createElement('div'));
+      const side = (land) => ({ land, name: land, mark: '', seat: 0, armies: 5 });
+      const fight = openBattle(host, { attacker: side('A'), defender: side('B'), onSkip: () => {} });
+      const dice = host.querySelector('.b-dice');
+      dice.click();
+      const early = fight.skipped;
+      await new Promise((go) => setTimeout(go, 450));
+      dice.click();
+      const late = fight.skipped;
+      fight.close(); host.remove();
+      return [early, late];
+    }""")
+    assert seen == [False, True]
+    assert_clean(gweb)

@@ -6,7 +6,7 @@
 // server goes in with textContent through el().
 
 import { admin, api } from "./api.js";
-import { clear, confirmDialog, el, field, loadCss, toast } from "./ui.js";
+import { clear, confirmDialog, el, field, hostOnly, loadCss, toast } from "./ui.js";
 
 const FIRST_SIX = 6; // voices ticked by themselves when a program lists them
 
@@ -31,22 +31,9 @@ function parseManualVoices(text) {
   return out;
 }
 
-function needsAdmin(root) {
-  if (admin.has()) return false;
-  clear(root);
-  root.appendChild(el("main", { class: "panel stack" },
-    el("h1", { tabindex: -1 }, "This screen needs the admin link"),
-    el("p", {}, "Speech needs the admin link. Ask the person who runs this server "
-      + "for the link that starts with #admin=."),
-    el("div", { class: "row" }, el("a", { class: "btn", href: "#/" }, "Back to the start menu")),
-  ));
-  root.querySelector("h1")?.focus?.();
-  return true;
-}
-
 export function show(container, params) {
   loadCss("speech.css");
-  if (needsAdmin(container)) return { destroy() {} };
+  if (hostOnly(container, admin.has(), "Speech needs")) return { destroy() {} };
 
   let destroyed = false;
   let listening = false;

@@ -7,6 +7,8 @@
   justify-content: center;
 }
 
+.b-fight--skips { cursor: pointer; }
+
 .b-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto minmax(0, 1fr);

@@ -1243,7 +1243,7 @@ export function show(container, params) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
       text = !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
         : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
-      text += ` ${CLICK} it again to attack.`;
+      text += ` Press Attack, or ${CLICK.toLowerCase()} the land again.`;
     }
     const stopControl = el("div", { class: "g-stop", title: "The attack stops before the land drops below this many armies." },
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen <= 1,

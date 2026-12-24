@@ -53,6 +53,11 @@ export function openBattle(host, { attacker, defender, onSkip = null }) {
   const box = el("div", { class: "b-fight", role: "group", "aria-label": `${attacker.land} attacks ${defender.land}` },
     el("div", { class: "b-row" }, sides[0].node, trays[0], el("span", { class: "b-against", "aria-hidden": "true" }, "against"), trays[1], sides[1].node),
     el("div", { class: "b-foot" }, line, skipButton));
+  const opened = performance.now();
+  if (onSkip) { // a click anywhere on the dice, but not the second one of a double click on Attack
+    box.classList.add("b-fight--skips");
+    box.addEventListener("click", () => { if (performance.now() - opened > 400) skip(); });
+  }
   clear(host);
   host.append(box);
 
