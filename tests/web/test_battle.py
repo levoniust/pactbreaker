@@ -645,3 +645,21 @@ def test_a_move_names_the_lands_it_can_reach_and_takes_the_only_one(gweb):
     moves = [e["data"] for e in view_of(gweb, game)["events"] if e["type"] == "moved" and e["seat"] == 0]
     assert [(m["from"], m["to"], m["armies"]) for m in moves] == [(source, near[1], 5)]
     assert_clean(gweb)
+
+
+def test_every_enemy_land_in_reach_shows_the_chance_a_click_gives(gweb):
+    """Newcomers: "the odds aren't shown until I pick"."""
+    page, game, source, target, _ = set_board(gweb, 4)
+    badge = page.locator(f'.pb-badge[data-land="{target}"]')
+    badge.filter(has_text="%").wait_for(timeout=6000)
+    shown = badge.locator(".pb-badge-text").text_content()
+    lit = page.locator(".pb-land.pb-pickable:not([data-owner='0'])").evaluate_all("els => els.map(el => el.getAttribute('data-id'))")
+    marked = page.locator(".pb-badge:visible", has_text="%").evaluate_all("els => els.map(el => el.getAttribute('data-land'))")
+    assert sorted(lit) == sorted(marked) and len(lit) == 2, (lit, marked)
+    view = view_of(gweb, game)
+    chance = gweb.request("POST", "/api/odds", {"attackers": 3, "defenders": view["territories"][target]["armies"], "max_loss": 3})[1]["chance"]
+    assert shown == f"{round(chance * 100)}%", (shown, chance)
+    press_land(page, target)
+    page.locator(".g-turn-title", has_text=" attacks ").wait_for(timeout=4000)
+    page.locator(".g-turn", has_text=f"Chance to take it: {shown}").wait_for(timeout=4000)
+    assert_clean(gweb)

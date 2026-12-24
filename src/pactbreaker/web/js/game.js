@@ -650,6 +650,25 @@ export function show(container, params) {
     try { map?.select({ from, to: attackTo ?? undefined, choices: new Set([...attackTargets(from), ...attackSources()]), badges: build(), hint: null }); } catch { /* map may not be ready */ }
   }
 
+  /** Nothing is chosen yet: every enemy land in reach shows the chance that a click on it would give. */
+  async function refreshReach() {
+    const pairs = [...attackChoices()].filter((land) => ownerOf(land) !== mySeat() && armiesKnown(land))
+      .map((land) => [land, strongestBeside(land)]).filter(([, from]) => from !== undefined);
+    const lossOf = (from) => Math.min(freeOf(from), Math.max(0, armiesOf(from) - 1));
+    const show = () => {
+      const tags = attackTags();
+      for (const [land, from] of pairs) {
+        const result = badgeOddsCache.get(`${freeOf(from)}|${armiesOf(land)}|${lossOf(from)}`);
+        if (result && isNum(result.chance)) tags.set(land, percentOf(result.chance));
+      }
+      try { map?.select({ choices: attackChoices(), badges: tags, hint: null }); } catch { /* map may not be ready */ }
+    };
+    show();
+    const number = currentNumber();
+    await Promise.all(pairs.map(([land, from]) => fetchOddsCached(freeOf(from), armiesOf(land), lossOf(from))));
+    if (attackFrom === null && view?.phase === "attack" && isMyTurn() && !onlyWaiting() && currentNumber() === number) show();
+  }
+
   function showPickReason(text) {
     if (pickReason !== text) { pickReason = text; renderTurn(); }
   }
@@ -1351,7 +1370,7 @@ export function show(container, params) {
   function renderAttack(panel) {
     const freeFrom = attackFrom !== null ? freeOf(attackFrom) : 0;
     let heading = "Attack?";
-    let text = CLICK + " a bright enemy land to attack it, or first one of your own. You can also stop here.";
+    let text = CLICK + " a bright enemy land to attack it: the percentage is your chance to win. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
       text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight and can attack ${targetNames(attackFrom)}. ${CLICK} the one you want: its percentage is your chance to win.`;
@@ -1399,7 +1418,7 @@ export function show(container, params) {
     turnShell(panel, heading, text, actions, details);
     if (attackFrom === null) appendWaited(panel); // the news steps aside while something is chosen
     if (attackFrom === null) {
-      try { map?.select({ choices: attackChoices(), badges: attackTags(), hint: null }); } catch { /* map may not be ready */ }
+      void refreshReach();
     } else {
       // enemy neighbours are the targets (badges on them); own sources stay
       // pickable too, so a click can start there instead
@@ -2201,11 +2220,15 @@ export function show(container, params) {
     return null;
   }
 
+  function strongestBeside(target) {
+    return attackSources().filter((entry) => neighboursOf(entry).includes(target))
+      .sort((a, b) => freeOf(b) - freeOf(a) || a - b)[0];
+  }
+
   /** An enemy land was clicked that the chosen land cannot reach (or none is chosen yet): start from my strongest land next to it. */
   function attackFromStrongest(target) {
     if (view?.phase !== "attack" || ownerOf(target) === mySeat()) return false;
-    const from = attackSources().filter((entry) => neighboursOf(entry).includes(target))
-      .sort((a, b) => freeOf(b) - freeOf(a) || a - b)[0];
+    const from = strongestBeside(target);
     if (from === undefined) return false;
     attackFrom = from;
     attackTo = target;
