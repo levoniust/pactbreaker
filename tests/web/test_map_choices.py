@@ -1,0 +1,362 @@
+import re
+import time
+
+import pytest
+
+from pactbreaker.settings import make as make_settings
+from tests.web.test_game import gweb, open_game, assert_clean, quick_settings, _visible_enabled
+
+
+def view_of(web, game, seat=0):
+    status, view, _ = web.request("GET", f"/api/games/{game['id']}", token=game["seat_tokens"][str(seat)])
+    assert status == 200, (status, view)
+    return view
+
+
+def neighbours(view, tid):
+    out = []
+    for a, b in view["world"]["edges"]:
+        if a == tid:
+            out.append(b)
+        elif b == tid:
+            out.append(a)
+    return out
+
+
+def free_of(view, tid):
+    entry = view["territories"][tid]
+    return max(0, entry["armies"] - max(1, (entry.get("reserved") or 0) + 1))
+
+
+def pickable_ids(page):
+    return [int(x) for x in page.locator(".pb-land.pb-pickable").evaluate_all("els => els.map(el => el.getAttribute('data-id'))")]
+
+
+def wait_turn_text(page, needle, deadline=12.0):
+    start = time.monotonic()
+    while time.monotonic() - start < deadline:
+        if page.locator(".g-turn").count() and needle in page.locator(".g-turn").inner_text():
+            return True
+        page.wait_for_timeout(150)
+    return False
+
+
+def to_attack(page):
+    start = time.monotonic()
+    while time.monotonic() - start < 12.0:
+        text = page.locator(".g-turn").inner_text() if page.locator(".g-turn").count() else ""
+        if "Attack?" in text or "attacks" in text or text.startswith("From "):
+            return True
+        button = _visible_enabled(page, "Place them all here")
+        if button:
+            button.click(); page.wait_for_timeout(120); continue
+        button = _visible_enabled(page, "Place armies")
+        if button:
+            button.click(); page.wait_for_timeout(150); continue
+        pickable = page.locator(".pb-land.pb-pickable")
+        if pickable.count() and "Place" in text:
+            pickable.first.click(); page.wait_for_timeout(100); continue
+        page.wait_for_timeout(120)
+    return False
+
+
+def test_placement_title_counts_down_and_preview_shows_plus(page_game):
+    page, game = page_game
+    page.locator(".g-turn").wait_for(timeout=5000)
+    assert wait_turn_text(page, "Place armies:"), page.locator(".g-turn").inner_text()
+    title = page.locator(".g-turn-title").inner_text()
+    match = re.match(r"Place armies: (\d+) of (\d+) left", title)
+    assert match, title
+    remaining, total = int(match.group(1)), int(match.group(2))
+    land = page.locator(".pb-land.pb-pickable").first
+    land.click()
+    page.wait_for_timeout(200)
+    assert "+1" in land.locator(".pb-land-army").text_content()
+    assert page.locator(".g-turn-title").inner_text() == f"Place armies: {remaining - 1} of {total} left"
+    assert_clean(page._web)
+
+
+def test_placement_suggest_chooses_without_placing(page_game):
+    page, game = page_game
+    page.locator(".g-turn").wait_for(timeout=5000)
+    assert wait_turn_text(page, "Place armies:")
+    page.get_by_role("button", name="Suggest", exact=True).click()
+    page.locator(".g-advice").wait_for(timeout=5000)
+    page.locator(".pb-land.pb-from").wait_for(timeout=5000)
+    assert page.locator(".g-advice").first.inner_text().endswith(".")
+    assert page.locator(".g-advice").first.inner_text().count(".") == 1
+    # suggestion only chooses: nothing is drafted and Place armies stays off
+    assert page.evaluate("document.querySelectorAll('[data-preview]').length") == 0
+    assert not page.get_by_role("button", name="Place armies", exact=True).first.is_enabled()
+    # the suggested land is marked with the hint edge
+    assert page.locator(".pb-land.pb-from").count() == 1
+    assert_clean(page._web)
+
+
+@pytest.fixture
+def page_game(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    page._web = gweb
+    return page, game
+
+
+def test_attack_initial_choices_badges_and_arrow(page_game):
+    page, game = page_game
+    assert to_attack(page)
+    view = view_of(page._web, game)
+    seat = 0
+    expected = sorted(tid for tid, entry in enumerate(view["territories"])
+                      if entry["owner"] == seat and free_of(view, tid) >= 1
+                      and any(view["territories"][n]["owner"] not in (None, seat) for n in neighbours(view, tid)))
+    assert pickable_ids(page) == expected, (pickable_ids(page), expected)
+    assert page.locator(".pb-land.pb-dimmed").count() > 0
+    # click the first source
+    source = expected[0]
+    page.locator(f'.pb-land.pb-pickable[data-id="{source}"]').click()
+    page.wait_for_timeout(300)
+    assert page.locator(".g-turn-title").inner_text().startswith("From ")
+    targets = neighbours(view, source)
+    # badges arrive from the odds call, one per enemy neighbour
+    for _ in range(40):
+        if page.evaluate("() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none').length > 0"):
+            break
+        page.wait_for_timeout(150)
+    else:
+        raise AssertionError("no chance badge appeared")
+    badges = page.evaluate(
+        "() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none')"
+        ".map(el => el.textContent)")
+    assert badges and all(re.match(r"^\d+%$", text) for text in badges), badges
+    target = next(n for n in targets if view["territories"][n]["owner"] != seat)
+    page.locator(f'.pb-land[data-id="{target}"]').click()
+    page.wait_for_timeout(300)
+    assert "attacks" in page.locator(".g-turn-title").inner_text()
+    assert page.locator(".pb-attack-arrow").count() == 1
+    chosen = page.locator(f'.pb-land[data-id="{source}"] .pb-land-chosen')
+    assert chosen.evaluate("el => getComputedStyle(el).display !== 'none'")
+    assert chosen.evaluate("el => getComputedStyle(el).stroke") == "rgb(255, 255, 255)"
+    assert_clean(page._web)
+
+
+def test_attack_click_on_non_neighbour_says_why(page_game):
+    page, game = page_game
+    assert to_attack(page)
+    view = view_of(page._web, game)
+    seat = 0
+    sources = [tid for tid, entry in enumerate(view["territories"])
+               if entry["owner"] == seat and free_of(view, tid) >= 1
+               and any(view["territories"][n]["owner"] not in (None, seat) for n in neighbours(view, tid))]
+    source = sources[0]
+    page.locator(f'.pb-land.pb-pickable[data-id="{source}"]').click()
+    page.wait_for_timeout(250)
+    names = {t["id"]: t["name"] for t in view["world"]["territories"]}
+    far = next(tid for tid in range(len(view["territories"]))
+               if tid != source and tid not in neighbours(view, source) and view["territories"][tid]["owner"] not in (None, seat))
+    page.locator(f'.pb-land[data-id="{far}"]').click()
+    page.wait_for_timeout(300)
+    reason = page.locator(".g-pick-reason").inner_text()
+    assert reason == f"{names[far]} is not next to {names[source]}.", reason
+    assert_clean(page._web)
+
+
+def test_attack_suggest_chooses_without_sending(page_game):
+    page, game = page_game
+    assert to_attack(page)
+    before = view_of(page._web, game)
+    page.get_by_role("button", name="Suggest", exact=True).click()
+    page.locator(".g-advice").wait_for(timeout=6000)
+    page.locator(".pb-land.pb-from").wait_for(timeout=6000)
+    page.locator(".pb-land.pb-to").wait_for(timeout=6000)
+    assert page.locator(".pb-land.pb-from").count() == 1
+    assert page.locator(".pb-land.pb-to").count() == 1
+    after = view_of(page._web, game)
+    assert after["phase"] == before["phase"] and after["turn"]["seat"] == before["turn"]["seat"]
+    assert_clean(page._web)
+
+
+def test_move_choices_are_reachable_own_lands(page_game):
+    page, game = page_game
+    assert to_attack(page)
+    page.get_by_role("button", name="No more attacks", exact=True).click()
+    page.locator(".g-turn-title", has_text="Move armies").wait_for(timeout=10000)
+    view = view_of(page._web, game)
+    seat = 0
+    expected = sorted(tid for tid, entry in enumerate(view["territories"])
+                      if entry["owner"] == seat and free_of(view, tid) >= 1)
+    assert pickable_ids(page) == expected
+    source = expected[0]
+    page.locator(f'.pb-land.pb-pickable[data-id="{source}"]').click()
+    page.wait_for_timeout(250)
+    seen, stack = {source}, [source]
+    while stack:
+        for nxt in neighbours(view, stack.pop()):
+            if view["territories"][nxt]["owner"] == seat and nxt not in seen:
+                seen.add(nxt); stack.append(nxt)
+    seen.discard(source)
+    assert sorted(pickable_ids(page)) == sorted(seen)
+    assert_clean(page._web)
+
+
+def test_click_near_edge_counts_and_far_click_does_not(page_game):
+    page, game = page_game
+    assert to_attack(page)
+    # use the pickable land nearest the top of the map, so just above it is sea, not another land
+    tops = page.evaluate("""() => [...document.querySelectorAll('.pb-land.pb-pickable')].map(el => {
+      const poly = el.querySelector('.pb-land-shape');
+      const ys = poly.getAttribute('points').trim().split(/\\s+/).map(p => Number(p.split(',')[1]));
+      return [Number(el.getAttribute('data-id')), Math.min(...ys)];
+    })""")
+    candidates = [pair[0] for pair in sorted(tops, key=lambda pair: pair[1])]
+
+    def point_outside(id_, extra_world):
+        return page.evaluate("""([id, extra]) => {
+          const svg = document.querySelector('svg.pb-map-svg');
+          const vb = svg.viewBox.baseVal;
+          const r = svg.getBoundingClientRect();
+          const all = [...document.querySelectorAll('.pb-land-shape')].map(el =>
+            el.getAttribute('points').trim().split(/\\s+/).map(p => p.split(',').map(Number)));
+          const pts = all.find((_, i) => document.querySelectorAll('.pb-land-shape')[i]
+            .closest('g.pb-land').getAttribute('data-id') === String(id));
+          if (!pts) return null;
+          const counts = new Map();
+          for (const poly of all) for (const p of poly) counts.set(p[0] + ',' + p[1], (counts.get(p[0] + ',' + p[1]) || 0) + 1);
+          const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+          const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+          const vertex = pts.find(p => counts.get(p[0] + ',' + p[1]) === 1);
+          if (!vertex) return null;
+          const dx = vertex[0] - cx, dy = vertex[1] - cy;
+          const len = Math.hypot(dx, dy) || 1;
+          const scale = Math.min(r.width / vb.width, r.height / vb.height);
+          const ox = r.left + (r.width - vb.width * scale) / 2;
+          const oy = r.top + (r.height - vb.height * scale) / 2;
+          return [ox + (vertex[0] + (dx / len) * extra - vb.x) * scale,
+                  oy + (vertex[1] + (dy / len) * extra - vb.y) * scale];
+        }""", [str(id_), extra_world])
+
+    source = None
+    for candidate in candidates:
+        point = point_outside(candidate, 6)  # just outside an outer edge
+        if not point:
+            continue
+        page.mouse.click(point[0], point[1])
+        page.wait_for_timeout(200)
+        if page.locator(".g-turn-title").inner_text().startswith("From "):
+            source = candidate
+            break
+    assert source is not None, "no pickable land was picked from just outside its edge"
+    page.get_by_role("button", name="Cancel", exact=True).click()
+    page.wait_for_timeout(200)
+    x, y = point_outside(source, 60)
+    page.mouse.click(x, y)
+    page.wait_for_timeout(250)
+    assert page.locator(".g-turn-title").inner_text() == "Attack?"
+    assert_clean(page._web)
+
+
+def test_fog_unknown_lands_show_question_mark_and_no_chance(gweb):
+    settings = make_settings("quick").to_dict()
+    settings.update({"fog": True, "players": 4, "round_limit": 2})
+    game = gweb.new_game(["person", "bot", "bot", "bot"], settings=settings)
+    page = open_game(gweb, game)
+    page.locator(".g-map svg").wait_for(timeout=10000)
+    page.locator(".pb-land.pb-unknown").first.wait_for(timeout=10000)
+    unknown = page.locator(".pb-land.pb-unknown").first
+    assert unknown.locator(".pb-land-army").text_content().endswith("?")
+    assert unknown.locator(".pb-badge").evaluate("el => el.style.display === 'none'")
+    assert_clean(gweb)
+
+
+def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
+    found = False
+    for _attempt in range(5):
+        game = gweb.new_game(["person", "bot"], settings=quick_settings())
+        page = open_game(gweb, game)
+        # play the first turn without attacking, then wait for the next own turn
+        start = time.monotonic()
+        while time.monotonic() - start < 12.0:
+            if page.locator(".g-turn").count() and page.locator(".g-turn-title").count():
+                title = page.locator(".g-turn-title").inner_text()
+                if title.startswith("Place armies:") or title.startswith("All "):
+                    break
+            page.wait_for_timeout(120)
+        pickable = page.locator(".pb-land.pb-pickable")
+        if pickable.count():
+            pickable.first.click(); page.wait_for_timeout(150)
+        button = _visible_enabled(page, "Place them all here")
+        if button:
+            button.click(); page.wait_for_timeout(150)
+        button = _visible_enabled(page, "Place armies")
+        if button:
+            button.click(); page.wait_for_timeout(150)
+        button = _visible_enabled(page, "No more attacks")
+        if button:
+            button.click(); page.wait_for_timeout(150)
+        button = _visible_enabled(page, "End turn")
+        if button:
+            button.click(); page.wait_for_timeout(200)
+        # wait until it is the person's turn again (title counts down again)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if page.locator(".g-turn-title").count() and page.locator(".g-turn-title").inner_text().startswith("Place armies:"):
+                break
+            page.wait_for_timeout(150)
+        if page.locator(".g-waited").count():
+            lines = page.locator(".g-waited-list li").all()
+            assert 1 <= len(lines) <= 3
+            assert "took" in page.locator(".g-waited").inner_text() or "broke" in page.locator(".g-waited").inner_text()
+            found = True
+            page.close()
+            break
+        page.close()
+    assert found, "bot never took a land or broke a pact during five attempts"
+    assert_clean(gweb)
+
+
+@pytest.mark.parametrize("viewport,theme", [((1280, 800), "light"), ((1280, 800), "medieval"),
+                                           ((390, 844), "light"), ((390, 844), "medieval")])
+def test_screenshots_every_step_in_light_and_medieval(gweb, tmp_path, viewport, theme):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game, viewport=viewport)
+    page.locator(".g-turn").wait_for(timeout=5000)
+    # theme through the real Options control
+    page.get_by_role("button", name="Options", exact=True).click()
+    page.get_by_label("Look").select_option(theme)
+    page.wait_for_timeout(200)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    page.screenshot(path=str(tmp_path / f"choices-{theme}-{viewport[0]}x{viewport[1]}-place.png"))
+    assert to_attack(page)
+    page.screenshot(path=str(tmp_path / f"choices-{theme}-{viewport[0]}x{viewport[1]}-attack.png"))
+    ids = pickable_ids(page)
+    if ids:
+        page.locator(f'.pb-land.pb-pickable[data-id="{ids[0]}"]').click()
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(tmp_path / f"choices-{theme}-{viewport[0]}x{viewport[1]}-attack-source.png"))
+    button = _visible_enabled(page, "No more attacks")
+    if button:
+        button.click()
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(tmp_path / f"choices-{theme}-{viewport[0]}x{viewport[1]}-move.png"))
+    assert_clean(gweb)
+
+
+def test_suggest_never_breaks_a_promise(page_game):
+    """With a ceasefire with everybody there is nothing to suggest; the attack itself stays possible."""
+    page, game = page_game
+
+    def with_pacts(route):
+        response = route.fetch()
+        view = response.json()
+        if isinstance(view, dict) and "territories" in view:
+            view["pacts"] = [{"id": 90, "status": "active", "a": 0, "b": 1,
+                              "terms": {"kind": "ceasefire", "rounds": 5, "secret": False, "stakes": {}, "sweeteners": {}}}]
+        route.fulfill(response=response, json=view)
+
+    page.route(re.compile(rf"/api/games/{game['id']}$"), with_pacts)
+    page.reload()
+    page.locator(".g-map svg").wait_for(timeout=10000)
+    assert to_attack(page)
+    _visible_enabled(page, "Suggest").click()
+    page.locator(".g-advice", has_text="No good attack").wait_for(timeout=5000)
+    assert page.locator(".pb-land.pb-to").count() == 0

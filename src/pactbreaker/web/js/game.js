@@ -4,6 +4,7 @@ import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { boardFromView, apply as boardApply, describe as boardDescribe, important as boardImportant } from "./board.js";
 import { createMap, MARKS } from "./map.js";
 import { THEMES, applyTheme, current as currentTheme } from "./themes.js";
+import { placeAdvice, attackAdvice, percentOf } from "./advice.js";
 
 const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
 const PACE_MS = { slow: 900, normal: 450, fast: 120, instant: 0 };
@@ -18,6 +19,10 @@ const CLOUD_QUESTION_WORDS = "One question is one ask to the model; a turn takes
 
 function isInt(value) {
   return Number.isInteger(value);
+}
+
+function isNum(value) {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function safe(fn, fallback) {
@@ -162,6 +167,11 @@ export function show(container, params) {
   let moveFrom = null;
   let moveTo = null;
   let moveArmies = 1;
+  let adviceText = null;
+  let adviceBusy = false;
+  let pickReason = null;
+  const badgeOddsCache = new Map();
+  const oddsInflight = new Map();
 
   // -- sound -----------------------------------------------------------------------------------
   const IMPORTANT_SOUNDS = new Set(["conquer", "betrayal", "pact", "plague", "knockout", "victory"]);
@@ -460,6 +470,125 @@ export function show(container, params) {
 
   function freeOf(territoryId) {
     return Math.max(0, armiesOf(territoryId) - Math.max(1, reservedOf(territoryId) + 1));
+  }
+
+  function armiesKnown(territoryId) {
+    const entry = territories()[territoryId];
+    return Boolean(entry) && isInt(entry.armies);
+  }
+
+  function attackTargets(from) {
+    const seat = mySeat();
+    return neighboursOf(from).filter((next) => ownerOf(next) !== seat);
+  }
+
+  function hasEnemyNeighbour(territoryId) {
+    const seat = mySeat();
+    return neighboursOf(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat);
+  }
+
+  function attackSources() {
+    const seat = mySeat();
+    return ownedLands(seat).filter((entry) => freeOf(entry) >= 1 && hasEnemyNeighbour(entry));
+  }
+
+  function moveSources() {
+    return ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1);
+  }
+
+  async function fetchOddsCached(attackers, defenders, maxLoss) {
+    const key = `${attackers}|${defenders}|${maxLoss ?? ""}`;
+    if (badgeOddsCache.has(key)) return badgeOddsCache.get(key);
+    if (oddsInflight.has(key)) return oddsInflight.get(key);
+    const promise = api.odds(attackers, defenders, maxLoss)
+      .then((result) => { badgeOddsCache.set(key, result); return result; })
+      .catch(() => null)
+      .finally(() => { oddsInflight.delete(key); });
+    oddsInflight.set(key, promise);
+    return promise;
+  }
+
+  async function refreshBadges(from) {
+    const targets = attackTargets(from);
+    const build = () => {
+      const badges = new Map();
+      for (const to of targets) {
+        if (!armiesKnown(to)) continue;
+        const result = badgeOddsCache.get(`${freeOf(from)}|${armiesOf(to)}|${Math.min(freeOf(from), Math.max(0, armiesOf(from) - stopWhen))}`);
+        if (result && isNum(result.chance)) badges.set(to, percentOf(result.chance));
+      }
+      return badges;
+    };
+    try { map?.select({ from, to: attackTo ?? undefined, choices: new Set([...targets, ...attackSources()]), badges: build(), hint: null }); } catch { /* map may not be ready */ }
+    await Promise.all(targets.filter((to) => armiesKnown(to)).map((to) =>
+      fetchOddsCached(freeOf(from), armiesOf(to), Math.min(freeOf(from), Math.max(0, armiesOf(from) - stopWhen)))));
+    if (attackFrom !== from) return;
+    try { map?.select({ from, to: attackTo ?? undefined, choices: new Set([...attackTargets(from), ...attackSources()]), badges: build(), hint: null }); } catch { /* map may not be ready */ }
+  }
+
+  function showPickReason(text) {
+    if (pickReason !== text) { pickReason = text; renderTurn(); }
+  }
+
+  function pactKindWord(terms) {
+    const kind = terms?.kind;
+    return kind === "ceasefire" ? "ceasefire" : kind === "shared_border" ? "shared-border" : kind === "joint_target" ? "joint-target" : "pact";
+  }
+
+  function waitedLines() {
+    const seat = mySeat();
+    if (seat === null || !Array.isArray(view?.events)) return [];
+    let current = -1;
+    for (let i = view.events.length - 1; i >= 0; i -= 1) {
+      if (view.events[i]?.type === "turn_started" && view.events[i].seat === seat) { current = i; break; }
+    }
+    if (current < 0) return [];
+    let start = 0;
+    for (let i = current - 1; i >= 0; i -= 1) {
+      if (view.events[i]?.type === "turn_ended" && view.events[i].seat === seat) { start = i + 1; break; }
+    }
+    const out = [];
+    view.events.slice(start, current).forEach((entry, offset) => {
+      const data = entry?.data || {};
+      if (entry?.type === "conquered" && data.previous_owner === seat) {
+        out.push({ no: isInt(entry.no) ? entry.no : null, priority: 0, order: offset,
+          text: `${seatInfo(entry.seat).name} took ${landName(data.to)} from you.` });
+      } else if (entry?.type === "pact_broken" && data.victim === seat) {
+        const word = pactKindWord(data.terms);
+        out.push({ no: isInt(entry.no) ? entry.no : null, priority: 1, order: offset,
+          text: word === "ceasefire" ? `${seatInfo(data.by).name} broke the ceasefire with you.` : `${seatInfo(data.by).name} broke a ${word} pact with you.` });
+      } else if (entry?.type === "eliminated" && data.seat === seat) {
+        out.push({ no: isInt(entry.no) ? entry.no : null, priority: 2, order: offset,
+          text: isInt(data.by) ? `${seatInfo(data.by).name} knocked you out.` : "You were knocked out." });
+      } else if (entry?.type === "final_plague" && data.losses && isInt(data.losses[String(seat)])) {
+        out.push({ no: isInt(entry.no) ? entry.no : null, priority: 3, order: offset, text: "The Final Plague took armies from you." });
+      } else if (entry?.type === "black_death" && data.seat === seat) {
+        out.push({ no: isInt(entry.no) ? entry.no : null, priority: 4, order: offset, text: "The Black Death took armies from you." });
+      }
+    });
+    return out.sort((a, b) => a.priority - b.priority || a.order - b.order);
+  }
+
+  function showWaitedAll(lines) {
+    setPhoneTab("chat");
+    const first = lines && lines[0]?.no;
+    const target = isInt(first) ? chatEl.querySelector(`[data-no="${first}"]`) : null;
+    if (target) { target.scrollIntoView({ block: "center" }); }
+    else { chatEl.scrollIntoView({ block: "start" }); }
+    const scrollEl = chatEl.querySelector(".c-scroll");
+    if (scrollEl && typeof scrollEl.focus === "function") { try { scrollEl.focus(); } catch { /* focus is a nicety */ } }
+  }
+
+  function appendWaited(panel) {
+    const lines = waitedLines();
+    if (!lines.length) return;
+    const section = el("div", { class: "g-waited" },
+      el("p", { class: "g-waited-title" }, "While you waited"),
+      el("ul", { class: "g-waited-list" }, ...lines.slice(0, 3).map((entry) => el("li", {}, entry.text))));
+    if (lines.length > 3) {
+      section.append(el("button", { type: "button", class: "btn small", onclick: () => showWaitedAll(lines) }, "Show all"));
+    }
+    panel.append(section);
   }
 
   function ownedLands(seat) {
@@ -794,7 +923,7 @@ export function show(container, params) {
     return JSON.stringify([view?.phase, view?.turn, view?.winner, turnSeatNow(), phaseNow(), allowed(), waitingForMe(), due(),
       board?.owner, board?.armies, view?.pacts?.length, isHost(), view?.players?.map((player) => player.alive),
       [...placing], placeSelected, placeHistory, attackFrom, attackTo, stopWhen, moveFrom, moveTo, moveArmies,
-      recentLines.map((entry) => entry.text), view?.order]);
+      adviceText, adviceBusy, pickReason, waitedLines().map((entry) => entry.text), recentLines.map((entry) => entry.text), view?.order]);
   }
 
   function turnShell(panel, title, sentence, actions, details) {
@@ -827,6 +956,8 @@ export function show(container, params) {
     const urgent = Boolean(view) && onlyWaiting();
     turnEl.classList.toggle("g-turn-urgent", urgent);
     turnEl.classList.toggle("g-turn--over", Boolean(view?.phase === "over"));
+    turnEl.classList.toggle("g-turn--waited", Boolean(view) && isMyTurn() && waitedLines().length > 0);
+    if (view && !isMyTurn()) { pickReason = null; adviceText = null; }
     chatWrap.classList.toggle("g-chat-attention", urgent);
     updateTitle();
     // a button must not vanish under the pointer when nothing has changed
@@ -907,15 +1038,7 @@ export function show(container, params) {
 
   function previewPlacing() {
     if (!board) return;
-    if (!placing.size) {
-      try { map?.update(board, { animate: false }); } catch { /* map may not be ready */ }
-      return;
-    }
-    const preview = { ...board, owner: board.owner.slice(), armies: board.armies.slice(), reserved: board.reserved.slice() };
-    for (const [territoryId, count] of placing) {
-      if (isInt(preview.armies[territoryId])) preview.armies[territoryId] += count;
-    }
-    try { map?.update(preview, { animate: false }); } catch { /* map may not be ready */ }
+    try { map?.update(board, { animate: false, preview: placing }); } catch { /* map may not be ready */ }
   }
 
   function renderPlacement(panel) {
@@ -925,9 +1048,13 @@ export function show(container, params) {
     const sentence = remaining === 0
       ? "All placed. Use Place armies to carry on."
       : placeSelected !== null && isInt(placeSelected)
-        ? `${landName(placeSelected)} has ${placing.get(placeSelected) || 0} placed, with ${remaining} more to place. Click your lands to add more, or put the rest here.`
-        : `Click your lands to add armies, with ${remaining} more to place. Shift-click or press and hold adds 5.`;
-    turnShell(panel, `Place ${total} ${total === 1 ? "army" : "armies"}`, sentence, [
+        ? `${landName(placeSelected)} is chosen: each click on a land adds 1 army, or put the rest here.`
+        : "Each click on one of your lands adds 1 army. Shift-click, or press and hold, adds 5.";
+    const details = (pickReason || adviceText) ? el("div", { class: "g-turn-details" },
+      ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
+      ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : [])) : null;
+    turnShell(panel, remaining === 0 ? `All ${total} placed. Press Place armies` : `Place armies: ${remaining} of ${total} left`, sentence, [
+      el("button", { type: "button", class: "btn small", disabled: adviceBusy || remaining === 0, onclick: suggestPlacement }, "Suggest"),
       el("button", { type: "button", class: "btn small", disabled: placeSelected === null || remaining === 0,
         onclick: () => {
           placing.set(placeSelected, (placing.get(placeSelected) || 0) + remaining);
@@ -940,11 +1067,30 @@ export function show(container, params) {
       el("button", { type: "button", class: "btn primary g-main-btn", disabled: remaining > 0,
         onclick: () => sendAction({ type: "place", placements: [...placing.entries()].map(([territory, armies]) => ({ territory, armies })) }) },
         "Place armies"),
-    ]);
+    ], details);
     previewPlacing();
+    appendWaited(panel);
     try {
-      map?.select({ choices: new Set(ownedLands(mySeat())), hint: null });
+      map?.select({ from: placeSelected ?? undefined, choices: new Set(ownedLands(mySeat())), hint: null });
     } catch { /* map may not be ready */ }
+  }
+
+  async function suggestPlacement() {
+    if (adviceBusy) return;
+    adviceBusy = true;
+    adviceText = "Working out a suggestion...";
+    renderTurn();
+    const placed = [...placing.values()].reduce((sum, value) => sum + value, 0);
+    const result = board ? placeAdvice(board, mySeat(), Math.max(0, due() - placed)) : null;
+    adviceBusy = false;
+    if (!result) {
+      adviceText = "No suggestion worth having right now.";
+    } else {
+      placeSelected = result.territory;
+      pickReason = null;
+      adviceText = result.reason;
+    }
+    renderTurn();
   }
 
   function addPlacement(territoryId, amount) {
@@ -954,6 +1100,8 @@ export function show(container, params) {
     placing.set(territoryId, (placing.get(territoryId) || 0) + count);
     placeHistory.push({ territory: territoryId, armies: count });
     placeSelected = territoryId;
+    pickReason = null;
+    adviceText = null;
     soundPlay("place"); // every click on your own land sounds
     renderTurn();
   }
@@ -981,6 +1129,8 @@ export function show(container, params) {
     attackTo = null;
     stopWhen = 1;
     oddsShown = null;
+    pickReason = null;
+    adviceText = null;
     renderTurn();
   }
 
@@ -994,44 +1144,82 @@ export function show(container, params) {
     }
     if (attackFrom !== null && attackTo !== null) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
-      text = `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
+      text = !armiesKnown(attackTo) ? `${landName(attackTo)}: armies not known.`
+        : `${armiesOf(attackTo)} ${armiesOf(attackTo) === 1 ? "army defends" : "armies defend"} ${landName(attackTo)}.`;
     }
-    const stopControl = el("div", { class: "g-stop" },
+    const stopControl = el("div", { class: "g-stop", title: "The attack stops before the land drops below this many armies." },
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen <= 1,
         onclick: () => { stopWhen -= 1; renderTurn(); } }, "−"),
       el("span", { class: "g-stop-label" }, `Stop when ${stopWhen === 1 ? "1 army is" : `${stopWhen} armies are`} left`),
       el("button", { type: "button", class: "btn small", disabled: attackFrom === null || stopWhen >= Math.max(1, armiesOf(attackFrom) - 1),
         onclick: () => { stopWhen += 1; renderTurn(); } }, "+"));
     const oddsLine = el("p", { class: "g-odds", "aria-live": "polite" },
-      attackFrom !== null && attackTo !== null ? (oddsShown || "Chance: working out...") : "Chance: pick a target to see the odds.");
-    const details = el("div", { class: "g-turn-details" }, stopControl, oddsLine,
-      el("p", { class: "g-stop-help" }, "The attack stops before the land drops below this many armies, so you keep at least this many behind."));
-    if (attackFrom !== null && attackTo !== null) void refreshOdds(attackFrom, attackTo, stopWhen, oddsLine);
+      attackFrom !== null && attackTo !== null ? (oddsShown || "Chance: working out...") : "");
+    const details = el("div", { class: "g-turn-details" }, ...(attackFrom !== null && attackTo !== null ? [stopControl, oddsLine] : []),
+      ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []),
+      ...(adviceText ? [el("p", { class: "g-advice" }, adviceText)] : []));
+    if (attackFrom !== null && attackTo !== null && armiesKnown(attackTo)) void refreshOdds(attackFrom, attackTo, stopWhen, oddsLine);
     const actions = [];
     if (attackFrom !== null) actions.push(el("button", { type: "button", class: "btn small", onclick: cancelAttack }, "Cancel"));
     actions.push(
+      el("button", { type: "button", class: "btn small", disabled: adviceBusy, onclick: suggestAttack }, "Suggest"),
       el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_attacks" }) }, "No more attacks"),
       el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_turn" }) }, "End turn"),
       el("button", { type: "button", class: "btn primary g-main-btn", disabled: attackFrom === null || attackTo === null, onclick: doAttack }, "Attack"),
     );
     turnShell(panel, heading, text, actions, details);
-    try {
-      if (attackFrom === null) {
-        map?.select({ choices: new Set(ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1)), hint: null });
-      } else {
-        const choices = new Set([
-          ...ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1),
-          ...neighboursOf(attackFrom).filter((entry) => ownerOf(entry) !== mySeat()),
-        ]);
-        map?.select({ from: attackFrom, to: attackTo ?? undefined, choices, hint: null });
+    if (attackFrom === null) appendWaited(panel); // the news steps aside while something is chosen
+    if (attackFrom === null) {
+      try { map?.select({ choices: new Set(attackSources()), hint: null }); } catch { /* map may not be ready */ }
+    } else {
+      // enemy neighbours are the targets (badges on them); own sources stay
+      // pickable too, so a click can start there instead
+      void refreshBadges(attackFrom);
+    }
+  }
+
+  /** Would this attack break one of my own pacts? */
+  function promised(from, to) {
+    const fact = (view?.you?.facts?.attacks || []).find((entry) => entry.from === from && entry.to === to);
+    if (fact?.under_your_ceasefire || fact?.under_your_pact) return true;
+    return (view?.pacts || []).some((entry) => entry.status === "active" && ["ceasefire", "shared_border"].includes(entry.terms?.kind)
+      && ((entry.a === mySeat() && entry.b === ownerOf(to)) || (entry.b === mySeat() && entry.a === ownerOf(to))));
+  }
+
+  async function suggestAttack() {
+    if (adviceBusy) return;
+    adviceBusy = true;
+    adviceText = "Working out a suggestion...";
+    renderTurn();
+    const seat = mySeat();
+    const tasks = [];
+    for (const from of attackSources()) {
+      for (const to of attackTargets(from)) {
+        if (!armiesKnown(to) || promised(from, to)) continue; // never suggest to break a promise
+        tasks.push(fetchOddsCached(freeOf(from), armiesOf(to), Math.min(freeOf(from), Math.max(0, armiesOf(from) - 1)))
+          .then((result) => (result ? { from, to, chance: result.chance } : null)));
       }
-    } catch { /* map may not be ready */ }
+    }
+    const entries = (await Promise.all(tasks)).filter(Boolean);
+    const result = board ? attackAdvice(board, seat, entries) : null;
+    adviceBusy = false;
+    if (!result) {
+      adviceText = "No good attack at 60% or better right now.";
+    } else {
+      attackFrom = result.from;
+      attackTo = result.to;
+      stopWhen = 1;
+      oddsShown = null;
+      pickReason = null;
+      adviceText = result.completesRegion ? result.reason : "Suggested: the best chance you have now.";
+    }
+    renderTurn();
   }
 
   async function refreshOdds(from, to, stop, line) {
-    const key = `${from}|${to}|${stop}`;
     const free = freeOf(from);
     const defenders = armiesOf(to);
+    const key = `${from}|${to}|${stop}|${free}|${defenders}`; // after a fight the old chance no longer counts
     if (oddsCache.has(key)) {
       oddsShown = oddsCache.get(key);
       line.textContent = oddsShown;
@@ -1039,17 +1227,18 @@ export function show(container, params) {
     }
     const fact = (view?.you?.facts?.attacks || []).find((entry) => entry.from === from && entry.to === to);
     try {
-      const result = await api.odds(free, defenders, Math.min(free, Math.max(0, armiesOf(from) - stop)));
+      const result = await fetchOddsCached(free, defenders, Math.min(free, Math.max(0, armiesOf(from) - stop)));
+      if (!result) throw new Error("no odds");
       if (attackFrom !== from || attackTo !== to || stopWhen !== stop || !document.contains(line)) return;
       const text = defenders === 0
         ? "Empty land: taken without dice."
-        : `Chance to take it: ${Math.round(result.chance * 100)}%. About ${result.lose_attackers.toFixed(1)} of your armies and ${result.lose_defenders.toFixed(1)} of theirs are expected to be lost.`;
+        : `Chance to take it: ${percentOf(result.chance)}. About ${result.lose_attackers.toFixed(1)} of your armies and ${result.lose_defenders.toFixed(1)} of theirs are expected to be lost.`;
       oddsCache.set(key, text);
       oddsShown = text;
       line.textContent = text;
     } catch {
       if (attackFrom !== from || attackTo !== to || stopWhen !== stop || !document.contains(line)) return;
-      const text = fact ? `Chance to take it: ${Math.round(fact.chance * 100)}%.` : "Chance: unknown right now.";
+      const text = fact ? `Chance to take it: ${percentOf(fact.chance)}.` : "Chance: unknown right now.";
       oddsCache.set(key, text);
       oddsShown = text;
       line.textContent = text;
@@ -1113,7 +1302,10 @@ export function show(container, params) {
           onclick: () => { moveArmies -= 1; renderTurn(); } }, "−"),
         el("span", {}, `${moveArmies} ${moveArmies === 1 ? "army" : "armies"}`),
         el("button", { type: "button", class: "btn small", disabled: moveArmies >= freeOf(moveFrom),
-          onclick: () => { moveArmies += 1; renderTurn(); } }, "+"));
+          onclick: () => { moveArmies += 1; renderTurn(); } }, "+"),
+        ...(pickReason ? [el("p", { class: "g-pick-reason", role: "status" }, pickReason)] : []));
+    } else if (pickReason) {
+      details = el("div", { class: "g-turn-details" }, el("p", { class: "g-pick-reason", role: "status" }, pickReason));
     }
     const actions = [];
     if (moveFrom !== null) actions.push(el("button", { type: "button", class: "btn small", onclick: () => { moveFrom = null; moveTo = null; renderTurn(); } }, "Cancel"));
@@ -1123,13 +1315,12 @@ export function show(container, params) {
         onclick: () => sendAction({ type: "move", from: moveFrom, to: moveTo, armies: moveArmies }) }, "Move armies"),
     );
     turnShell(panel, heading, text, actions, details);
+    appendWaited(panel);
     try {
       if (moveFrom === null) {
-        map?.select({ choices: new Set(ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1)), hint: null });
-      } else if (moveTo === null) {
-        map?.select({ from: moveFrom, choices: new Set(reachableOwn(moveFrom)), hint: null });
+        map?.select({ choices: new Set(moveSources()), hint: null });
       } else {
-        map?.select({ from: moveFrom, to: moveTo, choices: new Set(), hint: null });
+        map?.select({ from: moveFrom, to: moveTo ?? undefined, choices: new Set(reachableOwn(moveFrom)), hint: null });
       }
     } catch { /* map may not be ready */ }
   }
@@ -1240,6 +1431,8 @@ export function show(container, params) {
       attackTo = null;
       moveFrom = null;
       moveTo = null;
+      adviceText = null;
+      pickReason = null;
     }
     if (isInt(fresh?.turn_no) && fresh.turn_no !== prevTurnNo) {
       prevTurnNo = fresh.turn_no;
@@ -1496,27 +1689,63 @@ export function show(container, params) {
     startLive(currentNumber());
   }
 
+  function pickReasonFor(territoryId) {
+    const seat = mySeat();
+    if (seat === null || !isMyTurn() || onlyWaiting() || !view) return null;
+    const name = landName(territoryId);
+    const owner = ownerOf(territoryId);
+    const notYours = owner === null ? `${name} belongs to nobody.` : `${name} belongs to ${seatInfo(owner).name}.`;
+    if (view.phase === "placement" || view.phase === "reinforce") {
+      return owner === seat ? null : notYours;
+    }
+    if (view.phase === "attack") {
+      if (attackFrom === null) {
+        if (owner !== seat) return notYours;
+        if (freeOf(territoryId) < 1) return `${name} needs at least 2 armies to attack.`;
+        if (!hasEnemyNeighbour(territoryId)) return `${name} has no enemy next to it.`;
+        return null;
+      }
+      if (territoryId === attackFrom) return null;
+      if (owner === seat) return freeOf(territoryId) >= 1 ? `${name} is yours. Pick a neighbour to attack.` : `${name} needs at least 2 armies to attack.`;
+      if (!neighboursOf(attackFrom).includes(territoryId)) return `${name} is not next to ${landName(attackFrom)}.`;
+      return null;
+    }
+    if (view.phase === "move") {
+      if (moveFrom === null) {
+        if (owner !== seat) return notYours;
+        if (freeOf(territoryId) < 1) return `${name} has no free armies to move.`;
+        return null;
+      }
+      if (territoryId === moveFrom) return null;
+      if (owner !== seat) return notYours;
+      if (!reachableOwn(moveFrom).includes(territoryId)) return `${name} is not joined to ${landName(moveFrom)} by your lands.`;
+      return null;
+    }
+    return null;
+  }
+
   function onPick(territoryId) {
     const amount = (pointerDownInfo?.shift || longPressPending) ? 5 : 1;
     longPressPending = false;
     pointerDownInfo = null;
-    if (!isMyTurn() || busy) return;
+    if (!isMyTurn() || busy || onlyWaiting()) return;
     const seat = mySeat();
-    if (onlyWaiting()) return;
     if (view.phase === "placement" || view.phase === "reinforce") {
-      if (ownerOf(territoryId) !== seat) return;
+      if (ownerOf(territoryId) !== seat) { showPickReason(pickReasonFor(territoryId)); return; }
       addPlacement(territoryId, amount);
       return;
     }
     if (view.phase === "attack") {
       if (attackFrom === null) {
-        if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1) {
+        if (ownerOf(territoryId) === seat && freeOf(territoryId) >= 1 && hasEnemyNeighbour(territoryId)) {
           attackFrom = territoryId;
           attackTo = null;
           stopWhen = 1;
           oddsShown = null;
+          pickReason = null;
+          adviceText = null;
           renderTurn();
-        }
+        } else showPickReason(pickReasonFor(territoryId));
         return;
       }
       if (territoryId === attackFrom) {
@@ -1527,6 +1756,8 @@ export function show(container, params) {
         attackTo = territoryId;
         stopWhen = 1;
         oddsShown = null;
+        pickReason = null;
+        adviceText = null;
         renderTurn();
         return;
       }
@@ -1535,8 +1766,12 @@ export function show(container, params) {
         attackTo = null;
         stopWhen = 1;
         oddsShown = null;
+        pickReason = null;
+        adviceText = null;
         renderTurn();
+        return;
       }
+      showPickReason(pickReasonFor(territoryId));
       return;
     }
     if (view.phase === "move") {
@@ -1545,17 +1780,32 @@ export function show(container, params) {
           moveFrom = territoryId;
           moveTo = null;
           moveArmies = freeOf(territoryId);
+          pickReason = null;
           renderTurn();
-        }
+        } else showPickReason(pickReasonFor(territoryId));
         return;
       }
       if (moveTo === null && ownerOf(territoryId) === seat && reachableOwn(moveFrom).includes(territoryId)) {
         moveTo = territoryId;
         moveArmies = freeOf(moveFrom);
+        pickReason = null;
         renderTurn();
-      }
+      } else if (territoryId === moveFrom) {
+        moveFrom = null;
+        moveTo = null;
+        pickReason = null;
+        renderTurn();
+      } else showPickReason(pickReasonFor(territoryId));
       return;
     }
+  }
+
+  function onRejectPick(territoryId) {
+    if (!isMyTurn() || busy || onlyWaiting()) return;
+    if (view?.phase === "attack" && territoryId === attackFrom) { cancelAttack(); return; }
+    if (view?.phase === "move" && territoryId === moveFrom) { moveFrom = null; moveTo = null; renderTurn(); return; }
+    const reason = pickReasonFor(territoryId);
+    if (reason) showPickReason(reason);
   }
 
   const heldKeys = new Set();
@@ -1728,6 +1978,7 @@ export function show(container, params) {
     try {
       map = createMap(mapEl, view.world, currentTheme());
       map.onPick(onPick);
+      try { map.onReject(onRejectPick); } catch { /* older map: keyboard picks still explain */ }
       map.update(board, { animate: false });
     } catch (error) {
       toast("The map could not be drawn.", "error");

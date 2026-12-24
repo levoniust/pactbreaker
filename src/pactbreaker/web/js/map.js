@@ -278,9 +278,12 @@ export function createMap(container, worldInput, themeInput) {
   let theme = resolveTheme(themeInput ?? undefined);
   let destroyed = false;
   let prevBoard = null;
-  let selection = { from: null, to: null, choices: new Set(), hint: null };
+  let selection = { from: null, to: null, choices: new Set(), hint: null, badges: new Map() };
+  let pendingPreview = new Map();
+  let lastPointerType = "mouse";
   let view = { k: 1, tx: 0, ty: 0 };
   const pickHandlers = [];
+  const rejectHandlers = [];
   const timers = new Set();
   const attackTimers = new Set();
   let attackToken = 0;
@@ -341,9 +344,10 @@ export function createMap(container, worldInput, themeInput) {
   const hatchId = "pb-hatch-" + mapCounter;
   const hatchPattern = svgEl("pattern", { id: hatchId, width: 7, height: 7, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
   defs.appendChild(hatchPattern);
+  const arrowLayer = svgEl("g", { class: "pb-arrows" });
   const effectsLayer = svgEl("g", { class: "pb-effects" });
   const diceLayer = svgEl("g", { class: "pb-dice" });
-  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, regionLabelLayer, effectsLayer, diceLayer);
+  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, regionLabelLayer, arrowLayer, effectsLayer, diceLayer);
 
   const territoryById = new Map(world.territories.map((t) => [t.id, t]));
   const landById = new Map();
@@ -397,7 +401,14 @@ export function createMap(container, worldInput, themeInput) {
     const armyText = svgEl("text", { class: "pb-land-army", x: centre.x, y: centre.y + 8 }, "");
     const ownerText = svgEl("text", { class: "pb-land-owner", x: centre.x, y: centre.y + 30 }, "");
     const reservedText = svgEl("text", { class: "pb-land-reserved", x: centre.x, y: centre.y + 48 }, "");
-    group.append(hit, glow, shape, inner, hatch, nameText, armyText, ownerText, reservedText);
+    const pickEdge = svgEl("polygon", { class: "pb-land-pick", points: pointsString(territory.polygon) });
+    const chosenEdge = svgEl("polygon", { class: "pb-land-chosen", points: pointsString(territory.polygon) });
+    const chosenInner = svgEl("polygon", { class: "pb-land-chosen-inner", points: pointsString(insetPoints(territory.polygon, centre, 0.86)) });
+    const badge = svgEl("g", { class: "pb-badge" },
+      svgEl("rect", { class: "pb-badge-bg" }),
+      svgEl("text", { class: "pb-badge-text", x: centre.x, y: centre.y - 30 }, ""));
+    badge.style.display = "none";
+    group.append(hit, glow, shape, inner, hatch, pickEdge, chosenEdge, chosenInner, nameText, armyText, ownerText, reservedText, badge);
     group.addEventListener("keydown", (event) => onLandKey(event, territory.id));
     group.addEventListener("pointerenter", () => setHover(territory.id));
     group.addEventListener("pointerleave", () => { if (hoveredId === territory.id) setHover(null); });
@@ -409,7 +420,7 @@ export function createMap(container, worldInput, themeInput) {
       .reduce((best, o) => Math.min(best, Math.hypot(o.x - territory.x, o.y - territory.y)), Infinity);
     landMeta.set(territory.id, { width: Math.max(1, Math.max(...xs) - Math.min(...xs)), height: Math.max(1, Math.max(...ys) - Math.min(...ys)), nearest: Number.isFinite(nearest) ? nearest : 1000 });
     landsLayer.appendChild(group);
-    landById.set(territory.id, { group, hit, glow, shape, inner, hatch, nameText, armyText, ownerText, reservedText, territory });
+    landById.set(territory.id, { group, hit, glow, shape, inner, hatch, nameText, armyText, ownerText, reservedText, pickEdge, chosenEdge, chosenInner, badge, badgeBg: badge.querySelector(".pb-badge-bg"), badgeText: badge.querySelector(".pb-badge-text"), territory });
   }
 
   // the border between two regions: a bright line, because a whole region gives a bonus
@@ -561,6 +572,7 @@ export function createMap(container, worldInput, themeInput) {
       owner: clamp(10 / eff, 12, 48),
       reserved: clamp(10 / eff, 11, 40),
       region: clamp(10 / eff, 16, 48),
+      badge: clamp(11 / eff, 14, 40),
     };
   }
 
@@ -582,6 +594,21 @@ export function createMap(container, worldInput, themeInput) {
       set(entry.armyText, sizes.army, armyY);
       set(entry.ownerText, sizes.owner, ownerY);
       set(entry.reservedText, sizes.reserved, reservedY);
+      if (entry.badgeText) {
+        const badgeY = nameY - sizes.name * 0.35 - sizes.badge * 1.15;
+        entry.badgeText.style.fontSize = sizes.badge + "px";
+        entry.badgeText.style.strokeWidth = String(Math.max(3, sizes.badge * 0.15));
+        entry.badgeText.setAttribute("x", String(entry.territory.x));
+        entry.badgeText.setAttribute("y", String(badgeY));
+        const w = Math.max(30, (entry.badgeText.textContent || "").length * sizes.badge * 0.62 + 12);
+        const h = sizes.badge * 1.55;
+        if (entry.badgeBg) {
+          entry.badgeBg.setAttribute("x", String(entry.territory.x - w / 2));
+          entry.badgeBg.setAttribute("y", String(badgeY - h + 4));
+          entry.badgeBg.setAttribute("width", String(w));
+          entry.badgeBg.setAttribute("height", String(h));
+        }
+      }
     }
     for (const label of regionLabelById.values()) {
       label.style.fontSize = sizes.region + "px";
@@ -858,13 +885,56 @@ export function createMap(container, worldInput, themeInput) {
   }
   wholeMapButton.addEventListener("click", () => resetView());
 
-  function applySelection() {
+  function refreshBadges() {
+    svg.classList.toggle("pb-has-badges", selection.badges.size > 0);
     for (const entry of landById.values()) {
+      const id = entry.territory.id;
+      const state = lastState.get(id);
+      const unknown = state ? !isNum(prevBoard ? prevBoard.armies[id] : undefined) : false;
+      const show = selection.badges.has(id) && !unknown
+        && (selection.choices.has(id) || selection.to === id);
+      entry.badge.style.display = show ? "" : "none";
+      if (show && entry.badgeText) entry.badgeText.textContent = selection.badges.get(id);
+    }
+  }
+  function drawArrow() {
+    while (arrowLayer.firstChild) arrowLayer.removeChild(arrowLayer.firstChild);
+    if (!Number.isInteger(selection.from) || !Number.isInteger(selection.to) || selection.from === selection.to) return;
+    const from = territoryById.get(selection.from);
+    const to = territoryById.get(selection.to);
+    if (!from || !to) return;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy) || 1;
+    // a short arrow over the border only: names and army numbers stay readable
+    const at = (part) => [from.x + dx * part, from.y + dy * part];
+    const reach = Math.min(26, length * 0.22) / length;
+    const [x1, y1] = at(0.5 - reach);
+    const [x2, y2] = at(0.5 + reach);
+    arrowLayer.appendChild(svgEl("line", { class: "pb-attack-arrow", x1, y1, x2, y2 }));
+    const angle = Math.atan2(dy, dx);
+    const head = [[-4, -10], [12, 0], [-4, 10]];
+    arrowLayer.appendChild(svgEl("polygon", {
+      class: "pb-attack-arrow-head",
+      points: head.map(([x, y]) => (x2 + x * Math.cos(angle) - y * Math.sin(angle)) + "," + (y2 + x * Math.sin(angle) + y * Math.cos(angle))).join(" "),
+    }));
+  }
+  function applySelection() {
+    const hasChoices = selection.choices.size > 0;
+    for (const entry of landById.values()) {
+      const isChoice = selection.choices.has(entry.territory.id);
+      const isChosen = entry.territory.id === selection.from || entry.territory.id === selection.to;
       entry.group.classList.toggle("pb-from", entry.territory.id === selection.from);
       entry.group.classList.toggle("pb-to", entry.territory.id === selection.to);
-      entry.group.classList.toggle("pb-pickable", selection.choices.has(entry.territory.id));
+      entry.group.classList.toggle("pb-pickable", isChoice);
+      entry.group.classList.toggle("pb-dimmed", hasChoices && !isChoice && !isChosen);
       entry.group.classList.toggle("pb-hint", Number.isInteger(selection.hint) && entry.territory.id === selection.hint);
+      entry.pickEdge.style.display = isChoice ? "" : "none";
+      entry.chosenEdge.style.display = isChosen ? "" : "none";
+      entry.chosenInner.style.display = isChosen ? "" : "none";
     }
+    refreshBadges();
+    drawArrow();
     refreshLandLabels();
     placeRegionLabels();
   }
@@ -893,7 +963,8 @@ export function createMap(container, worldInput, themeInput) {
       entry.inner.setAttribute("stroke", tint);
       entry.inner.setAttribute("stroke-width", "1");
       entry.inner.setAttribute("fill", "none");
-      entry.armyText.textContent = owner === null ? (armies ? String(armies) : "") : seatMark(board, owner) + " " + (known ? armies : "?");
+      const pending = pendingPreview.get(territory.id) || 0;
+      entry.armyText.textContent = owner === null ? (armies ? String(armies) : "") : seatMark(board, owner) + " " + (known ? armies + (pending > 0 ? " +" + pending : "") : "?");
       entry.armyText.setAttribute("fill", owner === null ? theme.css["--text"] || "#e8f6ff" : colour);
       entry.ownerText.textContent = seatName(owner);
       entry.ownerText.setAttribute("fill", owner === null ? theme.css["--dim"] || "#7fb6cc" : colour);
@@ -910,10 +981,12 @@ export function createMap(container, worldInput, themeInput) {
       }
       entry.lastKnown = known;
       const parts = [territory.name, seatName(owner), owner === null ? armies + " " + armyWord(armies) : hidden ? "armies not known" : armies + " " + armyWord(armies)];
+      if (pending > 0) parts.push("plus " + pending + " to place");
       if (reserved > 0) parts.push(reserved + " reserved");
       entry.group.setAttribute("aria-label", parts.join(", "));
       entry.group.dataset.owner = owner === null ? "" : String(owner);
-      entry.group.dataset.armies = known ? String(armies) : "unknown";
+      entry.group.dataset.armies = known ? String(armies + pending) : "unknown";
+      if (pending > 0) entry.group.dataset.preview = String(pending); else delete entry.group.dataset.preview;
     }
     applySelection();
   }
@@ -947,6 +1020,18 @@ export function createMap(container, worldInput, themeInput) {
     }
   }
 
+  function distanceToPolygon(worldPoint, polygon) {
+    let best = Infinity;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+      const [ax, ay] = polygon[j];
+      const [bx, by] = polygon[i];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const t = clamp(((worldPoint.x - ax) * dx + (worldPoint.y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      best = Math.min(best, Math.hypot(ax + t * dx - worldPoint.x, ay + t * dy - worldPoint.y));
+    }
+    return best;
+  }
   function hitTest(worldPoint) {
     const scale = screenScale() || 1;
     for (const territory of world.territories) {
@@ -968,6 +1053,33 @@ export function createMap(container, worldInput, themeInput) {
       }
     }
     return bestDistance <= threshold ? best : null;
+  }
+  // A real click: inside a polygon, or within 14 px (24 px on touch) of its
+  // edge. Pickable lands go to onPick; a land that cannot be chosen now goes
+  // to onReject so the panel can say why. Anything farther away is nothing.
+  function pickAt(worldPoint) {
+    const scale = screenScale() || 1;
+    const threshold = lastPointerType === "touch" ? 24 : 14;
+    let inside = null;
+    for (const territory of world.territories) {
+      if (pointInPolygon(worldPoint.x, worldPoint.y, territory.polygon)) { inside = territory.id; break; }
+    }
+    let target = inside;
+    if (target === null) {
+      let bestDistance = Infinity;
+      for (const territory of world.territories) {
+        const distance = distanceToPolygon(worldPoint, territory.polygon) * scale * view.k;
+        if (distance < bestDistance) { bestDistance = distance; target = territory.id; }
+      }
+      if (bestDistance > threshold) return;
+    }
+    if (selection.choices.size && !selection.choices.has(target)) {
+      for (const handler of [...rejectHandlers]) {
+        try { handler(target); } catch { continue; }
+      }
+      return;
+    }
+    pick(target);
   }
 
   function pick(id) {
@@ -1022,6 +1134,7 @@ export function createMap(container, worldInput, themeInput) {
 
   svg.addEventListener("pointerdown", (event) => {
     if (destroyed) return;
+    lastPointerType = event.pointerType || "mouse";
     try {
       svg.setPointerCapture?.(event.pointerId);
     } catch {}
@@ -1078,8 +1191,9 @@ export function createMap(container, worldInput, themeInput) {
         resetView();
       } else {
         lastTap = { time: Date.now(), x: event.clientX, y: event.clientY };
+        lastPointerType = event.pointerType || lastPointerType;
         const worldPoint = viewBoxToWorld(screenToViewBox(event.clientX, event.clientY));
-        pick(hitTest(worldPoint));
+        pickAt(worldPoint);
       }
     }
     if (wasTouch && pointers.size === 0) {
@@ -1179,8 +1293,24 @@ export function createMap(container, worldInput, themeInput) {
     };
   }
 
+  function normalizePreview(value) {
+    const out = new Map();
+    if (value instanceof Map) {
+      for (const [k, v] of value) if (normId(k) !== null && Number.isInteger(v) && v > 0) out.set(normId(k), v);
+    } else if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (entry && typeof entry === "object" && normId(entry.territory ?? entry.id) !== null && Number.isInteger(entry.armies ?? entry.count) && (entry.armies ?? entry.count) > 0) {
+          out.set(normId(entry.territory ?? entry.id), entry.armies ?? entry.count);
+        }
+      }
+    } else if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) if (normId(Number(k)) !== null && Number.isInteger(v) && v > 0) out.set(normId(Number(k)), v);
+    }
+    return out;
+  }
   function update(boardInput, options = {}) {
     if (destroyed) return;
+    pendingPreview = normalizePreview(options && options.preview);
     const next = normalizeBoard(boardInput, world);
     const shouldAnimate = Boolean(options && options.animate) && Boolean(prevBoard) && !reducedMotion();
     const before = prevBoard;
@@ -1196,10 +1326,30 @@ export function createMap(container, worldInput, themeInput) {
     let choices = new Set();
     if (choicesInput instanceof Set) choices = new Set([...choicesInput].map(normId).filter((v) => v !== null));
     else if (Array.isArray(choicesInput)) choices = new Set(choicesInput.map(normId).filter((v) => v !== null));
+    const badges = new Map();
+    const badgeText = (value) => {
+      if (typeof value === "string" && value) return value;
+      if (typeof value === "number" && Number.isFinite(value)) return value <= 1 ? Math.round(value * 100) + "%" : Math.round(value) + "%";
+      if (value && typeof value === "object") return badgeText(value.text ?? value.chance ?? value.percent);
+      return null;
+    };
+    if (source.badges instanceof Map) {
+      for (const [k, v] of source.badges) { const t = badgeText(v); if (normId(k) !== null && t) badges.set(normId(k), t); }
+    } else if (Array.isArray(source.badges)) {
+      for (const entry of source.badges) {
+        if (!entry || typeof entry !== "object") continue;
+        const t = badgeText(entry.text ?? entry.chance ?? entry.percent);
+        const id = normId(entry.territory ?? entry.id ?? entry.to);
+        if (id !== null && t) badges.set(id, t);
+      }
+    } else if (source.badges && typeof source.badges === "object") {
+      for (const [k, v] of Object.entries(source.badges)) { const t = badgeText(v); if (normId(Number(k)) !== null && t) badges.set(normId(Number(k)), t); }
+    }
     selection = {
       from: normId(source.from),
       to: normId(source.to),
       choices,
+      badges,
       hint: typeof source.hint === "string" ? source.hint : normId(source.hint),
     };
     if (typeof selection.hint === "string" && selection.hint) {
@@ -1218,6 +1368,14 @@ export function createMap(container, worldInput, themeInput) {
     return () => {
       const index = pickHandlers.indexOf(fn);
       if (index >= 0) pickHandlers.splice(index, 1);
+    };
+  }
+  function onReject(fn) {
+    if (typeof fn !== "function") return () => {};
+    rejectHandlers.push(fn);
+    return () => {
+      const index = rejectHandlers.indexOf(fn);
+      if (index >= 0) rejectHandlers.splice(index, 1);
     };
   }
 
@@ -1320,6 +1478,7 @@ export function createMap(container, worldInput, themeInput) {
     if (hoverClearTimer) { clearTimeout(hoverClearTimer); hoverClearTimer = null; }
     resizeObserver?.disconnect();
     pickHandlers.length = 0;
+    rejectHandlers.length = 0;
     if (status.parentNode) status.parentNode.removeChild(status);
     if (wholeMapButton.parentNode) wholeMapButton.parentNode.removeChild(wholeMapButton);
     if (svg.parentNode) svg.parentNode.removeChild(svg);
@@ -1333,6 +1492,7 @@ export function createMap(container, worldInput, themeInput) {
     update,
     select,
     onPick,
+    onReject,
     showAttack,
     zoomTo,
     destroy,
