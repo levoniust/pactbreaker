@@ -69,21 +69,29 @@ export const tokens = {
   forGame(id) {
     const entry = readAllTokens()[String(id)];
     if (!entry || typeof entry !== "object") return null;
-    const out = { seat: null, token: null, host: null };
+    const out = { seat: null, token: null, host: null, watch: null };
     if (Number.isInteger(entry.seat)) out.seat = entry.seat;
     if (typeof entry.token === "string" && entry.token) out.token = entry.token;
     if (typeof entry.host === "string" && entry.host) out.host = entry.host;
-    if (out.token === null && out.host === null) return null;
+    if (typeof entry.watch === "string" && entry.watch) out.watch = entry.watch;
+    if (out.token === null && out.host === null && out.watch === null) return null;
     return out;
   },
   save(id, entry = {}) {
     if (!entry || typeof entry !== "object") return;
-    if (typeof entry.token !== "string" && typeof entry.host !== "string") return;
+    if (typeof entry.token !== "string" && typeof entry.host !== "string"
+      && typeof entry.watch !== "string") return;
     const all = readAllTokens();
+    const previous = all[String(id)] && typeof all[String(id)] === "object" ? all[String(id)] : {};
+    const pick = (key, isGood) => {
+      if (!(key in entry)) return isGood(previous[key]) ? previous[key] : null;
+      return isGood(entry[key]) ? entry[key] : null;
+    };
     all[String(id)] = {
-      seat: Number.isInteger(entry.seat) ? entry.seat : null,
-      token: typeof entry.token === "string" && entry.token ? entry.token : null,
-      host: typeof entry.host === "string" && entry.host ? entry.host : null,
+      seat: pick("seat", (value) => Number.isInteger(value)),
+      token: pick("token", (value) => typeof value === "string" && value),
+      host: pick("host", (value) => typeof value === "string" && value),
+      watch: pick("watch", (value) => typeof value === "string" && value),
     };
     store.set(TOKENS_KEY, all);
   },
@@ -109,6 +117,7 @@ function adminToken() {
 function gameToken(id, prefer = "seat") {
   const entry = tokens.forGame(id);
   if (!entry) return undefined;
+  if (prefer === "watch") return entry.watch || undefined; // a watcher uses only its watch token
   if (prefer === "host" && entry.host) return entry.host;
   if (prefer === "seat" && entry.token) return entry.token;
   return entry.token || entry.host;
@@ -201,8 +210,12 @@ export const api = {
   openGame(id) {
     return call("POST", `/api/games/${enc(id)}/open`, undefined, adminToken());
   },
-  view(id) {
-    return call("GET", `/api/games/${enc(id)}`, undefined, gameToken(id, "seat"));
+  view(id, token) {
+    return call("GET", `/api/games/${enc(id)}`, undefined,
+      token !== undefined ? token : gameToken(id, "seat"));
+  },
+  watchLink(id, body = {}) {
+    return call("POST", `/api/games/${enc(id)}/watch`, body, gameToken(id, "host"));
   },
   act(id, action, number) {
     return call("POST", `/api/games/${enc(id)}/act`, { action, number }, gameToken(id, "seat"));
@@ -229,9 +242,10 @@ export const api = {
   free(id, seat) {
     return call("POST", `/api/games/${enc(id)}/free`, { seat }, gameToken(id, "host"));
   },
-  thoughts(id, after) {
+  thoughts(id, after, token) {
     const query = after !== undefined && after !== null ? `?after=${enc(after)}` : "";
-    return call("GET", `/api/games/${enc(id)}/thoughts${query}`, undefined, gameToken(id, "seat"));
+    return call("GET", `/api/games/${enc(id)}/thoughts${query}`, undefined,
+      token !== undefined ? token : gameToken(id, "seat"));
   },
   odds(attackers, defenders, maxLoss) {
     const body = { attackers, defenders };
@@ -390,6 +404,7 @@ export function live(id, options = {}) {
     onStatus,
     onState,
     fetchImpl = fetch,
+    token,
   } = options;
   let closed = false;
   let timer = null;
@@ -467,9 +482,10 @@ export function live(id, options = {}) {
       controller = new AbortController();
       try {
         const query = lastNo !== null ? `?after=${enc(lastNo)}` : "";
+        const bearer = token !== undefined ? token : gameToken(id, "seat");
         const response = await fetchImpl(`/api/games/${enc(id)}/live${query}`, {
           headers: { Accept: "text/event-stream",
-            ...(gameToken(id, "seat") ? { Authorization: `Bearer ${gameToken(id, "seat")}` } : {}) },
+            ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
           signal: controller.signal,
         });
         if ([401, 403, 404].includes(response.status)) { // asking again cannot help: seat given away, game closed

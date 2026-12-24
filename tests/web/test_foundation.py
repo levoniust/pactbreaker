@@ -240,7 +240,7 @@ def test_api_admin_tokens_and_create_game(web):
               you: view.you, seats: view.seats.length, status: Boolean(view.status)};
     }""", game)
     assert out["before"] is True
-    assert out["found"] == {"seat": 0, "token": game["seat_tokens"]["0"], "host": game["host_token"]}
+    assert out["found"] == {"seat": 0, "token": game["seat_tokens"]["0"], "host": game["host_token"], "watch": None}
     assert out["allHas"] is True
     assert out["gone"] is None
     assert out["you"]["seat"] == 0 and out["you"]["role"] == "seat"
@@ -456,7 +456,7 @@ def test_ui_and_api_odd_inputs(web):
     }""")
     assert out["sparse"] == "ab"
     assert out["afterCorrupt"] is None
-    assert out["hostOnly"] == {"seat": None, "token": None, "host": "H"}
+    assert out["hostOnly"] == {"seat": None, "token": None, "host": "H", "watch": None}
     assert out["bad"] is None
     assert out["noHelp"] == "Only"
     assert out["raw"] == "plain"

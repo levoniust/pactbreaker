@@ -95,6 +95,25 @@ export function show(container, params) {
   const root = el("div", { class: "g-root" });
   container.appendChild(root);
 
+  // #/watch/ID/TOKEN: keep only the watch token, and take it out of the address bar.
+  const watchFromLink = params && params[0] === "watch" && params[2] ? String(params[2]) : null;
+  let isWatcher = false;
+  if (watchFromLink) {
+    tokens.save(id, { watch: watchFromLink });
+    try { history.replaceState(null, "", `#/game/${encodeURIComponent(id)}`); } catch { /* the bar keeps the token then */ }
+    isWatcher = true;
+  } else {
+    const storedEntry = tokens.forGame(id);
+    isWatcher = Boolean(storedEntry?.watch && !storedEntry.token && !storedEntry.host);
+  }
+  function watchCred() {
+    return isWatcher ? (watchFromLink || tokens.forGame(id)?.watch || undefined) : undefined;
+  }
+  function isWatcherNow() {
+    if (!isWatcher && view?.you?.role === "watch") isWatcher = true;
+    return isWatcher;
+  }
+
   if (!id) {
     root.appendChild(el("main", { class: "panel stack" },
       el("h1", { tabindex: -1 }, "No game given"),
@@ -474,11 +493,14 @@ export function show(container, params) {
 
   function renderHeader() {
     clear(statusLine);
+    if (isWatcherNow()) {
+      statusLine.appendChild(document.createTextNode("You are watching. "));
+    }
     if (connectionLost) {
       statusLine.appendChild(document.createTextNode("The connection is lost. Trying again..."));
     }
     if (!view) {
-      if (!connectionLost) statusLine.textContent = "Loading the game...";
+      if (!connectionLost) statusLine.textContent = isWatcherNow() ? "You are watching. Loading the game..." : "Loading the game...";
       renderPause();
       renderOptionsHost();
       return;
@@ -541,23 +563,99 @@ export function show(container, params) {
     }
   }
 
+  let watchMindsWanted = false;
+  let watchBusy = false;
+
+  async function copyWatchText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* no clipboard permission: try the old way */ }
+    try {
+      const holder = el("textarea", { value: text, class: "visually-hidden" });
+      document.body.appendChild(holder);
+      holder.select();
+      const done = document.execCommand("copy");
+      holder.remove();
+      return Boolean(done);
+    } catch {
+      return false;
+    }
+  }
+
+  async function makeWatchLink() {
+    if (watchBusy) return;
+    watchBusy = true;
+    try {
+      const noPerson = Array.isArray(view?.seats) && view.seats.length > 0
+        && view.seats.every((entry) => entry.kind !== "person");
+      const result = await api.watchLink(id, watchMindsWanted && noPerson ? { minds: true } : {});
+      const link = `${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`;
+      if (await copyWatchText(link)) {
+        toast("Watch link copied.", "good");
+      } else {
+        const field = el("input", { type: "text", readonly: true, value: link, class: "mono" });
+        await dialog({ title: "Watch link",
+          body: el("div", { class: "stack" },
+            el("p", {}, "Copy this link and give it to your friends."),
+            field),
+          buttons: [{ label: "Close", value: true, primary: true }] });
+        field.select();
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+    } finally {
+      watchBusy = false;
+    }
+  }
+
+  async function endWatchLink() {
+    if (watchBusy) return;
+    watchBusy = true;
+    try {
+      await api.watchLink(id, { off: true });
+      toast("The watch link is ended.", "good");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+    } finally {
+      watchBusy = false;
+    }
+  }
+
   function renderOptionsHost() {
     clear(optionsHostEl);
     if (!isHost()) return;
     if (isInt(view?.cloud?.limit)) {
       optionsHostEl.append(el("p", { class: "g-paid" }, `Paid questions: ${view.cloud.used} of ${view.cloud.limit}`));
     }
-    if (["pausing", "paused", "stopped", "error"].includes(status?.state)) return;
+    if (!["pausing", "paused", "stopped", "error"].includes(status?.state)) {
+      optionsHostEl.append(
+        el("button", { type: "button", class: "btn small danger",
+          onclick: async () => {
+            if (await confirmDialog("Stop the game?", "The game stops and nobody works on it. You can go on later from the same screen.", "Stop", "Keep playing")) {
+              await hostCall(() => api.stop(id));
+            }
+          } }, "Stop"),
+        el("button", { type: "button", class: "btn small",
+          onclick: () => replaceSeat() }, "Replace a player"),
+      );
+    }
     optionsHostEl.append(
-      el("button", { type: "button", class: "btn small danger",
-        onclick: async () => {
-          if (await confirmDialog("Stop the game?", "The game stops and nobody works on it. You can go on later from the same screen.", "Stop", "Keep playing")) {
-            await hostCall(() => api.stop(id));
-          }
-        } }, "Stop"),
       el("button", { type: "button", class: "btn small",
-        onclick: () => replaceSeat() }, "Replace a player"),
-    );
+        onclick: () => { void makeWatchLink(); } }, "Copy a link for watching"),
+      el("button", { type: "button", class: "btn small",
+        onclick: () => { void endWatchLink(); } }, "End the watch link"));
+    const section = el("div", { class: "g-watch-options" },
+      el("p", { class: "g-watch-help" },
+        "Watchers see the map, public talk and public pacts. Private talk, secret pacts and thoughts stay hidden from them until the game is over."));
+    if (Array.isArray(view?.seats) && view.seats.length > 0
+      && view.seats.every((entry) => entry.kind !== "person")) {
+      const checkbox = el("input", { type: "checkbox", "aria-label": "Watchers may see thoughts and secrets" });
+      checkbox.checked = watchMindsWanted;
+      checkbox.addEventListener("change", () => { watchMindsWanted = Boolean(checkbox.checked); });
+      section.append(el("label", { class: "g-watch-minds" }, checkbox, "Watchers may see thoughts and secrets"));
+    }
+    optionsHostEl.append(section);
   }
 
   async function hostCall(fn) {
@@ -720,6 +818,12 @@ export function show(container, params) {
   }
 
   function renderTurn() {
+    if (isWatcherNow()) {
+      turnEl.hidden = true;
+      clear(turnEl);
+      return;
+    }
+    turnEl.hidden = false;
     const urgent = Boolean(view) && onlyWaiting();
     turnEl.classList.toggle("g-turn-urgent", urgent);
     turnEl.classList.toggle("g-turn--over", Boolean(view?.phase === "over"));
@@ -1049,7 +1153,7 @@ export function show(container, params) {
   }
 
   async function sendAction(action) {
-    if (busy || !view) return;
+    if (busy || !view || isWatcherNow()) return;
     busy = true;
     turnEl.inert = true; // no second click while the server works on the first
     try {
@@ -1095,7 +1199,7 @@ export function show(container, params) {
     if (destroyed) return null;
     let fresh;
     try {
-      fresh = await api.view(id);
+      fresh = await api.view(id, watchCred());
     } catch (error) {
       if (!options.silent) toast(error instanceof Error ? error.message : "Could not load the game.", "error");
       return null;
@@ -1330,6 +1434,7 @@ export function show(container, params) {
     try { liveHandle?.close(); } catch { /* already closed */ }
     liveHandle = live(id, {
       after,
+      token: watchCred(),
       onEvent: (entry) => enqueue(entry),
       onText: (piece) => { try { chat?.text(piece); } catch { /* chat may not be ready */ } },
       onThinking: (piece) => { try { chat?.thinking(piece); } catch { /* chat may not be ready */ } },
@@ -1456,6 +1561,7 @@ export function show(container, params) {
   const heldKeys = new Set();
   let keySequence = [];
   async function triggerCheat() {
+    if (isWatcherNow()) return;
     if (Date.now() - cheatArmedAt < 5000) return;
     cheatArmedAt = Date.now();
     const ok = await dialog({
@@ -1558,7 +1664,9 @@ export function show(container, params) {
         speakLine(no, seat);
       } : null;
       chat = module.createChat(chatEl, {
-        game: { ...view, id },
+        // the top-level seat of an outsider view is a sentinel nobody has: chat
+        // must get the caller's own seat (null for a host or a watcher), not it
+        game: { ...view, id, seat: isInt(view.you?.seat) ? view.you.seat : null },
         api,
         onSend: (action) => sendAction(action),
         ...(speech ? { speech } : {}),
@@ -1569,7 +1677,7 @@ export function show(container, params) {
         chat.setOpen(Boolean(view.you?.minds_open));
         chat.compose(view.you?.waiting || []);
         if (view.you?.minds_open) {
-          const { thoughts } = await api.thoughts(id);
+          const { thoughts } = await api.thoughts(id, undefined, watchCred());
           for (const thought of thoughts || []) {
             if (thought.kind === "diary") chat?.diary(thought);
             else if (thought.kind === "thinking") chat?.thinking(thought);
@@ -1587,7 +1695,7 @@ export function show(container, params) {
   async function init() {
     for (;;) {
       try {
-        view = await api.view(id);
+        view = await api.view(id, watchCred());
         break;
       } catch (error) {
         if (destroyed) return;

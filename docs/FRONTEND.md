@@ -41,14 +41,15 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 | `js/speech.js` | speech settings (#/speech): look up models and voices, listen, save, switch off |
 
 ## Addresses (hash)
-`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/replay/ID`, `#/scores`, `#/rules`, `#/editor` and `#/editor/MAPID`, `#/tournaments` and `#/tournaments/ID`, `#/speech`.
-`#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar.
+`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/watch/ID/TOKEN`, `#/replay/ID`, `#/scores`, `#/rules`, `#/editor` and `#/editor/MAPID`, `#/tournaments` and `#/tournaments/ID`, `#/speech`.
+`#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar. `#/watch/ID/TOKEN` opens the game page as a watcher: the token is stored like the other tokens and taken out of the address bar, the header says "You are watching", and there is no turn panel, no field to write in and no host buttons.
 
 ## Server additions
 | Call | Meaning |
 |---|---|
 | `GET /`, `/css/..`, `/js/..` | the files of `web/`, nothing else (no `..`, no links, right content type, `Cache-Control: no-cache`, the CSP above) |
-| `GET /api/games/ID` | as before, plus `"you": {"seat": n or null, "role": "seat"/"host", "allowed": [...], "waiting": [entries of awaiting() for this seat], "minds_open": bool, "facts": views.facts or null}`, `"seats": [{"seat","name","kind","model","personality","effort"}]` (model, personality and effort only when minds are open or no person plays; LLM players never get this), `"status"`, `"room"` (host only) |
+| `GET /api/games/ID` | as before, plus `"you": {"seat": n or null, "role": "seat"/"host"/"watch", "allowed": [...], "waiting": [entries of awaiting() for this seat], "minds_open": bool, "facts": views.facts or null}`, `"seats": [{"seat","name","kind","model","personality","effort"}]` (model, personality and effort only when minds are open for the caller; LLM players never get this), `"status"`, `"room"` (host only) |
+| `POST /api/games/ID/watch` | host only: `{}` or `{"minds": bool}` -> `{"watch_token"}` (a new one ends the old); `{"off": true}` ends the link and closes its streams. The watch token works for `GET /api/games/ID` and the live stream (thoughts only when minds are open for a watcher); every POST with it gets 403. A watcher sees the public game only while it runs — no private talk, secret pacts, thoughts, model names, room code, or army numbers under fog — even in an open-minds game, unless `{"minds": true}` in a game with no person; after the game is over, the watcher sees what everybody at the table sees. |
 | `GET /api/games/ID/thoughts` | `{"thoughts": [...]}`, only while minds are open, else 403; `?after=N` index |
 | `POST /api/odds` | `{attackers, defenders, max_loss?}` -> `{"chance", "lose_attackers", "lose_defenders"}`; pure mathematics, no token |
 | `POST /api/models/find` | (admin) `{url, key?}` -> `{models: [...]}` from the address's `/v1/models`, at most 8 s and 200 names, plain-word errors |
@@ -78,10 +79,10 @@ export function duration(seconds)                 // "about 2 hours", "40 second
 ```js
 export class ApiError extends Error { code; status }     // message is ready to show
 export const admin = {has(), take(token), forget()}
-export const tokens = {forGame(id) -> {seat, token, host} | null, save(id, {seat, token, host}), all(), remove(id)}
+export const tokens = {forGame(id) -> {seat, token, host, watch} | null, save(id, {seat, token, host, watch}), all(), remove(id)}
 export async function call(method, path, body, token, limitMs)    // JSON in and out, ApiError on failure, 20 s limit
 export const api = {settings(), checkSettings(s, seats), models(), addModel(m), removeModel(id), testModel(id), games(), createGame(body), openGame(id),
-  view(id), act(id, action, number), pause(id), resume(id), stop(id), fork(id, no), replace(id, seat, spec), cheat(id), free(id, seat), thoughts(id, after),
+  view(id, token?), act(id, action, number), pause(id), resume(id), stop(id), fork(id, no), replace(id, seat, spec), cheat(id), free(id, seat), thoughts(id, after, token?), watchLink(id, body),
   odds(attackers, defenders, maxLoss), world(settings, code), room(code), join(code, seat, name), scoreboard(), exportGame(id), importGame(file),
   goOn(id), speech(), setSpeech(s), findSpeech(url, key), trySpeech({url, model, voice, key?, text?}) -> ArrayBuffer, say(id, no) -> ArrayBuffer for decodeAudioData, maps(), saveMap(m), removeMap(id), previewMap(settings, map),
   series(id?), createSeries(b), stopSeries(id), continueSeries(id), removeSeries(id)}

@@ -6,7 +6,7 @@ applyTheme(currentTheme());
 
 function routeFor(params) {
   if (params.length === 0) return "start";
-  if (params[0] === "game") return "game";
+  if (params[0] === "game" || params[0] === "watch") return "game";
   if (params[0] === "replay" || params[0] === "scores") return "after";
   if (params[0] === "rules") return "guide";
   if (params[0] === "editor") return "editor";

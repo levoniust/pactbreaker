@@ -403,6 +403,7 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | `GET /api/games/ID/live?after=NO` | SSE: events, text, status this caller may see |
 | `POST /api/games/ID/act` | `{action, number}` with a seat token; `number` comes from the last view |
 | `POST /api/games/ID/pause`, `/resume`, `/stop`, `/continue`, `/fork`, `/replace` | host token |
+| `POST /api/games/ID/watch` | host only: `{}` or `{"minds": bool}` -> `{"watch_token"}` (a new one ends the old); `{"off": true}` ends the link and closes its streams. The watch token works only for `GET /api/games/ID`, `.../live` and `.../thoughts` (thoughts only when minds are open for a watcher); every POST with it gets 403. Only its SHA-256 hash is kept, in a token vault like the others, so it survives a restart and ends with the game. A watcher sees the outsider view (`views.view` with a seat nobody has) while the game runs — public board, public talk and public pacts only, no army numbers under fog — even in an open-minds game, unless `{"minds": true}` was asked for and no person plays; after the game is over, the watcher sees what everybody at the table sees (`views.spectator`). |
 | `GET /api/games/ID/report`, `/export`; `POST /api/import` | |
 | `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |
 | `GET /api/scoreboard` | |

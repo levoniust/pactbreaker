@@ -147,12 +147,61 @@ def _admin_token(data_dir: str) -> str:
     return token
 
 
+def _is_hash(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+class _WatchVault(TokenVault):
+    """Watch-link token hashes, in a TokenVault of their own (never in a save).
+
+    Like the other token vault this keeps SHA-256 hashes only, mode 0600, written
+    atomically. The one live watch link of a game is one entry: its hash and
+    whether the host asked for minds (only ever set when no person plays).
+    """
+
+    @staticmethod
+    def _clean(data: Any) -> dict[str, dict[str, Any]]:
+        if not isinstance(data, dict) or not isinstance(data.get("games"), dict):
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for game_id, entry in data["games"].items():
+            if not isinstance(game_id, str) or not game_id or not isinstance(entry, dict):
+                continue
+            watch = entry.get("watch")
+            if not _is_hash(watch):
+                continue
+            out[game_id] = {"watch": watch, "minds": entry.get("minds") is True}
+        return out
+
+    def get(self, game_id: str) -> dict[str, Any] | None:  # type: ignore[override]
+        with self._lock:
+            entry = self._games.get(game_id)
+            return None if entry is None else {"watch": entry["watch"], "minds": entry["minds"] is True}
+
+    def get_watch(self, game_id: str) -> dict[str, Any] | None:
+        return self.get(game_id)
+
+    def set_watch(self, game_id: str, watch_hash: str, minds: bool = False) -> bool:
+        if not isinstance(game_id, str) or not game_id or not _is_hash(watch_hash):
+            return False
+        with self._lock:
+            self._games[game_id] = {"watch": watch_hash, "minds": minds is True}
+            return self._persist()
+
+    def remove_watch(self, game_id: str) -> bool:
+        with self._lock:
+            if game_id not in self._games:
+                return False
+            del self._games[game_id]
+            return self._persist()
+
+
 @dataclass
 class _Caller:
-    """Who a request comes from: a seat, the host, or nobody."""
+    """Who a request comes from: a seat, the host, a watcher, or nobody."""
 
     record: GameRecord | None = None
-    role: str = "none"  # "seat" | "host" | "none"
+    role: str = "none"  # "seat" | "host" | "watch" | "none"
     seat: int = -1
 
 
@@ -170,6 +219,8 @@ class GameRecord:
     open_minds: bool
     host_hash: str | None = None  # SHA-256 of the host token, kept for restored games too
     seat_hashes: dict[int, str] = field(default_factory=dict)  # SHA-256 of each seat token, kept for restored games
+    watch_hash: str | None = None  # SHA-256 of the one live watch token, if any
+    watch_minds: bool = False  # host asked a no-person game's watch link to show minds
     cheat: bool = False
     counted: bool = True
     stopped: bool = False
@@ -226,6 +277,7 @@ class _Conn:
         self.queue: queue.Queue[dict | None] = queue.Queue(maxsize=_QUEUE)
         self.dead = False
         self.seat: int | None = None  # seat token this stream was opened with, if any
+        self.watch = False  # opened with the watch token
 
     def offer(self, rec: dict) -> None:
         if self.dead:
@@ -289,6 +341,17 @@ class Hub:
                     conn.dead = True
                     try:
                         conn.queue.put_nowait(None)  # wake the reader loop at once
+                    except queue.Full:
+                        pass
+
+    def close_watch(self) -> None:
+        """Drop every live stream opened with the watch token (link ended or replaced)."""
+        with self.lock:
+            for conn in list(self.conns):
+                if conn.watch:
+                    conn.dead = True
+                    try:
+                        conn.queue.put_nowait(None)
                     except queue.Full:
                         pass
 
@@ -455,6 +518,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for seat, wanted in list(record.seat_hashes.items()):
                 if hmac.compare_digest(given_hash, wanted):
                     return _Caller(record=record, role="seat", seat=seat)
+            if record.watch_hash and hmac.compare_digest(given_hash, record.watch_hash):
+                return _Caller(record=record, role="watch")
         return _Caller()
 
     def _drain_declared(self, size: int, max_bytes: int = _DRAIN_MAX, seconds: float = _DRAIN_SECONDS) -> None:
@@ -1207,9 +1272,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     open_already.host_hash, open_already.seat_hashes = None, {}
                     open_already.host_token = _new_token()
                     open_already.seat_tokens = {seat: _new_token() for seat in old}
+                    open_already.watch_hash, open_already.watch_minds = None, False
                 for seat in (None, *old):
                     open_already.hub.close_seat(seat)
+                open_already.hub.close_watch()
                 self._save_tokens(open_already)
+                self._save_watch(open_already)
                 self._json(201, self._tokens(open_already))
                 return
             if open_already is not None:
@@ -1352,12 +1420,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except Exception:
             self.server.log_lines.append("token vault save failed")
 
+    def _save_watch(self, record: GameRecord) -> None:
+        """Persist only the hash of the live watch token (or its ending), never the token."""
+        try:
+            if record.watch_hash:
+                self.server.watch_vault.set_watch(record.id, record.watch_hash, record.watch_minds)
+            else:
+                self.server.watch_vault.remove_watch(record.id)
+        except Exception:
+            self.server.log_lines.append("watch vault save failed")
+
     def _register(self, game_id: str, game: Game, seats: list[dict], open_minds: bool, counted: bool = True,
                   paused: bool = False, cloud_requests: int | None = None,
                   recorded: bool = False, cheat: bool = False,
                   runner_seats: list[dict] | None = None, budget: Budget | None = None,
                   freed: set[int] | None = None, restored_hashes: dict | None = None,
-                  defer_cloud: bool = False) -> GameRecord:
+                  defer_cloud: bool = False, restored_watch: dict | None = None) -> GameRecord:
         """Build the record and the runner; seat tokens only for people, and none for the seats
         given away (`freed`): those stay free in the room, also after a restart.
 
@@ -1399,6 +1477,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                              if seat.get("kind") == "person" and i not in freed_set},
                                 seats=seats, open_minds=open_minds, counted=counted, budget=budget,
                                 cloud_requests=cloud_requests, recorded=recorded, cheat=cheat)
+        if isinstance(restored_watch, dict) and _is_hash(restored_watch.get("watch")):
+            record.watch_hash = restored_watch["watch"]
+            record.watch_minds = restored_watch.get("minds") is True and not any(
+                s.get("kind") == "person" for s in seats)
         record.freed = freed_set
         record.hub.last_event_no = len(game.events)  # the events the game has are published
         record.runner = Runner(game, runner_seats, self.server.store, game_id,
@@ -1410,9 +1492,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.games_list().append(record)
         if restored_hashes is None:
             self._save_tokens(record)
+            self.server.watch_vault.remove_watch(game_id)  # new links: an old watch link must not come back
         return record
 
-    def _token_matches_entry(self, token: str, entry: dict) -> bool:
+    def _token_matches_entry(self, token: str, entry: dict, game_id: str = "") -> bool:
         """Constant-time check of a presented token against a vault entry's hashes."""
         given = hash_token(token)
         host = entry.get("host") if isinstance(entry, dict) else None
@@ -1423,7 +1506,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for wanted in seats.values():
                 if isinstance(wanted, str) and hmac.compare_digest(given, wanted):
                     return True
-        return False
+        vault = getattr(self.server, "watch_vault", None)
+        watch_entry = vault.get(game_id) if vault is not None and hasattr(vault, "get") else None
+        return self._watch_token_matches(token, watch_entry)
+
+    def _watch_token_matches(self, token: str, watch_entry: dict | None) -> bool:
+        return bool(watch_entry and _is_hash(watch_entry.get("watch"))
+                    and hmac.compare_digest(hash_token(token), watch_entry["watch"]))
 
     def _restore_pending(self, game_id: str, *, require_token: bool = False) -> GameRecord | None:
         """Open a saved game again from its vault hashes, paused, keeping the old tokens.
@@ -1439,7 +1528,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return None
         if require_token:
             token = self._token()
-            if token is None or not self._token_matches_entry(token, entry):
+            if token is None or not self._token_matches_entry(token, entry, game_id):
                 return None
         with self.server.lock:
             if self.server.find(game_id) is not None:
@@ -1463,12 +1552,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 known_models = {m["id"] for m in self.server.book.list()}
                 seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
                 defer_cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
+                watch_entry = self.server.watch_vault.get(game_id) if getattr(self.server, "watch_vault", None) else None
                 record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
                                         counted=bool(meta.get("counted", True)), paused=True,
                                         recorded=bool(meta.get("recorded", False)),
                                         cheat=bool(meta.get("cheat", False)),
                                         freed=self._freed_seats(meta, len(seats)),
-                                        restored_hashes=entry, defer_cloud=defer_cloud)
+                                        restored_hashes=entry, defer_cloud=defer_cloud,
+                                        restored_watch=watch_entry)
                 self._room_info(record, meta)
             except Exception:
                 self.server.log_lines.append("restore failed")
@@ -1492,15 +1583,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif len(tail) == 2 and what == "live":
             caller = self._caller_of(record)
             if caller.role == "none":
-                self._fail(403, "no_access", "the stream needs a seat or host token of this game")
+                self._fail(403, "no_access", "the stream needs a seat, host or watch token of this game")
                 return
             self._stream(record, caller, query)
         elif len(tail) == 2 and what == "thoughts":
             caller = self._caller_of(record)
             if caller.role == "none":
-                self._fail(403, "no_access", "a seat or host token is needed")
+                self._fail(403, "no_access", "a seat, host or watch token is needed")
                 return
-            if not record.minds_open():
+            if not self._minds_open_for(record, caller):
                 self._fail(403, "no_access", "thoughts need open minds")
                 return
             after: int | None = None
@@ -1546,6 +1637,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return _Caller()
         return caller
 
+    def _minds_open_for(self, record: GameRecord, caller: _Caller) -> bool:
+        """Minds open for this caller: a watcher stays closed while the game runs, even
+        in an open-minds game, unless the host asked for minds on a no-person game;
+        once the game is over, everybody at the table sees everything."""
+        if caller.role == "watch":
+            return record.over() or (record.watch_minds and not record.has_person())
+        return record.minds_open()
+
     def _game_view(self, record: GameRecord) -> None:
         """The view for the caller's token; always through views.py, and only of what is saved already."""
         caller = self._caller_of(record)
@@ -1568,8 +1667,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # a watching host sees the public game only while minds are closed
                 base = lambda game: views.view(game, len(game.state.players))
             self._json(200, read(lambda game: self._decorate(record, caller, base(game), game)))
+        elif caller.role == "watch":
+            if self._minds_open_for(record, caller):
+                base = views.spectator
+            else:
+                # a watcher sees the public game only: the outsider sentinel of views.py,
+                # which also hides every army number under fog of war
+                base = lambda game: views.view(game, len(game.state.players))
+            self._json(200, read(lambda game: self._decorate(record, caller, base(game), game)))
         else:
-            self._fail(403, "no_access", "a seat or host token is needed")
+            self._fail(403, "no_access", "a seat, host or watch token is needed")
 
     def _decorate(self, record: GameRecord, caller: _Caller, view: dict, game: Any) -> dict:
         """The view plus what the front end needs about the caller: you, seats, status, room."""
@@ -1584,10 +1691,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "minds_open": record.minds_open(),
                 "facts": views.facts(game, seat),
             }
+        elif caller.role == "watch":
+            you = {"seat": None, "role": "watch", "allowed": [], "waiting": [],
+                   "minds_open": self._minds_open_for(record, caller), "facts": None}
         else:
             you = {"seat": None, "role": "host", "allowed": [], "waiting": [],
                    "minds_open": record.minds_open(), "facts": None}
-        show_models = record.minds_open()  # model names only when minds are open (or no person plays)
+        show_models = self._minds_open_for(record, caller)  # model names only when minds are open for this caller
         seats_info: list[dict[str, Any]] = []
         for index, spec in enumerate(record.seats):
             info: dict[str, Any] = {"seat": index, "name": str(spec.get("name", "")),
@@ -1657,7 +1767,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         what = tail[1]
         caller = self._caller_of(record)
-        if what == "act":
+        if caller.role == "watch":
+            self._fail(403, "no_access", "a watcher can only look, not change the game")
+            return
+        if what == "watch":
+            if caller.role != "host":
+                self._fail(403, "no_access", "only the host may do this")
+                return
+            self._host_watch(record)
+        elif what == "act":
             if caller.role != "seat":
                 self._fail(403, "no_access", "a seat token is needed")
                 return
@@ -1869,6 +1987,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._save_tokens(record)
         self._json(200, {"ok": True, "seat": seat})
 
+    def _watch_body(self) -> dict | None:
+        """The optional body of a watch call: {} when there is no body at all."""
+        length = self.headers.get("Content-Length")
+        if not length:
+            return {}
+        try:
+            if int(length) == 0:
+                return {}
+        except ValueError:
+            pass  # a broken length is left to _read_json for a clean error
+        return self._read_json()
+
+    def _host_watch(self, record: GameRecord) -> None:
+        """POST /api/games/ID/watch (host): make the one live watch link, or end it.
+
+        `{"off": true}` ends the link and closes its streams. Otherwise a new token
+        replaces the old one (and closes its streams); `{"minds": true}` only takes
+        effect when no person plays, and then the watcher sees minds as the table does.
+        Only the SHA-256 hash is kept, in the watch token vault."""
+        body = self._watch_body()
+        if body is None:
+            return
+        off = body.get("off", False)
+        minds = body.get("minds", False)
+        self._need(isinstance(off, bool) and isinstance(minds, bool),
+                   "off and minds must be bools")
+        if off:
+            with record.lock:
+                record.watch_hash = None
+                record.watch_minds = False
+            record.hub.close_watch()
+            self._save_watch(record)
+            self._json(200, {"off": True})
+            return
+        token = _new_token()
+        with record.lock:
+            record.watch_hash = hash_token(token)
+            record.watch_minds = minds and not record.has_person()
+        record.hub.close_watch()
+        self._save_watch(record)
+        self._json(200, {"watch_token": token})
+
     def _cheat(self, record: GameRecord) -> None:
         """Open all thoughts for all people, mark the game not counted, tell everyone."""
         self.server.store.set_meta(record.id, cheat=True, counted=False)  # written the moment it changes
@@ -2038,14 +2198,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return True
         if kind == "event":
             if caller.role == "none":
-                return False  # the stream needs a seat or host token of this game
-            if record.minds_open():
-                return True  # people seats and the host see everything once minds are open
+                return False  # the stream needs a seat, host or watch token of this game
+            if self._minds_open_for(record, caller):
+                return True  # people seats, the host and (open) watchers see everything once minds are open
             if caller.role == "seat":
                 return bool(views.events_for([data], caller.seat))
-            return data.get("visible_to") is None  # host with minds closed: the public game
+            return data.get("visible_to") is None  # host or watcher with minds closed: the public game
         if kind in ("text", "thinking", "diary"):
-            if caller.role == "none" or not record.minds_open():
+            if caller.role == "none" or not self._minds_open_for(record, caller):
                 return False
             if caller.role == "seat":
                 spec = record.seats[caller.seat] if 0 <= caller.seat < len(record.seats) else {}
@@ -2077,8 +2237,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with hub.lock:  # connect, take the watermark and the buffer in one step
             conn = hub.add()
             conn.seat = caller.seat if caller.role == "seat" else None
+            conn.watch = caller.role == "watch"
             if caller.role == "seat" and not record.has_seat_token(caller.seat):
                 conn.dead = True  # replaced between the token check and here
+            if caller.role == "watch" and not record.watch_hash:
+                conn.dead = True  # the link ended between the token check and here
             watermark = hub.last_event_no
             backlog = list(hub.buffer)
         try:
@@ -2105,7 +2268,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 counted += len(own)
                 if not self._allowed({"kind": "event", "data": ev}, record, caller):
                     return None
-                if record.minds_open():
+                if self._minds_open_for(record, caller):
                     return views.events_for([ev], None)[0]
                 return {**own[0], "no": counted} if own else None
 
@@ -2384,7 +2547,9 @@ class GameServer(http.server.ThreadingHTTPServer):
         # Token hashes only (0600, its own file, never a save): a restart restores
         # games lazily, at the first request with a valid token, from these hashes.
         self.token_vault = TokenVault(os.path.join(self.data_dir, "game-tokens.json"))
+        self.watch_vault = _WatchVault(os.path.join(self.data_dir, "watch-tokens.json"))
         self._prune_token_vault()
+        self._prune_watch_vault()
         self._load_rooms()
 
     def _prune_token_vault(self) -> None:
@@ -2395,6 +2560,17 @@ class GameServer(http.server.ThreadingHTTPServer):
             return
         try:
             self.token_vault.prune({i for i in ids if isinstance(i, str)})
+        except Exception:
+            pass
+
+    def _prune_watch_vault(self) -> None:
+        """Drop watch hashes whose save is gone, like the other token vault."""
+        try:
+            ids = {entry.get("id") for entry in self.store.list() if isinstance(entry, dict)}
+        except Exception:
+            return
+        try:
+            self.watch_vault.prune({i for i in ids if isinstance(i, str)})
         except Exception:
             pass
 

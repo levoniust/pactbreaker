@@ -607,3 +607,23 @@ def test_no_token_is_readable_on_disk_and_new_links_end_the_old_ones(tmp_path):
         assert server3.view(game["id"], fresh["seat_tokens"]["0"])[0] == 200
     finally:
         server3.stop()
+
+
+def test_an_old_watch_link_does_not_come_back_after_new_links(tmp_path):
+    folder = tmp_path / "data"
+    server = Running(folder)
+    game = server.create([{"kind": "person", "name": "Ada"}, {"kind": "person", "name": "Ben"}])
+    status, made = server.request("POST", f"/api/games/{game['id']}/watch", token=game["host_token"])
+    assert status == 200 and server.view(game["id"], made["watch_token"])[0] == 200
+    server.stop()
+    server2 = Running(folder)
+    try:
+        assert server2.request("POST", f"/api/games/{game['id']}/open", token=server2.admin)[0] == 201
+        assert server2.view(game["id"], made["watch_token"])[0] == 403
+    finally:
+        server2.stop()
+    server3 = Running(folder)
+    try:
+        assert server3.view(game["id"], made["watch_token"])[0] == 404
+    finally:
+        server3.stop()

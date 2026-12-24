@@ -1601,6 +1601,24 @@ function newGameScreen(container) {
     }
   }
 
+  async function copyWatchLink(id) {
+    try {
+      const result = await api.watchLink(id, {});
+      await copyText(`${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+    }
+  }
+
+  async function endWatchLink(id) {
+    try {
+      await api.watchLink(id, { off: true });
+      toast("The watch link is ended.", "good");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "The server could not do that.", "error");
+    }
+  }
+
   async function roomDialog(created) {
     const code = String(created.room || "");
     const address = `${location.origin}/#/join/${code}`;
@@ -1614,6 +1632,12 @@ function newGameScreen(container) {
           el("span", { class: "mono s-room-address" }, address),
         ),
         el("p", { class: "s-help" }, "The address opens the join screen with the code already filled in."),
+        el("p", { class: "s-help" },
+          "Watchers see only the public board, public talk and public pacts — no private talk, secret pacts, thoughts, model names or army numbers while fog of war is on — until the game is over, when they see what everyone at the table sees."),
+        el("div", { class: "row" },
+          el("button", { type: "button", onclick: () => { void copyWatchLink(created.id); } }, "Copy a link for watching"),
+          el("button", { type: "button", onclick: () => { void endWatchLink(created.id); } }, "End the watch link"),
+        ),
       ),
       buttons: [{ label: "Go to the game", value: true, primary: true }],
     });

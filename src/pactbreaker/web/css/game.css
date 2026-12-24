@@ -55,10 +55,21 @@
 .g-pausewrap,
 .g-options-host {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
+}
+
+.g-watch-options {
+  flex: 1 1 100%;
+}
+
+.g-watch-help,
+.g-paid {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.875rem;
 }
 
 .g-controls select {

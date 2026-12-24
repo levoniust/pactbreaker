@@ -185,9 +185,9 @@ def test_keyboard_only_sets_the_limit_and_starts(web):
         page.keyboard.press("ArrowUp")
         expect(page.locator("#cloud-limit")).to_have_value("250")
         page.keyboard.press("Enter")
+        expect(page.get_by_role("button", name="Start", exact=True)).to_be_enabled()  # the settings are checked first; Tab passes a locked button
         page.keyboard.press("Tab")
         page.keyboard.press("Tab")
-        expect(page.get_by_role("button", name="Start", exact=True)).to_be_enabled()  # the settings are checked first
         page.keyboard.press("Enter")
         page.wait_for_url(re.compile(r"#/game/"), timeout=12000)
         assert len(seen) == 1
