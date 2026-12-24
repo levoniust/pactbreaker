@@ -404,6 +404,7 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | `GET /api/games/ID/report`, `/export`; `POST /api/import` | |
 | `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |
 | `GET /api/scoreboard` | |
+| `GET /api/speech`, `POST /api/speech`, `POST /api/speech/find`, `POST /api/speech/try` | speech settings (admin to change; the admin view also gets url, model, voices and `has_key`, never the key), discovery of models and voices, and one try sound, without saving |
 
 Three kinds of token: **admin** (file `admin-token` in the data folder, printed at start: models, creating, importing, reopening and
 listing saved games), **host** (one game) and **seat** (one person in one game). `POST /api/games/ID/open` loads a saved game, paused, with

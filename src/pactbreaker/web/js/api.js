@@ -255,11 +255,30 @@ export const api = {
   goOn(id) { // after a stop or an error; resume() is for a pause
     return call("POST", `/api/games/${enc(id)}/continue`, undefined, gameToken(id, "host"));
   },
-  speech() {
-    return call("GET", "/api/speech");
+  speech() { // admin callers also get url, model, voices and has_key
+    return call("GET", "/api/speech", undefined, adminToken());
   },
   setSpeech(s) {
     return call("POST", "/api/speech", s, adminToken());
+  },
+  findSpeech(url, key) {
+    const body = { url };
+    if (key) body.key = key;
+    return call("POST", "/api/speech/find", body, adminToken(), 12000);
+  },
+  async trySpeech(body) { // -> ArrayBuffer for decodeAudioData; saves nothing
+    const payload = {};
+    for (const [name, value] of Object.entries(body || {})) {
+      if (value !== undefined && value !== null) payload[name] = value;
+    }
+    const response = await fetchWithTimeout("/api/speech/try", {
+      method: "POST",
+      headers: { "Content-Type": "application/json",
+        ...(adminToken() ? { Authorization: `Bearer ${adminToken()}` } : {}) },
+      body: JSON.stringify(payload),
+    }, SLOW_TIMEOUT_MS);
+    if (!response.ok) throw errorFromResponse(response, await readJson(response));
+    return response.arrayBuffer();
   },
   async say(id, no) { // -> ArrayBuffer for AudioContext.decodeAudioData (the page rules allow no blob: sound)
     const token = gameToken(id, "seat");

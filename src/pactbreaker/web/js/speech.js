@@ -1,198 +1,390 @@
-// js/speech.js — spoken messages (#/speech): turn a speech program on, or off.
+// js/speech.js — the speech page (#/speech): find the models and voices a
+// speech program offers, listen to a voice, then save or switch off.
 //
-// The server keeps the address, model, voices and key; GET /api/speech only says
-// whether speech is on, so the fields start empty and a saved key is never shown
-// again. Saving does not test the speech program: POST /api/speech only checks
-// the shape of the settings. There is no server call that plays a test sentence
-// from here, so after a save the page says so instead of pretending to listen.
-// The sound of a real message is played in a game (js/sound.js, voice).
-import { admin, api, ApiError } from "./api.js";
-import { clear, el, field, loadCss, toast } from "./ui.js";
+// The server keeps the settings (and the key, never shown again); this page
+// only asks it to look and to try one short sentence. Every text from the
+// server goes in with textContent through el().
 
-const TEST_NOTE = "Saved. There is no listening test on this page yet: the server has no way to play a test sentence here, so you will hear it first when a message is spoken in a game.";
+import { admin, api } from "./api.js";
+import { clear, confirmDialog, el, field, loadCss, toast } from "./ui.js";
 
-function parseVoices(text) {
+const FIRST_SIX = 6; // voices ticked by themselves when a program lists them
+
+function normalizeAddress(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  if (/^https?:\/\//i.test(value)) return value;
+  if (/^https?:/i.test(value)) return value.replace(/^(https?):\/*/, "$1://");
+  return `http://${value}`;
+}
+
+function parseManualVoices(text) {
   const seen = new Set();
-  const voices = [];
-  for (const part of String(text || "").split(/[,\n]/)) {
+  const out = [];
+  for (const part of String(text || "").split(/[,\n]+/)) {
     const name = part.trim();
     if (name && !seen.has(name)) {
       seen.add(name);
-      voices.push(name);
+      out.push(name);
     }
   }
-  return voices;
+  return out;
 }
 
-function plainError(error, fallback) {
-  if (error instanceof ApiError) {
-    if (error.status === 403) return "Only the person with the admin link can change this.";
-    if (error.status === 0) return "The server did not answer. Check the connection and try again.";
-    const message = String(error.message || "");
-    if (/^url\b/i.test(message) || /address/i.test(message)) {
-      return "Please give the address of the speech program, starting with http:// or https://.";
-    }
-    if (/^model\b/i.test(message)) return "Please give the model name.";
-    if (/voices/i.test(message)) return "Please give at least one voice name.";
-    if (/key/i.test(message)) return "Please check the key: it must be left empty, or given as one word.";
-    if (message) return message;
-  }
-  return fallback;
+function needsAdmin(root) {
+  if (admin.has()) return false;
+  clear(root);
+  root.appendChild(el("main", { class: "panel stack" },
+    el("h1", { tabindex: -1 }, "This screen needs the admin link"),
+    el("p", {}, "Speech needs the admin link. Ask the person who runs this server "
+      + "for the link that starts with #admin=."),
+    el("div", { class: "row" }, el("a", { class: "btn", href: "#/" }, "Back to the start menu")),
+  ));
+  root.querySelector("h1")?.focus?.();
+  return true;
 }
 
 export function show(container, params) {
   loadCss("speech.css");
-  if (!container) return { destroy() {} };
-  clear(container);
+  if (needsAdmin(container)) return { destroy() {} };
 
-  const isAdmin = admin.has();
-  const root = el("main", { class: "sp-page panel stack stack--loose", "aria-labelledby": "sp-title" });
+  let destroyed = false;
+  let listening = false;
+  let audioCtx = null;
+  let audioSource = null;
+
+  const root = el("main", { class: "sp-page panel stack" });
+  root.appendChild(el("div", { class: "sp-page-head" },
+    el("a", { class: "btn small", href: "#/" }, "Back"),
+    el("h1", { tabindex: -1 }, "Spoken messages")));
+  root.appendChild(el("p", {},
+    "The players' messages are read aloud, every player with a voice of their own. "
+    + "This needs a speech program on your network; give its address and press Look."));
   container.appendChild(root);
 
-  const heading = el("h1", { id: "sp-title", tabindex: -1 }, "Spoken messages");
-  root.appendChild(heading);
-  root.appendChild(el("p", { class: "sp-lead" },
-    "The AIs' messages are read aloud, every player with a voice of their own."));
+  const status = el("p", { class: "sp-status", role: "status", "aria-live": "polite" });
+  const setStatus = (text, busy = false) => {
+    if (busy) status.setAttribute("aria-busy", "true");
+    else status.removeAttribute("aria-busy");
+    status.textContent = text;
+  };
 
-  const status = el("p", { class: "sp-status", "aria-live": "polite" }, "Checking whether speech is on…");
+  const urlInput = el("input", { type: "text", id: "speech-url", placeholder: "127.0.0.1:1234", "aria-label": "Address of the speech program" });
+  const lookButton = el("button", { type: "button", class: "primary", onclick: () => void doLook() }, "Look");
+  const addressRow = el("div", { class: "sp-address-row" },
+    field({ label: "Address of the speech program",
+            help: "The computer and the number after the colon are enough, for example 127.0.0.1:8100.",
+            input: urlInput }),
+    lookButton);
+  root.appendChild(addressRow);
   root.appendChild(status);
 
-  const note = el("p", { class: "sp-note", "aria-live": "polite" });
-  note.hidden = true;
-  root.appendChild(note);
+  // The model: a text field until a look finds models, then a list (one model
+  // is chosen by itself), with a way back to typing a name by hand.
+  const modelInput = el("input", { type: "text", id: "speech-model", maxlength: 500,
+                                    placeholder: "the model name the program uses", "aria-label": "Model" });
+  const modelField = field({ label: "Model",
+                             help: "The model the program answers with. Press Look and it is found for you.",
+                             input: modelInput });
+  // nothing to choose yet: the model, the voices and Save come after the first look
+  const rest = el("div", { class: "stack", hidden: true });
+  root.appendChild(rest);
+  rest.appendChild(modelField);
+  let modelSelect = null;
+  let manualButton = null;
 
-  function showNote(text) {
-    note.textContent = text;
-    note.hidden = !text;
+  const showModelInput = () => {
+    if (modelSelect) { modelSelect.remove(); modelSelect = null; }
+    if (manualButton) { manualButton.remove(); manualButton = null; }
+    modelInput.id = "speech-model";
+    modelInput.setAttribute("aria-label", "Model");
+    modelInput.hidden = false;
+  };
+  const showModelSelect = (models) => {
+    const previous = modelValue().trim();
+    if (modelSelect) modelSelect.remove();
+    if (manualButton) manualButton.remove();
+    modelSelect = el("select", { id: "speech-model", "aria-label": "Model" });
+    for (const item of models) modelSelect.appendChild(el("option", { value: item }, item));
+    if (models.length === 1 || models.includes(previous)) {
+      modelSelect.value = models.length === 1 ? models[0] : previous;
+    } else {
+      modelSelect.value = models[0];
+    }
+    modelSelect.addEventListener("change", () => { modelInput.value = modelSelect.value; });
+    modelSelect.addEventListener("input", () => { modelInput.value = modelSelect.value; });
+    modelField.appendChild(modelSelect);
+    // the hidden input must not stay a second labelled "Model"
+    modelInput.removeAttribute("id");
+    modelInput.removeAttribute("aria-label");
+    modelInput.hidden = true;
+    manualButton = el("button", {
+      type: "button", class: "quiet sp-manual",
+      onclick: () => {
+        if (modelSelect) modelInput.value = modelSelect.value;
+        showModelInput();
+        modelInput.focus();
+      },
+    }, "Type a name myself");
+    modelField.appendChild(manualButton);
+  };
+  const modelValue = () => (modelSelect && !modelSelect.hidden ? modelSelect.value : modelInput.value);
+
+  // The voices: tick boxes with a listen button each, or one text field when
+  // the program lists no voices.
+  const voicesBox = el("div", { class: "sp-voices", role: "group", "aria-label": "Voice list" });
+  const manualInput = el("input", { type: "text", id: "speech-voices", placeholder: "alloy, echo",
+                                    "aria-label": "Voices", value: "" });
+  const manualField = field({ label: "Voices",
+                              help: "The program gave no list of voices. Type the names it uses, separated by commas.",
+                              input: manualInput });
+  manualField.hidden = true;
+  rest.appendChild(el("h2", { class: "sp-voices-title" }, "Voices"));
+  rest.appendChild(voicesBox);
+  rest.appendChild(manualField);
+
+  const playerLine = el("p", { class: "sp-player-line", role: "status", "aria-live": "polite" });
+  rest.appendChild(playerLine);
+
+  function checkedVoices() {
+    return [...voicesBox.querySelectorAll('input[type="checkbox"]')]
+      .filter((box) => box.checked)
+      .map((box) => box.value);
   }
-
-  if (!isAdmin) {
-    root.appendChild(el("p", { class: "sp-admin-note" },
-      "Only the person with the admin link can change this. Ask the person who runs this server for the link that starts with #admin=."));
+  function updatePlayerLine() {
+    const names = manualField.hidden ? checkedVoices() : parseManualVoices(manualInput.value);
+    if (names.length >= 2) {
+      playerLine.textContent = `Player 1 speaks with ${names[0]}, player 2 with ${names[1]}.`;
+    } else if (names.length === 1) {
+      playerLine.textContent = `Player 1 speaks with ${names[0]}.`;
+    } else {
+      playerLine.textContent = "Tick a voice so player 1 can speak.";
+    }
   }
+  const showVoiceCheckboxes = (names, ticked) => {
+    manualField.hidden = true;
+    manualInput.value = "";
+    clear(voicesBox);
+    names.forEach((name, index) => {
+      const box = el("input", { type: "checkbox", value: name, checked: index < ticked, "aria-label": name });
+      const listen = el("button", {
+        type: "button", class: "small sp-listen", "aria-label": `Listen to ${name}`,
+        onclick: () => void doListen(name, listen),
+      }, "Listen");
+      box.addEventListener("change", updatePlayerLine);
+      const row = el("div", { class: "sp-voice-row" },
+        box,
+        el("label", { for: "" }, name),
+        listen);
+      // the label must point at its box: give the box a stable id for this row
+      const id = `speech-voice-${index}`;
+      box.id = id;
+      row.querySelector("label").setAttribute("for", id);
+      voicesBox.appendChild(row);
+    });
+    updatePlayerLine();
+  };
+  const showManualVoices = () => {
+    clear(voicesBox);
+    manualField.hidden = false;
+    updatePlayerLine();
+  };
+  manualInput.addEventListener("input", updatePlayerLine);
 
-  const urlInput = el("input", {
-    type: "url", name: "speech-url", autocomplete: "off", spellcheck: "false",
-    disabled: !isAdmin,
-  });
-  const modelInput = el("input", {
-    type: "text", name: "speech-model", autocomplete: "off", spellcheck: "false",
-    disabled: !isAdmin,
-  });
-  const voicesInput = el("textarea", {
-    name: "speech-voices", autocomplete: "off", spellcheck: "false", rows: "4",
-    disabled: !isAdmin,
-  });
-  const keyInput = el("input", {
-    type: "password", name: "speech-key", autocomplete: "off",
-    disabled: !isAdmin,
-  });
+  const moreBox = el("details", { class: "sp-more" });
+  moreBox.appendChild(el("summary", {}, "More"));
+  const keyInput = el("input", { type: "password", id: "speech-key", "aria-label": "Key" });
+  const hasKeyNote = el("p", { class: "help" });
+  moreBox.appendChild(el("div", { class: "stack stack--tight" },
+    field({ label: "Key", help: "Only needed if the program asks for one. "
+            + "It is stored on the server and never shown again. "
+            + "Leave it empty to keep the saved key for the same address.",
+            input: keyInput }),
+    hasKeyNote));
+  root.appendChild(moreBox);
 
-  const saveButton = el("button", {
-    type: "submit", class: "btn primary", disabled: !isAdmin,
-  }, "Save and listen");
-  const form = el("form", { class: "sp-form", novalidate: "" },
-    field({ label: "Address", help: "The address of the speech program. Start it with http:// or https://, and do not add the sound path at the end.", input: urlInput }),
-    field({ label: "Model name", help: "The name of the speech model at that address.", input: modelInput }),
-    field({ label: "Voices", help: "One voice name per line, or separate the names with commas. The first voice is for the first player, the next for the second player, and so on.", input: voicesInput }),
-    field({ label: "Key (optional)", help: "Leave it empty if the speech program needs no key. The key is saved on the server and is never shown again. Leaving it empty here removes any key saved before.", input: keyInput }),
-    el("div", { class: "row" }, saveButton),
-  );
-  root.appendChild(form);
+  const saveButton = el("button", { type: "button", class: "primary", onclick: () => void doSave() }, "Save");
+  const offButton = el("button", { type: "button", class: "danger", onclick: () => void doOff() }, "Switch off");
+  saveButton.hidden = true;
+  offButton.hidden = true;
+  root.appendChild(el("div", { class: "row" }, saveButton, offButton));
+  const showRest = () => { rest.hidden = false; saveButton.hidden = false; };
+  root.querySelector("h1")?.focus?.();
 
-  const offInput = el("input", {
-    type: "checkbox", class: "sp-switch", id: "sp-off", disabled: !isAdmin,
-    "aria-label": "Off",
-  });
-  const offText = el("span", { class: "sp-switch-text" }, "Off");
-  const offHelp = el("p", { class: "help", id: "sp-off-help" },
-    "Turn speech off. To turn it back on, fill in the address above and choose Save and listen.");
-  const offRow = el("div", { class: "sp-switch-row" }, offInput, offText, offHelp);
-  offInput.setAttribute("aria-describedby", "sp-off-help");
-  root.appendChild(el("div", {}, offRow));
-
-  const back = el("p", { class: "row" }, el("a", { class: "btn", href: "#/models" }, "Back to AI models"));
-  root.appendChild(back);
-
-  heading.focus?.();
-
-  let saving = false;
-
-  function refreshStatus(on) {
-    status.textContent = on ? "Speech is on." : "Speech is off.";
-    offInput.checked = !on;
-  }
-
-  async function loadStatus() {
-    try {
-      const answer = await api.speech();
-      refreshStatus(Boolean(answer && answer.on));
-    } catch (error) {
-      status.textContent = "Could not check whether speech is on. " + plainError(error, "The server did not answer.");
+  function stopAudio() {
+    if (audioSource) {
+      try { audioSource.stop(); } catch { /* already finished */ }
+      audioSource = null;
     }
   }
 
-  offInput.addEventListener("change", async () => {
-    if (!offInput.checked) {
-      offInput.checked = true;
-      showNote("Speech is off. Fill in the address above and choose Save and listen to turn it back on.");
+  async function playSound(raw) {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    try {
+      if (!audioCtx) audioCtx = new AudioCtor();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      const buffer = await audioCtx.decodeAudioData(raw);
+      stopAudio();
+      const source = audioCtx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioCtx.destination);
+      audioSource = source;
+      source.onended = () => { if (audioSource === source) audioSource = null; };
+      source.start();
+    } catch {
+      // a sound that cannot be decoded is not worth an error: the try itself answered
+    }
+  }
+
+  async function doListen(voice, button) {
+    if (listening) return;
+    const address = normalizeAddress(urlInput.value);
+    const model = modelValue().trim();
+    if (!address || !model) {
+      toast("Give the address and the model first, then listen.", "error");
       return;
     }
-    offInput.disabled = true;
+    listening = true;
+    button.disabled = true;
+    setStatus("The voice is waking up...", true);
     try {
-      const answer = await api.setSpeech({ off: true });
-      refreshStatus(Boolean(answer && answer.on));
-      showNote("");
-      toast("Speech is off.", "good");
+      const body = { url: address, model, voice };
+      const key = keyInput.value.trim();
+      if (key) body.key = key;
+      const raw = await api.trySpeech(body);
+      if (destroyed) return;
+      setStatus(`Playing ${voice}.`);
+      void playSound(raw);
     } catch (error) {
-      offInput.checked = false;
-      toast(plainError(error, "Speech could not be turned off."), "error");
+      if (!destroyed) {
+        setStatus(error && error.message ? error.message : "The speech server did not answer.");
+        toast(error && error.message ? error.message : "The speech server did not answer.", "error");
+      }
     } finally {
-      offInput.disabled = !isAdmin;
+      listening = false;
+      if (!destroyed) button.disabled = false;
     }
-  });
+  }
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (saving || !isAdmin) return;
-    const url = urlInput.value.trim();
-    const model = modelInput.value.trim();
-    const voices = parseVoices(voicesInput.value);
-    const key = keyInput.value;
-    const fail = (text, input) => {
-      showNote(text);
-      toast(text, "error");
-      if (input) input.focus?.();
-    };
-    if (!url) return fail("Please give the address of the speech program.", urlInput);
-    if (!/^https?:\/\//i.test(url)) return fail("Please give the address of the speech program, starting with http:// or https://.", urlInput);
-    if (/\s/.test(url) || url.includes("?") || url.includes("#") || url.includes("\\")) {
-      return fail("Please give a plain address, without spaces, a ? or a #.", urlInput);
+  async function doLook() {
+    const address = normalizeAddress(urlInput.value);
+    if (!address) {
+      setStatus("Give the address of the speech program first.");
+      return;
     }
-    if (!model) return fail("Please give the model name.", modelInput);
-    if (!voices.length) return fail("Please give at least one voice name.", voicesInput);
-    if (voices.some((voice) => voice.length > 200)) return fail("Please keep each voice name to 200 letters or fewer.", voicesInput);
+    urlInput.value = address;
+    lookButton.disabled = true;
+    setStatus("Looking...", true);
+    try {
+      const body = { url: address };
+      const key = keyInput.value.trim();
+      if (key) body.key = key;
+      const result = await api.findSpeech(address, key || undefined);
+      if (destroyed) return;
+      const models = Array.isArray(result && result.models) ? result.models : [];
+      const voices = Array.isArray(result && result.voices) ? result.voices : [];
+      if (typeof result.url === "string" && result.url) urlInput.value = result.url;
+      showRest();
+      if (models.length) {
+        showModelSelect(models);
+      } else {
+        showModelInput();
+      }
+      if (voices.length) {
+        showVoiceCheckboxes(voices, Math.min(FIRST_SIX, voices.length));
+      } else {
+        showManualVoices();
+      }
+      setStatus(models.length
+        ? `Found: ${models.join(", ")}${voices.length ? `, and ${voices.length} voices.` : ", but no list of voices."}`
+        : "No models found at this address.");
+    } catch (error) {
+      if (!destroyed) {
+        setStatus(error && error.message ? error.message : "Nothing answers at this address.");
+        toast(error && error.message ? error.message : "Nothing answers at this address.", "error");
+      }
+    } finally {
+      if (!destroyed) lookButton.disabled = false;
+    }
+  }
 
-    saving = true;
-    saveButton.disabled = true;
-    const body = { url, model, voices };
+  async function doSave() {
+    const address = normalizeAddress(urlInput.value);
+    const model = modelValue().trim();
+    const voices = manualField.hidden ? checkedVoices() : parseManualVoices(manualInput.value);
+    if (!address) { toast("Give the address of the speech program.", "error"); return; }
+    if (!model) { toast("Give the model name.", "error"); return; }
+    if (!voices.length) { toast("Tick at least one voice, or type a voice name.", "error"); return; }
+    const body = { url: address, model, voices };
+    const key = keyInput.value.trim();
     if (key) body.key = key;
+    saveButton.disabled = true;
     try {
-      const answer = await api.setSpeech(body);
+      await api.setSpeech(body);
+      if (destroyed) return;
+      offButton.hidden = false;
+      toast("Speech is turned on.", "good");
       keyInput.value = "";
-      refreshStatus(Boolean(answer && answer.on));
-      showNote(TEST_NOTE);
-      toast("Saved. Speech is on.", "good");
+      await loadSaved();
     } catch (error) {
-      const text = plainError(error, "The speech settings could not be saved.");
-      showNote(text);
-      toast(text, "error");
+      if (!destroyed) toast(error && error.message ? error.message : "Speech could not be saved.", "error");
     } finally {
-      saving = false;
-      saveButton.disabled = !isAdmin;
+      if (!destroyed) saveButton.disabled = false;
     }
-  });
+  }
 
-  loadStatus();
-  return { destroy() {} };
+  async function doOff() {
+    const sure = await confirmDialog("Switch off speech?",
+      "Spoken messages will stop until you turn speech on again.", "Switch off", "Keep it");
+    if (!sure || destroyed) return;
+    offButton.disabled = true;
+    try {
+      await api.setSpeech({ off: true });
+      if (destroyed) return;
+      toast("Speech is turned off.", "good");
+      keyInput.value = "";
+      hasKeyNote.textContent = "";
+      await loadSaved();
+    } catch (error) {
+      if (!destroyed) toast(error && error.message ? error.message : "Speech could not be switched off.", "error");
+    } finally {
+      if (!destroyed) offButton.disabled = false;
+    }
+  }
+
+  async function loadSaved() {
+    try {
+      const data = await api.speech();
+      if (destroyed) return;
+      if (data && data.on && typeof data.url === "string" && data.url) {
+        urlInput.value = data.url;
+        showRest();
+        offButton.hidden = false;
+        showModelInput();
+        if (typeof data.model === "string") modelInput.value = data.model;
+        if (Array.isArray(data.voices) && data.voices.length) {
+          showVoiceCheckboxes(data.voices, data.voices.length);
+        }
+        hasKeyNote.textContent = data.has_key
+          ? "A key is saved for this address. Leave the key empty to keep it."
+          : "";
+        setStatus("Speech is turned on.");
+      } else {
+        setStatus("Speech is turned off.");
+        offButton.hidden = true;
+        updatePlayerLine();
+      }
+    } catch (error) {
+      if (!destroyed) toast(error && error.message ? error.message : "Speech could not be loaded.", "error");
+    }
+  }
+
+  void loadSaved();
+  return {
+    destroy() {
+      destroyed = true;
+      stopAudio();
+    },
+  };
 }

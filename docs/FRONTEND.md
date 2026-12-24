@@ -38,9 +38,10 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 | `js/guide.js` | first-game guide and the rules page |
 | `js/editor.js` | draw your own map |
 | `js/tournaments.js` | set up and follow tournaments between models |
+| `js/speech.js` | speech settings (#/speech): look up models and voices, listen, save, switch off |
 
 ## Addresses (hash)
-`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/replay/ID`, `#/scores`, `#/rules`, `#/editor` and `#/editor/MAPID`, `#/tournaments` and `#/tournaments/ID`.
+`#/` start menu, `#/new`, `#/models`, `#/saves`, `#/join` and `#/join/CODE`, `#/game/ID`, `#/replay/ID`, `#/scores`, `#/rules`, `#/editor` and `#/editor/MAPID`, `#/tournaments` and `#/tournaments/ID`, `#/speech`.
 `#admin=TOKEN` (the address the server prints at its start) is taken into localStorage once and removed from the address bar.
 
 ## Server additions
@@ -55,7 +56,7 @@ docs/CONTRACTS.md. The engine and its rules are finished: the front end never de
 | `POST /api/games` | the answer also has `"room"`: 8 letters without look-alikes. The body may have `"open_seats": [2, 3]`: seats of people who join later with the code (no token for them in the answer; the others get theirs as before) |
 | `GET /api/rooms/CODE` | `{"game", "title", "free": [{"seat","name"}]}`; `POST /api/rooms/CODE/join` `{"seat", "name"}` -> `{"game","seat","token"}`. A seat is given away once; the typed name is shown in `"seats"` from then on. At most 20 wrong codes a minute for the whole server, then 429 |
 | `POST /api/games/ID/free` | host: `{seat}`; the seat's old token stops working and the seat is free in the room again (somebody lost their browser) |
-| `GET /api/speech` | `{"on": bool}`; `POST /api/speech` (admin) `{url, model, voices?: [names], key?}` or `{"off": true}`; `POST /api/games/ID/speech` `{no}` -> the sound (audio/wav or mpeg) of that message, reply, offer or answer, only for somebody who may see it; `no` as in the caller's own numbering |
+| `GET /api/speech` | `{"on": bool}`; for the admin also `url`, `model`, `voices` and `has_key` (never the key). `POST /api/speech` (admin) `{url, model, voices?: [names], key?}` or `{"off": true}`; a save without a key keeps the old key while the address is the same, and forgets it for a new address. `POST /api/speech/find` (admin) `{url, key?}` -> `{url, models: [...], voices: [...]}` from the address's `/v1/models` and `/v1/audio/voices` (no voice list: `voices` is empty; at most 8 s and 1 MB in all, at most 100 voices of at most 60 letters, plain-word errors). `POST /api/speech/try` (admin) `{url, model, voice, key?, text?}` -> the sound of one short sentence (default: "I will keep my word. For now."), without saving anything. `POST /api/games/ID/speech` `{no}` -> the sound (audio/wav or mpeg) of that message, reply, offer or answer, only for somebody who may see it; `no` as in the caller's own numbering |
 | own maps | `POST /api/world` and `POST /api/games` also take `"map"` instead of `world_code`: `{"name", "lands": [{"name","region","x","y","polygon"}], "regions": [{"name"}], "sea": [[a,b]]}`; `GET /api/maps`, `POST /api/maps`, `DELETE /api/maps/ID` (admin) keep them |
 | `GET/POST /api/series`, `GET /api/series/ID`, `POST /api/series/ID/stop`, `POST /api/series/ID/continue`, `DELETE /api/series/ID` | tournaments (admin): `{name, settings, entrants: [{"name","model_id","effort"?,"personality"?} or {"name","bot"}], worlds: 1..50, compare_talk: bool, parallel: 1..8}` -> `{"id"}`; one series: `{"id","name","state": "running"/"stopped"/"done"/"error", "progress", "summary", "live": [game ids now running]}` |
 
@@ -82,7 +83,7 @@ export async function call(method, path, body, token, limitMs)    // JSON in and
 export const api = {settings(), checkSettings(s, seats), models(), addModel(m), removeModel(id), testModel(id), games(), createGame(body), openGame(id),
   view(id), act(id, action, number), pause(id), resume(id), stop(id), fork(id, no), replace(id, seat, spec), cheat(id), free(id, seat), thoughts(id, after),
   odds(attackers, defenders, maxLoss), world(settings, code), room(code), join(code, seat, name), scoreboard(), exportGame(id), importGame(file),
-  goOn(id), speech(), setSpeech(s), say(id, no) -> ArrayBuffer for decodeAudioData, maps(), saveMap(m), removeMap(id), previewMap(settings, map),
+  goOn(id), speech(), setSpeech(s), findSpeech(url, key), trySpeech({url, model, voice, key?, text?}) -> ArrayBuffer, say(id, no) -> ArrayBuffer for decodeAudioData, maps(), saveMap(m), removeMap(id), previewMap(settings, map),
   series(id?), createSeries(b), stopSeries(id), continueSeries(id), removeSeries(id)}
 export function live(id, {after, onEvent, onText, onThinking, onDiary, onStatus, onState}) // fetch-streaming SSE with the token in the header (EventSource cannot);
   // onState("connected" | "reconnecting" | "refused" = no access any more, it has stopped by itself); reconnects by itself with after = last number, waits 1, 2, 4, ... 15 s; returns {close()}

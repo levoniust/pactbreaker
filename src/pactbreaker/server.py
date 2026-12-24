@@ -55,7 +55,7 @@ from .odds import capture_chance, expected_losses
 from .report import html as report_html
 from .runner import Runner
 from .settings import PRESETS, check as check_settings, describe, make
-from .speech import SpeechError, Speaker
+from .speech import SpeechError, Speaker, find_speech, try_say
 from .store import SaveError, Store
 from .tournament import Tournaments
 from .worldgen import encode as encode_world, generate as generate_world
@@ -614,7 +614,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "scoreboard" and not tail:
                 self._get_scoreboard(tail, query)
             elif target == "speech" and not tail:
-                self._json(200, {"on": self.server.speaker.on()})
+                self._get_speech(tail, query)
             elif target == "series" and not tail:
                 if self._admin():
                     self._get_series(tail, query)
@@ -656,6 +656,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "import" and not tail:
                 if self._admin():
                     self._post_import(tail, query)
+            elif target == "speech" and tail == ["find"]:
+                if self._admin():
+                    self._post_speech_find(tail, query)
+            elif target == "speech" and tail == ["try"]:
+                if self._admin():
+                    self._post_speech_try(tail, query)
             elif target == "speech" and not tail:
                 if self._admin():
                     self._post_speech(tail, query)
@@ -877,6 +883,71 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # -- /api/speech ---------------------------------------------------------------------
 
+    def _get_speech(self, tail: list[str], query: str) -> None:
+        """GET /api/speech: the admin also gets url, model, voices and has_key —
+        never the key; everybody else gets only {"on"}."""
+        self._need(not tail, "no such call")
+        if self._admin_ok():
+            self._json(200, self.server.speaker.details())
+        else:
+            self._json(200, {"on": self.server.speaker.on()})
+
+    def _post_speech_find(self, tail: list[str], query: str) -> None:
+        """POST /api/speech/find (admin): {url, key?} -> {url, models, voices}.
+
+        Same address, time and size rules as POST /api/models/find (8 seconds and
+        1 MB in all, via find_speech). Failures are fixed plain words, 502: the key,
+        the address and any upstream detail never reach the answer or the log. A
+        program with no voice list still answers 200, with voices empty."""
+        self._need(tail == ["find"], "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        url = self._str(body, "url")
+        self._need(all(32 <= ord(ch) != 127 for ch in url), "url must be a short non-empty string")
+        key = self._opt_str(body, "key", maximum=4096) or None
+        try:
+            found = find_speech(url, key=key)
+        except NeedsKey:
+            self._fail(502, "speech_find_needs_key", "This address wants a key")
+        except NoModelList:
+            self._fail(502, "speech_find_no_list", "This address answers, but it has no list of models")
+        except ConnectError as error:
+            if getattr(error, "status", None) is not None:
+                self._fail(502, "speech_find_no_list", "This address answers, but it has no list of models")
+            else:
+                self._fail(502, "speech_find_unreachable", "Nothing answers at this address")
+        except ValueError:
+            self._fail(400, "bad_request", "the address is not a plain http address")
+        else:
+            self._json(200, found)
+            return
+        return
+
+    def _post_speech_try(self, tail: list[str], query: str) -> None:
+        """POST /api/speech/try (admin): {url, model, voice, key?, text?} -> the sound
+        of one short sentence, without saving anything. A bad shape is a 400, a
+        program that does not answer is a 502 in plain words, as SpeechError says."""
+        self._need(tail == ["try"], "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        url = self._str(body, "url")
+        model = self._str(body, "model", maximum=500)
+        voice = self._str(body, "voice", maximum=200)
+        key = self._opt_str(body, "key", maximum=4096)
+        text = body.get("text")
+        self._need(text is None or isinstance(text, str), "text must be a string or null")
+        try:
+            sound, ctype = try_say(url, model, voice, key=key, text=text)
+        except SpeechError as error:
+            self._fail(502, "speech_failed", str(error) or "the speech server did not answer")
+            return
+        except ValueError:
+            self._fail(400, "bad_request", "the request has the wrong shape")
+            return
+        self._bytes(200, sound, ctype, {"Cache-Control": "no-store"})
+
     def _post_speech(self, tail: list[str], query: str) -> None:
         """POST /api/speech (admin): {url, model, voices?, key?} turns speech on, {"off": true} off."""
         body = self._read_json()
@@ -894,7 +965,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "voices must be a non-empty list of short names")
         key = self._opt_str(body, "key", maximum=4096)
         try:
-            self.server.speaker.configure(url, model, voices, key=key)
+            # a save without a key keeps the old key for the same address only
+            self.server.speaker.configure_save(url, model, voices, key=key,
+                                               key_given="key" in body and key is not None)
         except ValueError as error:
             self._fail(400, "bad_request", str(error))  # a message written here: safe to send
             return

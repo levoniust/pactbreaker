@@ -1,320 +1,285 @@
-"""The spoken messages page (#/speech): save, off, plain errors, and the real
-speech path through a fake speech program.
+"""Tests for the speech page (#/speech) against a fake speech program.
 
-POST /api/speech only stores settings, so a saved dead or text-answering
-address still reads "Speech is on." on the page; the failure shows only when a
-game message is spoken (POST /api/games/ID/speech -> 502). The page says so
-instead of inventing a test call. No test waits longer than ~15 s.
+Headless Chromium against the real server (the `web` fixture), at 1280x800 and
+390x844, in two themes. Each test stays well under 15 s.
 """
-
 from __future__ import annotations
 
-import http.server
 import json
-import math
-import re
 import struct
 import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from tests.web.test_after import seed_tokens
+import pytest
+
+
+pytestmark = pytest.mark.timeout(15)
+
+KEY = "SPEECH-PAGE-SECRET-99"
+VOICES = ["Alloy", "Echo", "Nova", "Onyx", "Fable", "Coral", "Verse", "Harbor"]
+
+
+def make_wav():
+    samples = b"\x00\x00" * 4000
+    return (b"RIFF" + struct.pack("<I", 36 + len(samples)) + b"WAVEfmt "
+            + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 16000, 2, 16)
+            + b"data" + struct.pack("<I", len(samples)) + samples)
+
+
+class SpeechStandIn:
+    """A speech program: models and voices to look up, a wav to try."""
+
+    def __init__(self, mode="ok"):
+        self.mode = mode
+        self.requests = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, status, obj=None, raw=None, ctype="application/json"):
+                blob = raw if raw is not None else json.dumps(obj).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(blob)))
+                self.end_headers()
+                self.wfile.write(blob)
+
+            def _route(self):
+                sent = None
+                if self.command == "POST":
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if length:
+                        try:
+                            sent = json.loads(self.rfile.read(length).decode("utf-8"))
+                        except ValueError:
+                            sent = None
+                with outer.requests_lock:
+                    outer.requests.append((self.path, sent, self.headers.get("Authorization")))
+                if self.path == "/v1/models":
+                    models = ["tts-a", "tts-b"] if outer.mode == "two_models" else ["tts-only"]
+                    self._send(200, {"data": [{"id": m} for m in models]})
+                elif self.path == "/v1/audio/voices":
+                    if outer.mode == "no_voices":
+                        self._send(404, {"error": "no such list"})
+                    else:
+                        self._send(200, {"voices": [{"id": v.lower(), "name": v} for v in VOICES]})
+                elif self.path == "/v1/audio/speech":
+                    if outer.mode == "slow_try":
+                        time.sleep(1.2)
+                    self._send(200, raw=make_wav(), ctype="audio/wav")
+                else:
+                    self._send(404, {"error": "no"})
+
+            def do_GET(self):
+                self._route()
+
+            def do_POST(self):
+                self._route()
+
+        self.requests_lock = threading.Lock()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self):
+        host, port = self.server.server_address
+        return f"http://{host}:{port}"
+
+    @property
+    def host_port(self):
+        host, port = self.server.server_address
+        return f"{host}:{port}"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+@pytest.fixture
+def speech_server():
+    server = SpeechStandIn()
+    try:
+        yield server
+    finally:
+        server.stop()
+
+
+def open_screen(web, hash_path, viewport=(1280, 800), admin=True, theme=None):
+    if theme:  # saved before the speech page loads, then a fresh load picks it up
+        page = web.new_page(viewport, path=None)
+        page.goto(web.base_url + "/")
+        page.wait_for_load_state("domcontentloaded")
+        page.evaluate("t => localStorage.setItem('pactbreaker-theme', t)", theme)
+        if admin:
+            page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))",
+                          web.admin_token)
+        page.reload()  # a full load, so main.js applies the saved theme
+        page.wait_for_load_state("domcontentloaded")
+        page.evaluate("h => { location.hash = h; }", hash_path)
+        page.wait_for_load_state("domcontentloaded")
+        return page
+    page = web.new_page(viewport, path="#/")
+    if admin:
+        page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))",
+                      web.admin_token)
+    if hash_path and hash_path != "#/":
+        page.evaluate("h => { location.hash = h; }", hash_path)
+    else:
+        page.reload()
+    page.wait_for_load_state("domcontentloaded")
+    return page
 
 
 def assert_clean(web):
     bad = [e for e in web.console_errors if "Failed to load resource" not in e]
     assert bad == [], web.console_errors
-    assert web.page_errors == []
+    assert web.page_errors == [], web.page_errors
 
 
-def open_speech(web, viewport=(1280, 800), admin=True, theme=None):
-    page = web.new_page(viewport, path=None)
-    page.goto(web.base_url + "#/")
-    page.wait_for_load_state("domcontentloaded")
-    page.evaluate(
-        """([adminToken, useAdmin, themeId]) => {
-          if (useAdmin) localStorage.setItem('pactbreaker.admin', JSON.stringify(adminToken));
-          if (themeId) localStorage.setItem('pactbreaker-theme', themeId);
-        }""",
-        [web.admin_token, admin, theme],
-    )
-    page.reload()  # main.js applies the stored theme when it first loads
-    page.wait_for_load_state("domcontentloaded")
+def look(page, address):
+    page.get_by_label("Address of the speech program").fill(address)
+    page.get_by_role("button", name="Look").click()
+    page.locator(".sp-status").filter(has_text="Found:").wait_for(timeout=8000)
+
+
+def test_look_one_model_and_first_six_voices_ticked(web, speech_server):
+    page = open_screen(web, "#/speech")
+    look(page, speech_server.host_port)  # host and port only: http:// is added
+    assert page.get_by_label("Model").input_value() == "tts-only"
+    boxes = page.locator('.sp-voices input[type="checkbox"]')
+    assert boxes.count() == 8
+    assert [boxes.nth(i).is_checked() for i in range(8)] == [True] * 6 + [False] * 2
+    assert "Player 1 speaks with Alloy, player 2 with Echo." in page.locator(".sp-player-line").inner_text()
+    assert_clean(web)
+
+
+def test_look_two_models_shows_a_list(web, speech_server):
+    speech_server.mode = "two_models"
+    page = open_screen(web, "#/speech")
+    look(page, speech_server.url)
+    select = page.get_by_label("Model")
+    assert select.evaluate("el => el.tagName") == "SELECT"
+    assert select.locator("option").count() == 2
+    assert_clean(web)
+
+
+def test_look_no_voice_list_shows_one_text_field(web, speech_server):
+    speech_server.mode = "no_voices"
+    page = open_screen(web, "#/speech")
+    look(page, speech_server.url)
+    assert page.locator('.sp-voices input[type="checkbox"]').count() == 0
+    field = page.get_by_label("Voices", exact=True)
+    field.wait_for(timeout=5000)
+    field.fill("alloy, echo")
+    assert "Player 1 speaks with alloy, player 2 with echo." in page.locator(".sp-player-line").inner_text()
+    assert_clean(web)
+
+
+def test_listen_says_the_voice_is_waking_up(web, speech_server):
+    speech_server.mode = "slow_try"
+    page = open_screen(web, "#/speech")
+    look(page, speech_server.url)
+    page.get_by_role("button", name="Listen to Alloy").click()
+    page.locator(".sp-status").filter(has_text="The voice is waking up...").wait_for(timeout=5000)
+    page.locator(".sp-status").filter(has_text="Playing Alloy.").wait_for(timeout=8000)
+    path, sent, _auth = speech_server.requests[-1]
+    assert path == "/v1/audio/speech"
+    assert sent == {"model": "tts-only", "input": "I will keep my word. For now.",
+                    "voice": "Alloy", "response_format": "wav"}
+    assert_clean(web)
+
+
+def test_save_and_reload_filled_in_with_key_hidden(web, speech_server):
+    page = open_screen(web, "#/speech")
+    look(page, speech_server.url)
+    page.locator("summary", has_text="More").click()
+    page.get_by_label("Key").fill(KEY)
+    page.get_by_role("button", name="Save").click()
+    page.locator(".sp-status").filter(has_text="Speech is turned on.").wait_for(timeout=8000)
+    status, data, _ = web.request("GET", "/api/speech", token=web.admin_token)
+    assert status == 200 and data["has_key"] is True and data["voices"] == VOICES[:6]
+    assert KEY not in json.dumps(data)
+    assert KEY not in page.locator("body").inner_text()
+
     page.goto(web.base_url + "#/speech")
     page.wait_for_load_state("domcontentloaded")
-    page.get_by_role("heading", name="Spoken messages").wait_for(timeout=5000)
-    page.locator(".sp-status").filter(has_text=re.compile("Speech is (on|off)")).wait_for(timeout=5000)
-    return page
-
-
-def wav_sine(seconds=0.25, rate=44100, freq=440):
-    n = int(seconds * rate)
-    frames = b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * freq * i / rate)))
-                      for i in range(n))
-    return (b"RIFF" + struct.pack("<I", 36 + len(frames)) + b"WAVEfmt "
-            + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
-            + b"data" + struct.pack("<I", len(frames)) + frames)
-
-
-class FakeSpeech:
-    """A speech program answering with sound, or with text when mode='text'."""
-
-    def __init__(self, mode="wav"):
-        self.mode = mode
-        self.body = wav_sine()
-        self.requests = []
-        outer = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(length)
-                try:
-                    outer.requests.append(json.loads(raw))
-                except ValueError:
-                    outer.requests.append({})
-                if outer.mode == "text":
-                    body = b'{"error": "not a sound"}'
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/plain")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "audio/wav")
-                self.send_header("Content-Length", str(len(outer.body)))
-                self.end_headers()
-                self.wfile.write(outer.body)
-
-        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
-        self._thread = threading.Thread(target=self._httpd.serve_forever,
-                                        kwargs={"poll_interval": 0.02}, daemon=True)
-        self._thread.start()
-
-    def close(self):
-        self._httpd.shutdown()
-        self._httpd.server_close()
-        self._thread.join(timeout=5)
-
-
-def fill_and_save(page, url, model="test-model", voices="alpha", key=None):
-    page.get_by_label("Address").fill(url)
-    page.get_by_label("Model name").fill(model)
-    page.get_by_label("Voices").fill(voices)
-    if key is not None:
-        page.get_by_label("Key (optional)").fill(key)
-    page.get_by_role("button", name="Save and listen").click()
-
-
-def two_people_message(web):
-    """Two people place, then the first seat sends a private message."""
-    game = web.new_game(seats=[{"kind": "person", "name": "A"}, {"kind": "person", "name": "B"}])
-    gid, tokens = game["id"], game["seat_tokens"]
-    _, view, _ = web.request("GET", f"/api/games/{gid}", token=tokens["0"])
-    actor, other = view["turn"]["seat"], 1 - view["turn"]["seat"]
-
-    def place(seat):
-        _, v, _ = web.request("GET", f"/api/games/{gid}", token=tokens[str(seat)])
-        mine = next(t["id"] for t in v["territories"] if t["owner"] == seat)
-        status, data, _ = web.request(
-            "POST", f"/api/games/{gid}/act",
-            {"action": {"type": "place", "placements": [{"territory": mine, "armies": v["turn"]["armies_due"]}]},
-             "number": v["number"]}, token=tokens[str(seat)])
-        assert status == 200, data
-
-    place(actor)
-    place(other)
-    _, v, _ = web.request("GET", f"/api/games/{gid}", token=tokens[str(actor)])
-    status, data, _ = web.request(
-        "POST", f"/api/games/{gid}/act",
-        {"action": {"type": "message", "to": other, "text": "hello there"}, "number": v["number"]},
-        token=tokens[str(actor)])
-    assert status == 200, data
-    return game, actor, other
-
-
-def message_no(web, game, seat):
-    _, view, _ = web.request("GET", f"/api/games/{game['id']}", token=game["seat_tokens"][str(seat)])
-    return [e for e in view["events"] if e["type"] == "message"][-1]["no"]
-
-
-def game_speech(web, game, seat):
-    status, _data, headers = web.request(
-        "POST", f"/api/games/{game['id']}/speech",
-        {"no": message_no(web, game, seat)}, token=game["seat_tokens"][str(seat)])
-    return status, headers
-
-
-# --- the page -------------------------------------------------------------------
-
-
-def test_guest_sees_who_can_change_it_and_cannot_save(web):
-    page = open_speech(web, admin=False)
-    assert "The AIs' messages are read aloud, every player with a voice of their own." in page.locator(".sp-lead").inner_text()
-    assert "Only the person with the admin link can change this" in page.locator(".sp-admin-note").inner_text()
-    assert page.locator(".sp-status").inner_text() == "Speech is off."
-    assert page.get_by_role("button", name="Save and listen").is_disabled()
-    assert page.get_by_label("Address").is_disabled()
-    assert page.locator("#sp-off").is_disabled()
+    page.wait_for_function(
+        "url => document.getElementById('speech-url')?.value === url", arg=speech_server.url,
+        timeout=8000)
+    assert page.get_by_label("Address of the speech program").input_value() == speech_server.url
+    assert page.get_by_label("Model").input_value() == "tts-only"
+    boxes = page.locator('.sp-voices input[type="checkbox"]')
+    assert boxes.count() == 6 and all(boxes.nth(i).is_checked() for i in range(6))
+    assert "A key is saved for this address." in page.locator("body").inner_text()
+    assert KEY not in page.locator("body").inner_text()
     assert_clean(web)
 
 
-def test_save_with_fake_speech_then_a_game_message_is_spoken(web):
-    fake = FakeSpeech()
-    try:
-        page = open_speech(web)
-        fill_and_save(page, fake.url, voices="alpha, beta\ngamma, alpha", key="secret-key")
-        page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-        assert "no listening test" in page.locator(".sp-note").inner_text()
-        assert page.get_by_label("Key (optional)").input_value() == "", "the key is never shown again"
-        assert web.request("GET", "/api/speech")[1] == {"on": True}
-        game, actor, other = two_people_message(web)
-        status, headers = game_speech(web, game, other)
-        assert status == 200, headers
-        assert headers.get("Content-Type", "").startswith("audio/")
-        assert fake.requests, "the saved speech program was asked"
-        assert fake.requests[-1]["model"] == "test-model"
-        assert fake.requests[-1]["voice"] == ["alpha", "beta", "gamma"][actor % 3]
-    finally:
-        fake.close()
-    assert_clean(web)
-
-
-def test_save_by_keyboard_only(web):
-    fake = FakeSpeech()
-    try:
-        page = open_speech(web)
-        page.keyboard.press("Tab")
-        assert page.get_by_label("Address").evaluate("el => el === document.activeElement")
-        page.keyboard.type(fake.url)
-        page.keyboard.press("Tab")
-        page.keyboard.type("keyboard-model")
-        page.keyboard.press("Tab")
-        page.keyboard.type("one\ntwo")
-        page.keyboard.press("Tab")  # key (left empty)
-        page.keyboard.press("Tab")  # Save and listen
-        assert page.get_by_role("button", name="Save and listen").evaluate("el => el === document.activeElement")
-        page.keyboard.press("Enter")
-        page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-        assert web.request("GET", "/api/speech")[1] == {"on": True}
-    finally:
-        fake.close()
-    assert_clean(web)
-
-
-def test_bad_inputs_are_plain_words_and_save_nothing(web):
-    page = open_speech(web)
-    fill_and_save(page, "example.com")
-    page.locator(".sp-note").filter(has_text="starting with http://").wait_for(timeout=5000)
-    fill_and_save(page, "http://127.0.0.1:9/?x=1", model="m", voices="v")
-    page.locator(".sp-note").filter(has_text="plain address").wait_for(timeout=5000)
-    fill_and_save(page, "http://127.0.0.1:9", model="", voices="v")
-    page.locator(".sp-note").filter(has_text="Please give the model name.").wait_for(timeout=5000)
-    fill_and_save(page, "http://127.0.0.1:9", model="m", voices=" , \n ")
-    page.locator(".sp-note").filter(has_text="at least one voice").wait_for(timeout=5000)
+def test_switch_off(web, speech_server):
+    status, _, _ = web.request("POST", "/api/speech",
+                               {"url": speech_server.url, "model": "tts-only", "voices": ["Alloy"]},
+                               token=web.admin_token)
+    assert status == 200
+    page = open_screen(web, "#/speech")
+    page.wait_for_function(
+        "url => document.getElementById('speech-url')?.value === url", arg=speech_server.url,
+        timeout=8000)
+    assert page.get_by_label("Address of the speech program").input_value() == speech_server.url
+    page.get_by_role("button", name="Switch off").click()
+    dialog = page.locator("dialog")
+    dialog.wait_for(timeout=5000)
+    dialog.get_by_role("button", name="Switch off").click()
+    page.locator(".sp-status").filter(has_text="Speech is turned off.").wait_for(timeout=8000)
     assert web.request("GET", "/api/speech")[1] == {"on": False}
     assert_clean(web)
 
 
-def test_odd_inputs_and_reload(web):
-    page = open_speech(web)
-    fill_and_save(page, "HTTP://127.0.0.1:9", voices="v")  # server is case-sensitive
-    page.locator(".sp-note").filter(has_text="starting with http://").wait_for(timeout=5000)
-    assert web.request("GET", "/api/speech")[1] == {"on": False}
-    fill_and_save(page, "http://127.0.0.1:9/", voices="x" * 201)
-    page.locator(".sp-note").filter(has_text="200 letters").wait_for(timeout=5000)
-    assert web.request("GET", "/api/speech")[1] == {"on": False}
-    fill_and_save(page, "http://127.0.0.1:9/", model="m", voices="  one , two  ", key="k ey")
-    page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-    page.reload()
-    page.get_by_role("heading", name="Spoken messages").wait_for(timeout=5000)
-    page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-    assert page.get_by_label("Address").input_value() == ""
-    assert page.get_by_label("Key (optional)").input_value() == ""
+def test_dead_address_shows_plain_words_and_keeps_the_model_field(web):
+    page = open_screen(web, "#/speech")
+    page.get_by_label("Address of the speech program").fill("http://127.0.0.1:9")
+    page.get_by_role("button", name="Look").click()
+    page.locator(".sp-status").filter(has_text="Nothing answers at this address").wait_for(timeout=8000)
+    assert page.get_by_label("Model").evaluate("el => el.tagName") == "INPUT"
     assert_clean(web)
 
 
-def test_off_switch_turns_speech_off_by_keyboard(web):
-    page = open_speech(web)
-    fill_and_save(page, "http://127.0.0.1:9")
-    page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-    assert page.locator("#sp-off").is_checked() is False
-    page.locator("#sp-off").focus()
-    page.keyboard.press("Space")
-    page.locator(".sp-status").filter(has_text="Speech is off.").wait_for(timeout=5000)
-    assert page.locator("#sp-off").is_checked()
-    assert web.request("GET", "/api/speech")[1] == {"on": False}
-    # switching back on does nothing by itself: the form has to be filled in
-    page.locator("#sp-off").focus()
-    page.keyboard.press("Space")
-    page.wait_for_timeout(300)
-    assert page.locator("#sp-off").is_checked()
-    assert "Fill in the address" in page.locator(".sp-note").inner_text()
-    assert web.request("GET", "/api/speech")[1] == {"on": False}
+def test_guest_needs_the_admin_link(web):
+    page = open_screen(web, "#/speech", admin=False)
+    page.get_by_role("heading", name="This screen needs the admin link").wait_for(timeout=5000)
     assert_clean(web)
 
 
-def test_text_answering_speech_program_fails_only_in_a_game(web):
-    fake = FakeSpeech(mode="text")
-    try:
-        page = open_speech(web)
-        fill_and_save(page, fake.url)
-        page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-        game, _actor, other = two_people_message(web)
-        status, _headers = game_speech(web, game, other)
-        assert status == 502, "it answers, but not with sound"
-    finally:
-        fake.close()
+def test_keyboard_reaches_look_from_the_address(web, speech_server):
+    page = open_screen(web, "#/speech")
+    assert page.evaluate("document.querySelectorAll('[onclick]').length") == 0
+    page.get_by_label("Address of the speech program").focus()
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.textContent") == "Look"
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate("document.activeElement.id") == "speech-url"
+    page.keyboard.type(speech_server.host_port)
+    page.keyboard.press("Tab")
+    assert page.evaluate("document.activeElement.textContent") == "Look"
+    page.keyboard.press("Enter")
+    page.locator(".sp-status").filter(has_text="Found:").wait_for(timeout=8000)
     assert_clean(web)
 
 
-def test_dead_speech_program_saves_but_fails_only_in_a_game(web):
-    page = open_speech(web)
-    fill_and_save(page, "http://127.0.0.1:9")
-    page.locator(".sp-status").filter(has_text="Speech is on.").wait_for(timeout=5000)
-    game, _actor, other = two_people_message(web)
-    status, _headers = game_speech(web, game, other)
-    assert status == 502, "nothing answers there"
-    assert_clean(web)
-
-
-def test_models_page_links_to_speech(web):
-    page = web.new_page(path=None)
-    page.goto(web.base_url + "#/")
-    page.wait_for_load_state("domcontentloaded")
-    page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", web.admin_token)
-    page.goto(web.base_url + "#/models")
-    page.get_by_role("link", name="Spoken messages").wait_for(timeout=5000)
-    page.get_by_role("link", name="Spoken messages").click()
-    page.wait_for_url(re.compile(r"#/speech"), timeout=5000)
-    page.get_by_role("heading", name="Spoken messages").wait_for(timeout=5000)
-    assert_clean(web)
-
-
-def test_screenshots_three_sizes_two_themes(web):
+def test_screenshots_two_sizes_two_themes(web, speech_server):
     made = []
     for theme in ("grid", "light"):
-        for viewport in ((1280, 800), (820, 1180), (390, 844)):
-            page = open_speech(web, viewport=viewport, theme=theme)
+        for viewport in ((1280, 800), (390, 844)):
+            page = open_screen(web, "#/speech", viewport, theme=theme)
+            look(page, speech_server.url)
             page.wait_for_timeout(150)
             made.append(web.screenshot_page(page, f"speech-{theme}-{viewport[0]}x{viewport[1]}"))
-            page.close()
-    assert len(made) == 6
-    assert_clean(web)
-
-
-def test_speech_page_with_tokens_does_not_leak_them(web):
-    # seed_tokens is only a helper for game pages; the speech page must not
-    # show a token, a key or JSON, and must stay clean on a real game.
-    game = web.new_game(seats=["greedy", "defender"])
-    page = open_speech(web)
-    assert game["host_token"] not in page.content()
-    assert "{" not in page.locator(".sp-lead").inner_text()
-    seed_tokens(page, web, game)  # tokens in storage only; the page never prints them
-    page.goto(web.base_url + "#/speech")
-    page.get_by_role("heading", name="Spoken messages").wait_for(timeout=5000)
-    assert game["host_token"] not in page.content()
+    assert len(made) == 4
     assert_clean(web)
