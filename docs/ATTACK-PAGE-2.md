@@ -277,3 +277,8 @@ on from here" a worse fault came up on the server: the copy gave the host the ke
 of a running game could read the friends' secret pacts in a copy. A game with people at the table can now only be
 copied when its minds are open (after its end, for example), the host gets the key of the own seat only, and the
 friends join with the new room code (`tests/test_fork_people.py`).
+
+## Afterwards, second part
+
+The other eight are repaired too. On the way: the last change to a map draft wins, in whichever tab it is made, and a
+model card that was drawn anew during its test no longer stays on "Testing…".

@@ -70,6 +70,9 @@ export function show(container, params) {
   };
 
   const urlInput = el("input", { type: "text", id: "speech-url", placeholder: "127.0.0.1:1234", "aria-label": "Address of the speech program" });
+  // A load that started before the person typed must not replace what they typed.
+  let addressTyped = false;
+  urlInput.addEventListener("input", () => { addressTyped = true; });
   const lookButton = el("button", { type: "button", class: "primary", onclick: () => void doLook() }, "Look");
   const addressRow = el("div", { class: "sp-address-row" },
     field({ label: "Address of the speech program",
@@ -358,7 +361,7 @@ export function show(container, params) {
       const data = await api.speech();
       if (destroyed) return;
       if (data && data.on && typeof data.url === "string" && data.url) {
-        urlInput.value = data.url;
+        if (!addressTyped) urlInput.value = data.url;
         showRest();
         offButton.hidden = false;
         showModelInput();

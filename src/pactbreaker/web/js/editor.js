@@ -837,6 +837,7 @@ export function show(container, params) {
   nameInput.addEventListener("input", () => {
     st.mapName = nameInput.value;
     rebuild();
+    scheduleDraft(); // the name is part of the draft, like the lands
   });
 
   // -- tools ----------------------------------------------------------------------------------
@@ -1003,8 +1004,8 @@ export function show(container, params) {
     if (st.tool === "paint" || st.tool === "erase") {
       pushHistory();
       stroke = { last: [r, c], land: -1, changed: false };
-      if (paintAt(r, c)) stroke.changed = true;
-      setStatus();
+      // when the paint refuses (the 61st land), its word stays in the status
+      if (paintAt(r, c)) { stroke.changed = true; setStatus(); }
       return;
     }
     const land = tapLand(r, c);
@@ -1436,19 +1437,28 @@ export function show(container, params) {
     };
   }
 
+  // The last change wins. A tab without a change of its own never writes, so
+  // closing an old one does not put its old state over the work of another.
+  let unsaved = false;
+  function saveDraft() {
+    if (!unsaved) return;
+    unsaved = false;
+    store.set(DRAFT_KEY, draftPayload());
+  }
+
   function scheduleDraft() {
+    unsaved = true;
     clearTimeout(scheduleDraft.timer);
-    scheduleDraft.timer = setTimeout(() => {
-      store.set(DRAFT_KEY, draftPayload());
-    }, 250);
+    scheduleDraft.timer = setTimeout(saveDraft, 250);
   }
 
   function flushDraft() {
     clearTimeout(scheduleDraft.timer);
-    store.set(DRAFT_KEY, draftPayload());
+    saveDraft();
   }
 
-  window.addEventListener("pagehide", flushDraft);
+  const onPageHide = () => flushDraft();
+  window.addEventListener("pagehide", onPageHide);
 
   async function saveMap() {
     if (!mapData) draw();
@@ -1636,7 +1646,9 @@ export function show(container, params) {
   return {
     destroy() {
       destroyed = true;
-      clearTimeout(scheduleDraft.timer);
+      // leaving by a link fires no pagehide: the last stroke must reach the draft here
+      window.removeEventListener("pagehide", onPageHide);
+      flushDraft();
       if (session && session.state === st) session = null;
     },
   };

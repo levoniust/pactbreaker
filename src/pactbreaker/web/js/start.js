@@ -1838,6 +1838,8 @@ function modelsScreen(container) {
   return { destroy() {} };
 }
 
+const cardUpdates = new Map(); // model id -> how to refresh its card now on the page
+
 function modelCard(model, refresh) {
   const card = el("div", { class: "panel stack stack--tight s-model-card" });
   const titleRow = el("div", { class: "row row--between" },
@@ -1853,6 +1855,18 @@ function modelCard(model, refresh) {
   const tested = el("p", { class: "s-help s-model-tested" }, testWords(model.id));
   card.appendChild(tested);
 
+  // A finished test refreshes this card only: rebuilding the whole book would
+  // wipe an Add-a-model form the person is half way through filling in.
+  function updateCard() {
+    clear(titleRow);
+    titleRow.appendChild(el("h2", { class: "s-model-name" }, String(model.name || model.id)));
+    titleRow.appendChild(stateChip(model));
+    tested.textContent = testWords(model.id);
+    testButton.disabled = false;
+    testButton.textContent = "Test";
+  }
+  cardUpdates.set(model.id, updateCard);
+
   const testButton = el("button", {
     type: "button",
     onclick: async () => {
@@ -1866,7 +1880,7 @@ function modelCard(model, refresh) {
         toast(error.message, "error");
       }
       testing.delete(model.id);
-      if (testButton.isConnected || document.querySelector(".s-models")) refresh();
+      cardUpdates.get(model.id)?.(); // the card on the page now: the list may have been drawn anew meanwhile
     },
   }, "Test");
   const showTesting = () => { testButton.disabled = true; testButton.textContent = "Testing…"; };

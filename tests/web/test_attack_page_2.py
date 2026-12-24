@@ -136,7 +136,6 @@ def test_tournament_list_new_button_survives_a_slow_load(web):
     page.unroute("**/api/series**", delayed)
 
 
-@pytest.mark.xfail(strict=True, reason="tournament-one refresh rebuilds the controls when the data changes, losing a press held over the 5s poll")
 def test_tournament_one_pause_held_over_a_refresh(web):
     page = web.new_page((1280, 800), path=None)
     page.goto(web.base_url + "#/")
@@ -179,7 +178,6 @@ def test_new_game_seat_name_survives_a_world_refresh(web):
     assert_clean(web)
 
 
-@pytest.mark.xfail(strict=True, reason="testing one model rebuilds the whole model book, wiping an unsaved Add-a-model form")
 def test_models_add_form_survives_a_test_of_another_model(web):
     status, data, _ = web.request(
         "POST", "/api/models",
@@ -202,7 +200,6 @@ def test_models_add_form_survives_a_test_of_another_model(web):
     assert name_value == "Drafty", "Add form was rebuilt by the refresh"
 
 
-@pytest.mark.xfail(strict=True, reason="speech loadSaved on first load overwrites an address typed before the saved settings arrive")
 def test_speech_address_typed_before_saved_settings_arrive(web):
     page = web.new_page((1280, 800), path=None)
     page.goto(web.base_url + "#/")
@@ -969,7 +966,6 @@ def _map_data(page):
     return page.evaluate("import('/js/editor.js').then(m => m.currentMapData())")
 
 
-@pytest.mark.xfail(strict=True, reason="leaving the editor by hash navigation within the draft delay discards the last paint: destroy clears the draft timer instead of flushing it")
 def test_editor_immediate_hash_navigation_keeps_last_paint(web):
     page = _open_editor(web)
     _tap(page, 20, 20)
@@ -982,7 +978,6 @@ def test_editor_immediate_hash_navigation_keeps_last_paint(web):
     assert _land_count(page) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="typing a map name never schedules a draft, so the name is lost when leaving the editor")
 def test_editor_map_name_survives_leaving(web):
     page = _open_editor(web)
     _tap(page, 20, 20)
@@ -997,7 +992,6 @@ def test_editor_map_name_survives_leaving(web):
     assert page.locator("#ed-mapname-input").input_value() == "My Precious Name"
 
 
-@pytest.mark.xfail(strict=True, reason="in two tabs the shared draft is clobbered: reloading the first tab flushes its older state over the second tab's newer draft")
 def test_editor_two_tabs_do_not_clobber_each_other(web):
     context = web._browser.new_context(viewport={"width": 1280, "height": 800})
     web._contexts.append(context)
@@ -1029,7 +1023,6 @@ def _open_editor_in(web, context):
     return page
 
 
-@pytest.mark.xfail(strict=True, reason="the 61st land is refused silently: the status still shows the tool help instead of saying the 60-land limit was reached")
 def test_editor_sixty_first_land_is_explained(web):
     page = _open_editor(web)
     cells = [(r * 5 + 2, c * 5 + 2) for r in range(10) for c in range(10)][:61]
@@ -1205,7 +1198,6 @@ def test_scores_200_rows_at_phone_size_do_not_overflow(web):
     assert_clean(web)
 
 
-@pytest.mark.xfail(strict=True, reason="at 390px the column header row is hidden, and with it every sort and help button: the scores cannot be reordered on a phone")
 def test_scores_sort_is_reachable_at_phone_size(web):
     rows = [{"setup": "bot:greedy|xhigh|", "rating": 1500, "games": 2, "wins": 0, "losses": 2, "ties": 0},
             {"setup": "bot:defender|xhigh|", "rating": 1400, "games": 2, "wins": 2, "losses": 0, "ties": 0}]
@@ -1217,7 +1209,7 @@ def test_scores_sort_is_reachable_at_phone_size(web):
     assert wins_button.count() == 1 and wins_button.first.is_visible()
     wins_button.click()
     page.wait_for_timeout(300)
-    assert "Defender" in page.locator("tbody tr").first.inner_text()
+    assert "defender" in page.locator("tbody tr").first.inner_text().lower()
     page.unroute("**/api/scoreboard", handle)
 
 
@@ -1335,3 +1327,56 @@ def test_host_pause_held_over_the_clock_is_still_a_click(web):
     page.wait_for_function(
         "() => [...document.querySelectorAll('button')].some(b => b.textContent.includes('Pausing') || b.textContent.includes('Paused'))", timeout=5000)
     assert_clean(web)
+
+
+def test_editor_last_change_wins_also_in_the_older_tab(web):
+    context = web._browser.new_context(viewport={"width": 1280, "height": 800})
+    web._contexts.append(context)
+    a = _open_editor_in(web, context)
+    _tap(a, 20, 20)
+    a.wait_for_timeout(400)
+    b = _open_editor_in(web, context)
+    _tap(b, 60, 60)
+    b.wait_for_timeout(400)
+    for spot in ((40, 20), (20, 60)):  # somebody goes on drawing in the first tab: that work must not be lost
+        _tap(a, *spot)
+    assert _land_count(a) == 3
+    a.wait_for_timeout(400)
+    a.reload()
+    a.wait_for_selector(".ed-svg")
+    a.wait_for_timeout(300)
+    assert _land_count(a) == 3
+
+
+def test_a_card_drawn_anew_during_its_test_does_not_stay_on_testing(web):
+    status, data, _ = web.request("POST", "/api/models", {"name": "Dead", "url": "http://127.0.0.1:9/v1", "model": "m",
+                                                          "cloud": False}, token=web.admin_token)
+    assert status == 201, data
+    page = open_screen(web, "#/models")
+
+    def slow(route):
+        page.wait_for_timeout(1500)
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"verdict": "ready", "seconds": 1}))
+
+    page.route("**/api/models/*/test", slow)
+    page.locator(".s-model-card").get_by_role("button", name="Test").click()
+    page.evaluate("() => { location.hash = '#/'; }")
+    page.wait_for_timeout(200)
+    page.evaluate("() => { location.hash = '#/models'; }")
+    card = page.locator(".s-model-card")
+    card.get_by_role("button", name="Test", exact=True).wait_for(timeout=8000)
+    assert "ready" in card.inner_text()
+    page.unroute("**/api/models/*/test", slow)
+
+
+def test_scores_headings_sort_on_a_big_screen_and_the_bar_is_for_phones(web):
+    rows = [{"setup": "bot:greedy|xhigh|", "rating": 1500, "games": 2, "wins": 0, "losses": 2, "ties": 0},
+            {"setup": "bot:defender|xhigh|", "rating": 1400, "games": 2, "wins": 2, "losses": 0, "ties": 0}]
+    page = web.new_page((1280, 800), path=None)
+    handle = _serve_scores(page, rows)
+    page.goto(web.base_url + "#/scores")
+    page.locator("tbody tr").nth(1).wait_for(timeout=8000)
+    assert not page.locator(".a-sortbar").is_visible()
+    page.locator("th").get_by_role("button", name="Sort by Wins").click()
+    assert "defender" in page.locator("tbody tr").first.inner_text().lower()
+    page.unroute("**/api/scoreboard", handle)

@@ -80,6 +80,9 @@
 .a-table th, .a-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .a-table th { background: var(--panel-2); }
 .a-sort { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.a-sortbar { display: none; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 10px; }
+.a-sortbar-label { color: var(--dim); }
+.a-sort-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--text); }
 .a-help { background: none; border: 1px solid var(--dim); border-radius: 50%; padding: 0 6px; margin-left: 6px; color: var(--text); font: inherit; cursor: pointer; }
 
 @media (max-width: 1023px) {
@@ -93,6 +96,7 @@
 @media (max-width: 640px) {
   .a { height: calc(100dvh - 32px); }
   .a-layout { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .a-sortbar { display: flex; }
   .a-map { min-height: 350px; }
   .a-map.pb-map, .a-map .pb-map, .a-map .pb-map-svg { height: 350px; }
   .a-main { height: calc(100dvh - 32px - 104px); flex: none; }

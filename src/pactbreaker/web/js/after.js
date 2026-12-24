@@ -1053,11 +1053,29 @@ function showScores(container) {
     let sortKey = "rating"; let sortDir = -1; // descending Elo
     const tbody = el("tbody", {});
     const table = el("table", { class: "a-table" }, el("thead", {}), tbody);
+    // At phone width the header row with its sort buttons is hidden: this bar takes its place there.
+    const sortBar = el("div", { class: "a-sortbar", role: "group", "aria-label": "Sort by" });
     function cellValue(row, key) {
       if (key === "player") return parseSetup(row.setup);
       if (key === "rating") return typeof row.rating === "number" ? row.rating : 0;
       if (key === "games" || key === "wins" || key === "losses" || key === "ties") return typeof row[key] === "number" ? row[key] : 0;
       return 0;
+    }
+    function sortBy(col) {
+      if (sortKey === col.key) sortDir *= -1;
+      else { sortKey = col.key; sortDir = col.numeric ? -1 : 1; }
+      renderTable();
+    }
+    function renderSortBar() {
+      clear(sortBar);
+      sortBar.appendChild(el("span", { class: "a-sortbar-label" }, "Sort by:"));
+      for (const col of columns.filter((entry) => entry.key !== "rank")) {
+        sortBar.appendChild(el("button", {
+          type: "button", class: "btn small a-sort-btn",
+          "aria-label": `Sort by ${col.label}`, "aria-pressed": sortKey === col.key ? "true" : "false",
+          onclick: () => sortBy(col),
+        }, col.label + (sortKey === col.key ? (sortDir < 0 ? " ▼" : " ▲") : "")));
+      }
     }
     function renderTable() {
       const sorted = rows.slice().sort((a, b) => {
@@ -1083,17 +1101,17 @@ function showScores(container) {
       const thead = table.querySelector("thead");
       clear(thead);
       thead.appendChild(el("tr", {}, ...columns.map((col) => {
-        const heading = el("button", { type: "button", class: "a-sort", "aria-label": `Sort by ${col.label}`,
-          onclick: () => { if (sortKey === col.key) sortDir *= -1; else { sortKey = col.key; sortDir = col.numeric ? -1 : 1; } renderTable(); } },
-          col.label + (sortKey === col.key ? (sortDir < 0 ? " ▼" : " ▲") : ""));
         const helpButton = el("button", { type: "button", class: "a-help", "aria-label": `Help: ${col.label}`, "aria-expanded": "false",
           onclick: () => { helpText.textContent = SCORE_HELP[col.key]; } }, "(?)");
-        const th = el("th", { scope: "col", "aria-sort": sortKey === col.key ? (sortDir < 0 ? "descending" : "ascending") : "none" }, heading, " ", helpButton);
+        const th = el("th", { scope: "col", "aria-sort": sortKey === col.key ? (sortDir < 0 ? "descending" : "ascending") : "none" },
+          el("button", { type: "button", class: "a-sort", "aria-label": `Sort by ${col.label}`, onclick: () => sortBy(col) },
+            col.label + (sortKey === col.key ? (sortDir < 0 ? " ▼" : " ▲") : "")), " ", helpButton);
         return th;
       })));
+      renderSortBar();
     }
     renderTable();
-    root.append(helpText, helpList, el("div", { class: "a-table-wrap" }, table));
+    root.append(helpText, sortBar, helpList, el("div", { class: "a-table-wrap" }, table));
     clear(container); container.appendChild(root);
   }
 

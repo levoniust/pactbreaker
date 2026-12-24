@@ -900,7 +900,14 @@ function showOne(container, id) {
     }
   }
 
+  // The button's word and use only change with the state. A refresh that only
+  // moves the numbers must not rebuild it, or a press held over the refresh is lost.
+  let controlsKey = null;
+
   function renderControls(data) {
+    const key = data.state === "running" ? "pause" : data.state === "done" ? null : "goon";
+    if (key === controlsKey) return;
+    controlsKey = key;
     clear(controls);
     if (data.state === "running") {
       controls.appendChild(el("button", {
