@@ -44,7 +44,7 @@ them the room code. It is meant for a network you trust. Please do not put it on
 - [The game plan](docs/PLAN.md): the design, how cheating is prevented, and the tests
 - [Contracts](docs/CONTRACTS.md): how the parts fit together, for people who want to read the code
 
-**Status:** playable and still being tested. Most of the code and tests were written by language models, checked by
+**Status:** playable. The rules engine and server came through two attack rounds in a row without a new finding (rounds 29 and 30); the pages are still being improved. Most of the code and tests were written by language models, checked by
 another one. Expect rough edges.
 
 Tests: `pip install pytest hypothesis pytest-xdist pytest-timeout playwright`, `playwright install chromium`, then
