@@ -1229,7 +1229,7 @@ export function show(container, params) {
     let text = CLICK + " the enemy land you want, or first one of your own. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
-      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. ${CLICK} a neighbour to attack, or another of your lands to start there.`;
+      text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight. ${CLICK} a bright neighbour to attack it: its percentage is your chance to win.`;
     }
     if (attackFrom !== null && attackTo !== null) {
       heading = `${landName(attackFrom)} attacks ${landName(attackTo)}`;
