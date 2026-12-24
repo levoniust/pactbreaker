@@ -1497,7 +1497,7 @@ def _pact_duties(view: dict, facts: dict, kind: str) -> list[str]:
             lines.append(line)
         elif terms.get("kind") == "shared_border":
             mine = {t.get("id") for t in _world_and_territories(view)[2] if t.get("owner") == me}
-            borders = [t for t in terms.get("borders") or [] if t in mine]
+            borders = [t for t in terms.get("borders") or [] if t in mine and t not in (pact.get("taken") or [])]
             if borders:
                 lines.append(f"You and seat {partner} agreed on a shared border until the end of round {until}: at the end of your turn "
                              f"each of these territories holds at most {terms.get('max_armies')} armies: "

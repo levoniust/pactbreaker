@@ -566,11 +566,18 @@ class MapBook:
     def _write_atomic(self, map_id: str, text: str) -> None:
         final = os.path.join(self.folder, map_id + ".json")
         tmp = f"{final}.tmp{secrets.token_hex(4)}"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, final)
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, final)
+        except BaseException:  # a full disk must not fill up with halves
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def list(self) -> list[dict]:
         """One summary per map: id, name and the sizes, sorted by name."""

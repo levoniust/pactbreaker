@@ -193,6 +193,8 @@ def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path
         _host_continue = Handler._host_continue
         _rebuild_runner = Handler._rebuild_runner
         _needs_budget = Handler._needs_budget
+        _refuse_without_model = Handler._refuse_without_model
+        _model_gone = Handler._model_gone
         _BAD_BODY = Handler._BAD_BODY
 
         def _opt_cloud_requests(self):
@@ -408,6 +410,8 @@ def test_continue_after_an_error_brings_the_game_back(tmp_path):
         _host_continue = Handler._host_continue
         _rebuild_runner = Handler._rebuild_runner
         _needs_budget = Handler._needs_budget
+        _refuse_without_model = Handler._refuse_without_model
+        _model_gone = Handler._model_gone
         _BAD_BODY = Handler._BAD_BODY
 
         def _opt_cloud_requests(self):

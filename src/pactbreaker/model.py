@@ -171,6 +171,7 @@ class Pact:
     reachable: list[int] = field(default_factory=list)  # joint_target: seats that could have attacked the target
     status: str = "active"  # active | ended (time ran out, agreed, or two players left) | broken | void (a party was eliminated)
     broken_by: int | None = None
+    taken: list[int] = field(default_factory=list)  # shared_border: named lands taken since the signing, they no longer count
 
 
 @dataclass

@@ -1349,7 +1349,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # a save is foreign data: its seats are checked like at creation, so it cannot name
             # a cloud model that is not in the book
             self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
-            known_models = {m["id"] for m in self.server.book.list()}
+            known_models = self._models_of(seats)
             seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
             _rename_players(game, self._hide_who_plays(seats))  # also in a save from before names were hidden
             # seats given away before a restart stay free: they are not tokened again here
@@ -1432,12 +1432,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return bool(entry.get("cloud"))
         return False
 
-    def _resolve_models(self, seats: list[dict], budget: Budget | None) -> list[dict]:
-        """Seat specs for the runner: every llm seat carries its ChatModel. The ChatModel never leaves."""
+    def _models_of(self, seats: Any) -> set[str]:
+        """Ids a saved game may name: the models in the book, and removed ones the book still knows by name."""
+        known = {m["id"] for m in self.server.book.list()}
+        named = {s.get("model_id") for s in seats if isinstance(s, dict) and isinstance(s.get("model_id"), str)}
+        return known | {m for m in named if self.server.book.identity(m)}
+
+    def _model_gone(self, spec: dict) -> bool:
+        """An LLM seat whose model was removed from the book."""
+        return spec.get("kind") == "llm" and spec.get("model_id") not in {m["id"] for m in self.server.book.list()}
+
+    def _refuse_without_model(self, record: GameRecord, rebuild: bool) -> bool:
+        """True (and answered) when a seat has nobody to think for it. A running game keeps the model it has."""
+        for seat, spec in enumerate(record.seats):
+            if self._model_gone(spec) and (rebuild or record.runner._spec(seat).get("model") is None):
+                self._fail(409, "model_gone", f"the model of {spec.get('name') or 'one seat'} was removed: "
+                                              "give the seat to another model or a bot, then go on")
+                return True
+        return False
+
+    def _resolve_models(self, seats: list[dict], budget: Budget | None, saved: bool = False) -> list[dict]:
+        """Seat specs for the runner: every llm seat carries its ChatModel. The ChatModel never leaves.
+        In a `saved` game a seat whose model was removed stays without one: the host gives it to another."""
         out: list[dict] = []
         for spec in seats:
             spec = dict(spec)
-            if spec.get("kind") == "llm":
+            if spec.get("kind") == "llm" and not (saved and self._model_gone(spec)):
                 use_budget = budget if self._is_cloud(spec.get("model_id")) else None
                 spec["model"] = self.server.book.open(spec["model_id"], effort=spec.get("effort") or None,
                                                       budget=use_budget)
@@ -1457,7 +1477,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         out: list[dict] = []
         for spec in seats:
             spec = dict(spec)
-            if spec.get("kind") == "llm" and not self._is_cloud(spec.get("model_id")):
+            if spec.get("kind") == "llm" and not self._is_cloud(spec.get("model_id")) and not self._model_gone(spec):
                 spec["model"] = self.server.book.open(spec["model_id"], effort=spec.get("effort") or None)
             out.append(spec)
         return out
@@ -1508,7 +1528,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                      and seats[i].get("kind") == "person"}
         if restored_hashes is not None:
             if runner_seats is None:
-                runner_seats = self._resolve_deferred(seats) if defer_cloud else self._resolve_models(seats, None)
+                runner_seats = self._resolve_deferred(seats) if defer_cloud else self._resolve_models(seats, None, saved=True)
             host_hash = restored_hashes.get("host") if isinstance(restored_hashes, dict) else None
             seat_hashes: dict[int, str] = {}
             raw_seats = restored_hashes.get("seats") if isinstance(restored_hashes, dict) else None
@@ -1529,7 +1549,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             if runner_seats is None:
                 budget = self._budget_for(seats, cloud_requests)
-                runner_seats = self._resolve_models(seats, budget)
+                runner_seats = self._resolve_models(seats, budget, saved=True)
             record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
                                 seat_tokens={i: _new_token() for i, seat in enumerate(seats)
                                              if seat.get("kind") == "person" and i not in freed_set},
@@ -1607,7 +1627,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 seats = meta.get("seats", [])
                 self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
-                known_models = {m["id"] for m in self.server.book.list()}
+                known_models = self._models_of(seats)
                 seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
                 _rename_players(game, self._hide_who_plays(seats))
                 defer_cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
@@ -1935,6 +1955,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._record_if_over(record)
 
     def _host_resume(self, record: GameRecord) -> None:
+        if self._refuse_without_model(record, rebuild=self._needs_budget(record)):
+            return
         if not self._needs_budget(record):
             record.runner.pause(False)
             record.hub.publish("status", record.status())
@@ -1968,7 +1990,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if cloud_requests is self._BAD_BODY:
             return
         with record.switch:
-            if not record.stopped and record.status()["state"] != "error" and not self._needs_budget(record):
+            rebuild = record.stopped or record.status()["state"] == "error" or self._needs_budget(record)
+            if self._refuse_without_model(record, rebuild):
+                return
+            if not rebuild:
                 record.runner.pause(False)
                 self._json(200, {"status": record.status()})
                 return

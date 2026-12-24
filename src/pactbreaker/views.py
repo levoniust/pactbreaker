@@ -138,6 +138,8 @@ def _pact_dict(p: Pact, seat: int | None) -> dict[str, Any]:
         "status": p.status,
         "broken_by": p.broken_by,
     }
+    if p.taken:  # named lands that changed hands since the signing: everybody saw that
+        d["taken"] = list(p.taken)
     if seat is None or seat in (p.a, p.b):
         d["stakes"] = copy.deepcopy(p.stakes)
         d["sweeteners"] = copy.deepcopy(p.sweeteners)

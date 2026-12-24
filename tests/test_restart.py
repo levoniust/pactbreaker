@@ -474,13 +474,15 @@ def test_model_no_longer_in_the_book(tmp_path):
         try:
             status, view = server2.view(game["id"], game["seat_tokens"]["1"])
             assert status == 200 and view["status"]["state"] in ("paused", "pausing")
-            # the model leaves the book: this game cannot come back, the server still works
+            # the model leaves the book: the game comes back paused, and waits for another player on that seat
             status, _obj = server2.request("DELETE", f"/api/models/{added['id']}", token=server2.admin)
             assert status in (200, 204), status
             server2.httpd.find(game["id"]).runner.stop()
             server2.httpd._games.clear()  # forget the live record, as a restart would
             status, obj = server2.view(game["id"], game["seat_tokens"]["1"])
-            assert status == 404 and obj["error"]["code"] == "no_game"
+            assert status == 200 and obj["status"]["state"] in ("paused", "pausing"), obj
+            status, obj = server2.request("POST", f"/api/games/{game['id']}/resume", token=game["host_token"])
+            assert status == 409 and obj["error"]["code"] == "model_gone", obj
             status, _listing = server2.request("GET", "/api/games", token=server2.admin)
             assert status == 200
         finally:

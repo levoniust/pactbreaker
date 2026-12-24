@@ -290,8 +290,11 @@ class Game:
     def _most_threatened(self, state: GameState, seat: int, due: int) -> int | None:
         """Where the fallback puts its armies: the own territory with the strongest foreign neighbour compared to
         itself, but not one where they would break a shared-border pact, unless there is no other."""
-        capped = {t: p.terms["max_armies"] for p in state.active_pacts(seat)
-                  if p.terms.get("kind") == "shared_border" for t in p.terms["borders"]}
+        capped: dict[int, int] = {}  # several pacts may name one land: the smallest number counts
+        for p in state.active_pacts(seat):
+            if p.terms.get("kind") == "shared_border":
+                for t in pacts.border_lands(p):
+                    capped[t] = min(p.terms["max_armies"], capped.get(t, p.terms["max_armies"]))
 
         def rank(t: int) -> tuple:
             gaps = [state.armies[n] - state.armies[t] for n in state.world.neighbours(t) if state.owner[n] != seat]
@@ -554,6 +557,8 @@ class Game:
 
     def _finish_attack(self, state, emit, seat, src, dst, defender, free_before, defenders_before, lost, killed, captured):
         chance = plague.record_attack(state, defender, free_before, defenders_before, lost, captured)
+        if captured:
+            pacts.on_captured(state, dst)
         emit(
             "attack_ended",
             {

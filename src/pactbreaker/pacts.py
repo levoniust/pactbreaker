@@ -558,6 +558,19 @@ def _settle_joint_target(state: Any, pact: Pact, emit: Any, *, allow_breaks: boo
     )
 
 
+def border_lands(pact) -> list[int]:
+    """The named lands of a shared border that still count: a land that changed hands after the signing does not."""
+    return [t for t in pact.terms.get("borders", ()) if t not in pact.taken]
+
+
+def on_captured(state, territory) -> None:
+    """A land has a new owner: it counts no longer for the shared borders that name it."""
+    for pact in state.pacts:
+        if (pact.status == "active" and pact.terms.get("kind") == "shared_border"
+                and territory in pact.terms.get("borders", ()) and territory not in pact.taken):
+            pact.taken.append(territory)
+
+
 def on_turn_end(state, seat, emit) -> None:
     """Check shared_border pacts of `seat`, then collect reserved armies."""
     violations: list[Pact] = []
@@ -565,7 +578,7 @@ def on_turn_end(state, seat, emit) -> None:
         if pact.status != "active" or pact.terms.get("kind") != "shared_border" or seat not in (pact.a, pact.b):
             continue
         max_armies = pact.terms.get("max_armies", 0)
-        if any(state.owner[tid] == seat and state.armies[tid] > max_armies for tid in pact.terms.get("borders", ())):
+        if any(state.owner[tid] == seat and state.armies[tid] > max_armies for tid in border_lands(pact)):
             violations.append(pact)
     for pact in violations:
         _break_pact(state, pact, seat, "shared_border", emit)
