@@ -1,6 +1,7 @@
 import { MARKS } from "./board.js";
 import { resolveTheme } from "./themes.js";
 import { loadCss } from "./ui.js";
+import { closedBorders, pointsAlong } from "./mountains.js";
 
 export { MARKS };
 
@@ -338,6 +339,7 @@ export function createMap(container, worldInput, themeInput) {
   const seaLayer = svgEl("g", { class: "pb-sea" });
   const landsLayer = svgEl("g", { class: "pb-lands" });
   const regionBorderLayer = svgEl("g", { class: "pb-region-borders" });
+  const mountainLayer = svgEl("g", { class: "pb-mountains" });
   const regionLabelLayer = svgEl("g", { class: "pb-region-labels" });
   const defs = svgEl("defs");
   const clipBase = "pb-clip-" + (mapCounter += 1) + "-";
@@ -347,7 +349,7 @@ export function createMap(container, worldInput, themeInput) {
   const arrowLayer = svgEl("g", { class: "pb-arrows" });
   const effectsLayer = svgEl("g", { class: "pb-effects" });
   const diceLayer = svgEl("g", { class: "pb-dice" });
-  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, regionLabelLayer, arrowLayer, effectsLayer, diceLayer);
+  svg.append(defs, gridLayer, seaLayer, landsLayer, regionBorderLayer, mountainLayer, regionLabelLayer, arrowLayer, effectsLayer, diceLayer);
 
   const territoryById = new Map(world.territories.map((t) => [t.id, t]));
   const landById = new Map();
@@ -436,6 +438,34 @@ export function createMap(container, worldInput, themeInput) {
         regionBorderLayer.appendChild(svgEl("line", { class: "pb-region-border", x1: point[0], y1: point[1], x2: next[0], y2: next[1] }));
       }
     });
+  }
+
+  // lands that touch without being joined: mountains, so nobody plans a way that does not exist
+  const closed = closedBorders(world);
+  for (const border of closed) {
+    const group = svgEl("g", { class: "pb-mountain", "data-from": border.a, "data-to": border.b });
+    for (const run of border.runs) {
+      group.appendChild(svgEl("polyline", { class: "pb-ridge", points: pointsString(run) }));
+      const d = pointsAlong(run, 19).map(([x, y]) => `M ${x - 10} ${y + 7} L ${x} ${y - 10} L ${x + 10} ${y + 7} Z`).join(" ");
+      group.appendChild(svgEl("path", { class: "pb-peaks", d }));
+    }
+    mountainLayer.appendChild(group);
+  }
+  if (closed.length || world.seaEdges.length) {
+    const legend = document.createElement("div");
+    legend.className = "pb-map-legend";
+    const line = (sign, text) => {
+      const row = document.createElement("span");
+      const mark = document.createElement("span");
+      mark.setAttribute("aria-hidden", "true");
+      mark.className = "pb-legend-mark";
+      mark.textContent = sign;
+      row.append(mark, " " + text);
+      legend.appendChild(row);
+    };
+    if (closed.length) line("▲▲", "Mountains: no way through");
+    if (world.seaEdges.length) line("- - -", "Sea route: joined over water");
+    container.appendChild(legend);
   }
 
   const regionLabelById = new Map();

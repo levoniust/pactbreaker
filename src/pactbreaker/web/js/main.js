@@ -91,7 +91,14 @@ async function navigate(fromHash = false) {
   try {
     // Probe first: a missing module must show the friendly page, not a
     // browser console error from a failed dynamic import.
-    const probe = await fetch(`/js/${moduleName}.js`);
+    let probe;
+    try {
+      probe = await fetch(`/js/${moduleName}.js`);
+    } catch { // the network blinked, or this page is being reloaded right now: once more after a moment
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (id !== navigation) return;
+      probe = await fetch(`/js/${moduleName}.js`);
+    }
     if (id !== navigation) return;
     if (probe.status === 404) {
       current = showNotBuilt(container, params);

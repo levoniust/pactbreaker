@@ -260,6 +260,15 @@ def test_notice_once_per_turn_and_go_there(web):
     assert_clean(web)
 
 
+def test_one_lost_request_does_not_break_a_screen(web):
+    page = web.new_page()
+    lost = []
+    page.route("**/js/after.js", lambda route: (lost.append(1), route.abort()) if not lost else route.continue_())
+    page.evaluate("location.hash = '#/scores'")
+    page.get_by_role("heading", name="Scores", exact=True).wait_for(timeout=5000)
+    assert lost
+
+
 def test_notification_when_switched_on_and_hidden(web):
     game = person_game(web)
     ts = turn_seat(web, game, 0)

@@ -188,6 +188,7 @@ function rulesBody() {
       para("Click one of your lands, then a neighbour that is not yours. The attacker rolls up to 3 dice, the defender up to 2. The highest dice are compared in pairs, and the defender wins ties."),
       diceDrawing(),
       list([
+        "Mountains (a row of peaks) close a border: no attack and no move goes through. A dashed line over water joins two lands.",
         "One army always stays behind in the attacking land. Never attack with all of your armies.",
         "Empty land (no owner) is taken without dice, with at least 1 army.",
         "After a conquest, at least as many armies as the last roll move in; by default all free armies move in.",

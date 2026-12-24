@@ -6,6 +6,7 @@ import { createMap, MARKS } from "./map.js";
 import { THEMES, applyTheme, current as currentTheme } from "./themes.js";
 import { placeAdvice, attackAdvice, percentOf } from "./advice.js";
 import { mountInterviews } from "./interview.js";
+import { closedBorders } from "./mountains.js";
 
 const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
 const PACE_MS = { slow: 900, normal: 450, fast: 120, instant: 0 };
@@ -473,6 +474,12 @@ export function show(container, params) {
       if (edge[1] === territoryId) out.push(edge[0]);
     }
     return out;
+  }
+
+  /** Lands that touch this one on the map, but with mountains between them. */
+  function behindMountains(territoryId) {
+    return closedBorders(world()).filter((border) => border.a === territoryId || border.b === territoryId)
+      .map((border) => (border.a === territoryId ? border.b : border.a));
   }
 
   function ownerOf(territoryId) {
@@ -1780,12 +1787,18 @@ export function show(container, params) {
       if (attackFrom === null) {
         if (owner !== seat) return notYours;
         if (freeOf(territoryId) < 1) return `${name} needs at least 2 armies to attack.`;
-        if (!hasEnemyNeighbour(territoryId)) return `${name} has no enemy next to it.`;
+        if (!hasEnemyNeighbour(territoryId)) {
+          return behindMountains(territoryId).some((next) => isInt(ownerOf(next)) && ownerOf(next) !== seat)
+            ? `Mountains stand between ${name} and the enemy: no attack from there.` : `${name} has no enemy next to it.`;
+        }
         return null;
       }
       if (territoryId === attackFrom) return null;
       if (owner === seat) return freeOf(territoryId) >= 1 ? `${name} is yours. Pick a neighbour to attack.` : `${name} needs at least 2 armies to attack.`;
-      if (!neighboursOf(attackFrom).includes(territoryId)) return `${name} is not next to ${landName(attackFrom)}.`;
+      if (!neighboursOf(attackFrom).includes(territoryId)) {
+        return behindMountains(attackFrom).includes(territoryId)
+          ? `Mountains stand between ${landName(attackFrom)} and ${name}: no way through.` : `${name} is not next to ${landName(attackFrom)}.`;
+      }
       return null;
     }
     if (view.phase === "move") {
