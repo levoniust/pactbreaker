@@ -514,3 +514,40 @@ def test_shipped_js_uses_no_innerhtml_or_cdn():
         assert "innerHTML" not in text
         assert "https://" not in text
     assert "innerHTML" not in (WEB / "css" / "map.css").read_text()
+
+
+def test_a_long_land_with_a_close_neighbour_shows_its_name(open_map):
+    """A newcomer could not say which land it meant: its name was missing although there was room."""
+    # land 0 is wide; the centre of land 1 lies close below it
+    world, board = small_world_board()
+    world = json.loads(json.dumps(world))
+    lands = world["territories"]
+    wide, below = lands[0], lands[1]
+    x, y = wide["x"], wide["y"]
+    wide["polygon"] = [[x - 90, y - 50], [x + 90, y - 50], [x + 90, y + 25], [x - 90, y + 25]]
+    wide["name"] = "Nasamvov"
+    below["x"], below["y"] = x, y + 52
+    below["polygon"] = [[x - 30, y + 25], [x + 30, y + 25], [x + 30, y + 80], [x - 30, y + 80]]
+    below["name"] = "Gimfofurland"
+    page, errors = open_map(world, board)
+    shown = "(id) => getComputedStyle(document.querySelector(`g.pb-land[data-id='${id}'] .pb-land-name`)).display !== 'none'"
+    assert page.evaluate(shown, wide["id"]) is True
+    assert page.evaluate(shown, below["id"]) is False  # this one really has no room
+    assert errors == []
+
+
+def test_a_name_slides_aside_to_stay_inside_its_land(open_map):
+    world, board = small_world_board()
+    world = json.loads(json.dumps(world))
+    land, near = world["territories"][:2]
+    x, y = land["x"], land["y"]
+    land["polygon"] = [[x - 20, y - 60], [x + 120, y - 60], [x + 120, y + 25], [x - 20, y + 25]]
+    land["name"] = "Nasamvov"
+    near["x"], near["y"] = x, y + 52
+    near["polygon"] = [[x - 30, y + 25], [x + 30, y + 25], [x + 30, y + 80], [x - 30, y + 80]]
+    page, errors = open_map(world, board)
+    box = page.evaluate("""(id) => {
+      const text = document.querySelector(`g.pb-land[data-id='${id}'] .pb-land-name`);
+      const b = text.getBBox(); return [getComputedStyle(text).display, b.x, b.x + b.width]; }""", land["id"])
+    assert box[0] != "none" and x - 20 <= box[1] and box[2] <= x + 120
+    assert errors == []

@@ -632,6 +632,7 @@ export function createMap(container, worldInput, themeInput) {
         node.setAttribute("y", String(y));
       };
       set(entry.nameText, sizes.name, nameY);
+      entry.nameText.setAttribute("x", String(nameX(entry.territory, nameY, sizes.name) ?? entry.territory.x));
       set(entry.armyText, sizes.army, armyY);
       set(entry.ownerText, sizes.owner, ownerY);
       set(entry.reservedText, sizes.reserved, reservedY);
@@ -667,7 +668,29 @@ export function createMap(container, worldInput, themeInput) {
     if (!meta) return false;
     const sizes = fontSizes();
     const width = entry.territory.name.length * 0.68 * sizes.name;
-    return width <= meta.nearest * 0.92 && sizes.name <= meta.width * 0.38 && sizes.name <= meta.height * 0.55;
+    if (width <= meta.nearest * 0.92 && sizes.name <= meta.width * 0.38 && sizes.name <= meta.height * 0.55) return true;
+    // a close neighbour says nothing about a long land: measure the land itself where the name stands
+    return nameX(entry.territory, parseFloat(entry.nameText.getAttribute("y")) || 0, sizes.name) !== null;
+  }
+
+  /** Where the middle of the name goes so that all of it is inside the land: over the number, or a little aside; null: no room. */
+  function nameX(territory, baseline, size) {
+    let left = -Infinity;
+    let right = Infinity;
+    const points = territory.polygon;
+    for (const y of [baseline - size * 0.75, baseline]) {
+      for (let i = 0; i < points.length; i += 1) {
+        const [x1, y1] = points[i];
+        const [x2, y2] = points[(i + 1) % points.length];
+        if ((y1 > y) === (y2 > y)) continue;
+        const x = x1 + ((y - y1) / (y2 - y1)) * (x2 - x1);
+        if (x <= territory.x) left = Math.max(left, x);
+        else right = Math.min(right, x);
+      }
+    }
+    const half = (territory.name.length * 0.62 * size) / 2 + 3;
+    if (!Number.isFinite(left) || !Number.isFinite(right) || right - left < half * 2) return null;
+    return clamp(territory.x, left + half, right - half);
   }
 
   function isNameVisible(entry) {
@@ -709,7 +732,7 @@ export function createMap(container, worldInput, themeInput) {
       const x = entry.territory.x;
       const yOf = (node) => parseFloat(node.getAttribute("y")) || 0;
       if ((entry.armyText.textContent || "").trim()) boxes.push(textBox(x, yOf(entry.armyText), sizes.army, entry.armyText.textContent.length - (Number(entry.group.dataset.preview) > 0 ? 0.8 : 0)));
-      if (entry.nameText.style.display !== "none" && isNameVisible(entry)) boxes.push(textBox(x, yOf(entry.nameText), sizes.name, entry.territory.name.length));
+      if (entry.nameText.style.display !== "none" && isNameVisible(entry)) boxes.push(textBox(parseFloat(entry.nameText.getAttribute("x")) || x, yOf(entry.nameText), sizes.name, entry.territory.name.length));
       if (isOwnerVisible(entry)) {
         const state = lastState.get(entry.territory.id);
         boxes.push(textBox(x, yOf(entry.ownerText), sizes.owner, seatName(state ? state.owner : null).length));
