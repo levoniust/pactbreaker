@@ -608,10 +608,11 @@ function newGameScreen(container) {
   const bar = el("div", { class: "s-bar" });
   const estimateBox = el("p", { class: "s-estimate", role: "status", "aria-live": "polite" },
     "Working out how long this game takes…");
+  const summaryBox = el("p", { class: "s-now", "aria-label": "Your game" });
   const missingBox = el("p", { class: "s-problems", role: "status" });
   const startButton = el("button", { type: "button", class: "primary s-start", disabled: true, onclick: () => startGame() }, "Start");
   const showProblem = el("button", { type: "button", class: "quiet s-show-problem", hidden: true, onclick: () => goToProblem() }, "Show it");
-  bar.appendChild(el("div", { class: "s-bar-text" }, estimateBox, el("div", { class: "s-missing" }, missingBox, showProblem)));
+  bar.appendChild(el("div", { class: "s-bar-text" }, summaryBox, estimateBox, el("div", { class: "s-missing" }, missingBox, showProblem)));
   bar.appendChild(startButton);
   const cloudStepper = makeStepper(null, CLOUD_LIMIT_DEFAULT, (value) => {
     state.cloudLimit = Math.max(1, Math.min(CLOUD_LIMIT_MAX, Math.round(value)));
@@ -1425,6 +1426,7 @@ function newGameScreen(container) {
   }
 
   function refreshSettingUI() {
+    summaryBox.textContent = gameInWords();
     if (!groupHolders.length) return;
     const raw = effectiveSettings();
     for (const group of groupHolders) {
@@ -1642,6 +1644,16 @@ function newGameScreen(container) {
     cloudEstimate.hidden = !text;
   }
 
+  /** The game as it is set now, in one line that is always in sight. */
+  function gameInWords() {
+    if (effective("win_mode") === undefined) return ""; // the settings are still on their way
+    const lands = state.ownMap ? (state.ownMap.lands || []).length : effective("territories");
+    const ending = { last_standing: "last one standing wins", round_limit: `ends after ${effective("round_limit")} rounds`,
+      domination: `${Math.round(effective("domination_share") * 100)}% of the map wins` }[effective("win_mode")];
+    return [`${state.seats.length} players`, `${lands} lands`, ending, `Black Death ${effective("black_death") ? "on" : "off"}`,
+      `pacts ${effective("pacts") ? "on" : "off"}`].filter(Boolean).join(" · ");
+  }
+
   function renderEstimate() {
     const hasAi = state.seats.some((seat) => seat.kind === "llm");
     if (!hasAi) {
@@ -1702,6 +1714,7 @@ function newGameScreen(container) {
   }
 
   function renderStart() {
+    summaryBox.textContent = gameInWords();
     const missing = missingThings();
     clear(missingBox);
     showProblem.hidden = problemMarks().length === 0;

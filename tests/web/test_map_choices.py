@@ -619,3 +619,21 @@ def test_a_round_limit_starts_with_a_number_that_works(gweb):
     status, view, *_ = gweb.request("GET", f"/api/games/{game}", token=seen["host"] or seen["token"])
     assert view["settings"]["round_limit"] == 10 and view["settings"]["win_mode"] == "round_limit"
     assert_clean(gweb)
+
+
+def test_the_bar_says_what_game_it_is(gweb):
+    page = gweb.new_page((1280, 800))
+    page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", gweb.admin_token)
+    page.goto(f"{gweb.base_url.rstrip('/')}/#/new")
+    page.reload()
+    now = page.locator(".s-now")
+    now.filter(has_text="4 players · 24 lands · last one standing wins · Black Death on · pacts on").wait_for(timeout=8000)
+    page.get_by_label("The way to win").select_option("round_limit")
+    page.get_by_role("button", name="Small,").click()
+    page.get_by_role("button", name="Add a seat").click()
+    page.wait_for_timeout(300)
+    assert now.inner_text().startswith("5 players · ") and "ends after 12 rounds" in now.inner_text()
+    page.get_by_text("Pure strategy").click()
+    page.wait_for_timeout(300)
+    assert now.inner_text().endswith("pacts off")
+    assert_clean(gweb)
