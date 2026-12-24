@@ -489,3 +489,30 @@ def test_placing_says_what_stands_next_door(gweb):
     else:
         assert "safe here" in text or "only empty land" in text, text
     assert page.locator(f'.pb-land[data-id="{land}"] .pb-land-plus').text_content() == "+1"
+
+
+def test_the_move_button_says_what_is_missing(gweb):
+    game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    page = open_game(gweb, game)
+    main, title = page.locator(".g-turn .g-main-btn"), page.locator(".g-turn-title")
+    for _step in range(60):
+        if title.count() and title.inner_text().startswith("Move armies once"):
+            break
+        for name in ("No more attacks", "Place armies", "Place them all here", "Suggest"):
+            button = _visible_enabled(page, name)
+            if button:
+                button.click()
+                break
+        page.wait_for_timeout(150)
+    assert main.is_disabled() and main.inner_text() == "No land chosen yet"
+    ids = _pickable_ids(page)
+    if not ids:  # a game in which nobody has an army to spare
+        assert "nothing to move" in page.locator(".g-turn-sentence").inner_text()
+        return
+    view = gweb.request("GET", f"/api/games/{game['id']}", token=game["seat_tokens"]["0"])[1]
+    mine = {i for i, land in enumerate(view["territories"]) if land["owner"] == 0}
+    for land in map(int, ids):  # a land with nowhere to send its armies is no choice
+        assert any(land in edge[:2] and set(edge[:2]) <= mine for edge in view["world"]["edges"]), land
+    page.locator(f'.pb-land[data-id="{ids[0]}"]').press("Enter")
+    page.get_by_role("button", name="Where to?").wait_for(timeout=3000)
+    assert main.is_disabled()

@@ -548,7 +548,7 @@ export function show(container, params) {
   }
 
   function moveSources() {
-    return ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1);
+    return ownedLands(mySeat()).filter((entry) => freeOf(entry) >= 1 && reachableOwn(entry).length > 0);
   }
 
   async function fetchOddsCached(attackers, defenders, maxLoss) {
@@ -1385,7 +1385,8 @@ export function show(container, params) {
 
   function renderMove(panel) {
     let heading = "Move armies once, or end your turn";
-    let text = CLICK + " one of your lands, then another of your lands joined by your own lands.";
+    let text = moveSources().length ? CLICK + " a bright land of yours, then the land its armies should go to. Your own lands must join the two."
+      : "No land of yours has armies to spare and another land to send them to, so there is nothing to move.";
     if (moveFrom !== null && moveTo === null) {
       heading = `From ${landName(moveFrom)}`;
       text = `${freeOf(moveFrom)} ${freeOf(moveFrom) === 1 ? "army" : "armies"} can move. ${CLICK} another of your lands.`;
@@ -1411,7 +1412,8 @@ export function show(container, params) {
     actions.push(
       el("button", { type: "button", class: "btn small", onclick: () => sendAction({ type: "end_turn" }) }, "End turn"),
       el("button", { type: "button", class: "btn primary g-main-btn", disabled: moveFrom === null || moveTo === null,
-        onclick: () => sendAction({ type: "move", from: moveFrom, to: moveTo, armies: moveArmies }) }, "Move armies"),
+        onclick: () => sendAction({ type: "move", from: moveFrom, to: moveTo, armies: moveArmies }) },
+        moveFrom === null ? "No land chosen yet" : moveTo === null ? "Where to?" : "Move armies"),
     );
     turnShell(panel, heading, text, actions, details);
     appendWaited(panel);
