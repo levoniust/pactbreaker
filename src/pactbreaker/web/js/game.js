@@ -90,6 +90,8 @@ export function show(container, params) {
   const IMPORTANT_SOUNDS = new Set(["conquer", "betrayal", "pact", "plague", "knockout", "victory"]);
   let quietCatchUp = false; // what arrives after a lost connection stays silent
   let reconnectQuietTimer = null;
+  let connectionLost = false; // the server is away: show it, and come back by itself
+  let wasConnectionLost = false;
   let soundPanelEl = null;
   let soundPanelOutside = null;
   let speechCheck = null;
@@ -414,8 +416,11 @@ export function show(container, params) {
 
   function renderHeader() {
     clear(statusLine);
+    if (connectionLost) {
+      statusLine.appendChild(document.createTextNode("The connection is lost. Trying again..."));
+    }
     if (!view) {
-      statusLine.textContent = "Loading the game...";
+      if (!connectionLost) statusLine.textContent = "Loading the game...";
       renderPause();
       renderOptionsHost();
       return;
@@ -437,7 +442,8 @@ export function show(container, params) {
     if (status?.state === "pausing") {
       statusLine.appendChild(document.createTextNode(` Pausing: ${isInt(turnSeat) ? seatInfo(turnSeat).name + " finishes this turn first." : "the current turn finishes first."}`));
     } else if (status?.state === "paused") {
-      statusLine.appendChild(document.createTextNode(" Paused."));
+      statusLine.appendChild(document.createTextNode(
+        isHost() ? " Paused." : " Paused. The host has to press the button to go on."));
     } else if (status?.state === "stopped") {
       statusLine.appendChild(document.createTextNode(" Stopped. The host can go on."));
     } else if (status?.state === "error") {
@@ -1280,13 +1286,23 @@ export function show(container, params) {
       onState: (state) => {
         if (state === "refused") {
           toast("You no longer have access to this game.", "error");
+        } else if (state === "connected") {
+          if (wasConnectionLost) {
+            wasConnectionLost = false;
+            connectionLost = false;
+            void reloadView({ keepDraft: true, silent: true });
+            renderHeader();
+          }
         } else if (state === "reconnecting") {
+          connectionLost = true;
+          wasConnectionLost = true;
           quietCatchUp = true; // what the page catches up on after a lost connection stays silent
           clearTimeout(reconnectQuietTimer);
           reconnectQuietTimer = setTimeout(() => {
             reconnectQuietTimer = null;
             if (!destroyed && !queue.length && !draining) quietCatchUp = false;
           }, 1500);
+          renderHeader();
         }
       },
     });
@@ -1499,19 +1515,34 @@ export function show(container, params) {
   }
 
   async function init() {
-    try {
-      view = await api.view(id);
-    } catch (error) {
-      clear(root);
-      root.append(el("main", { class: "panel stack" },
-        el("h1", { tabindex: -1 }, "Could not open the game"),
-        el("p", {}, error instanceof Error ? error.message : "The server did not answer."),
-        el("div", { class: "row" },
-          el("button", { type: "button", class: "btn primary", onclick: () => location.reload() }, "Try again"),
-          el("a", { class: "btn", href: "#/" }, "Go to the start menu"))));
-      return;
+    for (;;) {
+      try {
+        view = await api.view(id);
+        break;
+      } catch (error) {
+        if (destroyed) return;
+        if (!(error instanceof ApiError && error.status === 0)) {
+          clear(root);
+          root.append(el("main", { class: "panel stack" },
+            el("h1", { tabindex: -1 }, "Could not open the game"),
+            el("p", {}, error instanceof Error ? error.message : "The server did not answer."),
+            el("div", { class: "row" },
+              el("button", { type: "button", class: "btn primary", onclick: () => location.reload() }, "Try again"),
+              el("a", { class: "btn", href: "#/" }, "Go to the start menu"))));
+          return;
+        }
+        connectionLost = true;
+        clear(root);
+        root.append(el("main", { class: "panel stack" },
+          el("h1", { tabindex: -1 }, "The connection is lost. Trying again..."),
+          el("p", {}, "The connection is lost. Trying again...")));
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (destroyed) return;
+      }
     }
+    connectionLost = false;
     if (destroyed) return;
+    root.append(headerEl, optionsEl, playersEl, tabsEl, mainEl);
     status = view.status || status;
     if (isInt(status?.seconds)) seconds = status.seconds;
     mindsWasOpen = Boolean(view.you?.minds_open);

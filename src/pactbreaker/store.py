@@ -37,6 +37,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import sqlite3
 import threading
 import uuid
@@ -46,7 +47,7 @@ from typing import Any
 from pactbreaker.dice import SecretDice, ScriptedDice
 from pactbreaker.engine import Game
 
-__all__ = ["Store", "SaveError"]
+__all__ = ["Store", "SaveError", "TokenVault", "hash_token"]
 
 FORMAT = "pactbreaker-save"
 FORMAT_VERSION = 2
@@ -1036,3 +1037,134 @@ class Store:
             ],
         }
         return _dumps(doc, "save").encode("utf-8")
+
+
+def hash_token(token: str) -> str:
+    """The SHA-256 hex digest of a token; the only form of a token ever written to disk."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _is_hash(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+class TokenVault:
+    """Host and seat token hashes for games, in a file of their own, never in a save.
+
+    Only SHA-256 hashes are stored. The file is mode 0600 and is written to a
+    temporary file in the same folder and renamed over the old one, so a crash
+    leaves the previous or the next file, never a half-written one. A damaged
+    or missing file reads as empty: the server starts, and the next legitimate
+    write replaces it. Persist failures are reported by a False return, never
+    raised, so a full disk cannot take the server down.
+    """
+
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        self._lock = threading.RLock()
+        self._games: dict[str, dict[str, Any]] = {}
+        self.load()
+
+    def load(self) -> None:
+        """(Re)read the file; any damage simply means no entries are known."""
+        with self._lock:
+            try:
+                with open(self.path, "r", encoding="utf-8") as handle:
+                    data = json.load(handle)
+                self._games = self._clean(data)
+            except Exception:
+                self._games = {}
+
+    @staticmethod
+    def _clean(data: Any) -> dict[str, dict[str, Any]]:
+        if not isinstance(data, dict) or not isinstance(data.get("games"), dict):
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        for game_id, entry in data["games"].items():
+            if not isinstance(game_id, str) or not game_id or not isinstance(entry, dict):
+                continue
+            host = entry.get("host")
+            if not _is_hash(host):
+                continue
+            seats: dict[str, str] = {}
+            raw_seats = entry.get("seats")
+            if isinstance(raw_seats, dict):
+                for key, value in raw_seats.items():
+                    if isinstance(key, str) and key.isdigit() and _is_hash(value):
+                        seats[key] = value
+            out[game_id] = {"host": host, "seats": seats}
+        return out
+
+    def get(self, game_id: str) -> dict[str, Any] | None:
+        """A copy of the entry for `game_id`, or None when there is none."""
+        with self._lock:
+            entry = self._games.get(game_id)
+            if entry is None:
+                return None
+            return {"host": entry["host"], "seats": dict(entry["seats"])}
+
+    def entries(self) -> dict[str, dict[str, Any]]:
+        """A copy of every entry, by game id."""
+        with self._lock:
+            return {gid: {"host": e["host"], "seats": dict(e["seats"])} for gid, e in self._games.items()}
+
+    def set_game(self, game_id: str, host_hash: str, seat_hashes: dict[int, str]) -> bool:
+        """Replace the whole entry for a game (new tokens, or a restored set)."""
+        if not isinstance(game_id, str) or not game_id or not _is_hash(host_hash):
+            return False
+        seats: dict[str, str] = {}
+        for seat, value in seat_hashes.items():
+            if isinstance(seat, int) and not isinstance(seat, bool) and seat >= 0 and _is_hash(value):
+                seats[str(seat)] = value
+        with self._lock:
+            self._games[game_id] = {"host": host_hash, "seats": seats}
+            return self._persist()
+
+    def remove_game(self, game_id: str) -> bool:
+        """Drop a game's entry (a deleted game); True when it was there and persisted."""
+        with self._lock:
+            if game_id not in self._games:
+                return False
+            del self._games[game_id]
+            return self._persist()
+
+    def prune(self, valid_ids: set[str] | frozenset[str]) -> bool:
+        """Drop entries whose save is gone; True when nothing changed or the drop persisted."""
+        with self._lock:
+            stale = [gid for gid in self._games if gid not in valid_ids]
+            if not stale:
+                return True
+            for gid in stale:
+                del self._games[gid]
+            return self._persist()
+
+    def _persist(self) -> bool:
+        """Write the in-memory entries atomically with mode 0600. Called with the lock held."""
+        tmp_path: str | None = None
+        try:
+            parent = os.path.dirname(os.path.abspath(self.path))
+            os.makedirs(parent, exist_ok=True)
+            text = json.dumps({"version": 1, "games": self._games}, sort_keys=True) + "\n"
+            tmp_path = os.path.join(
+                parent, f".{os.path.basename(self.path)}.tmp.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}")
+            fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                os.write(fd, text.encode("utf-8"))
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.path)
+            tmp_path = None
+            try:
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
+            return True
+        except OSError:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            return False

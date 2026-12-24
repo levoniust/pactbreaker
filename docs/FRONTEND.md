@@ -93,7 +93,8 @@ Event numbers are the reader's own while minds are closed and the real ones once
 or the event `game_over`) a screen closes its live stream, loads the view again, and opens a new one with `after: view.number`.
 Only a seat's view has `number`: an action is never built from a host's view.
 The host's page may hold both tokens: `view()` and `live()` use the seat's.
-A game's status can also be `stopped` (nobody works on it): `goOn(id)`, or `openGame(id)` after a restart of the server.
+A game's status can also be `stopped` (nobody works on it): `goOn(id)`. After a restart of the server a game is `paused` and the old links work;
+`openGame(id)` is for the admin without a link: it makes new ones and ends the old.
 
 ## js/board.js (pure, tested without a page)
 ```js

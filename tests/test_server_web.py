@@ -429,9 +429,8 @@ def test_freed_seat_survives_restart(tmp_path):
         admin = env2.admin
         status, _, obj = env2.json("GET", f"/api/rooms/{room}")
         assert status == 200 and obj["game"] == gid  # the room survived
-        assert sorted(s["seat"] for s in obj["free"]) == [0, 1, 2, 3]  # closed: every person seat free
-        assert env2.json("POST", f"/api/rooms/{room}/join", body={"seat": 1, "name": "G"})[0] == 409
-        # reopening the saved game: the freed seat gets no token, the others do
+        assert [s["seat"] for s in obj["free"]] == [1]  # the others keep their old links
+        # the admin asks for new links: the freed seat gets none, the others do
         status, _, reopened = env2.json("POST", f"/api/games/{gid}/open", token=admin)
         assert status == 201
         assert set(reopened["seat_tokens"]) == {"0", "2", "3"} and reopened["room"] == room

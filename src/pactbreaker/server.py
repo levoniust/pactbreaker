@@ -56,7 +56,7 @@ from .report import html as report_html
 from .runner import Runner
 from .settings import PRESETS, check as check_settings, describe, make
 from .speech import SpeechError, Speaker, find_speech, try_say
-from .store import SaveError, Store
+from .store import SaveError, Store, TokenVault, hash_token
 from .tournament import Tournaments
 from .worldgen import encode as encode_world, generate as generate_world
 
@@ -163,11 +163,13 @@ class GameRecord:
     id: str
     game: Game
     runner: Runner
-    host_token: str
+    host_token: str  # plain, only while this process made it; "" for a game restored from hashes
     seat_tokens: dict[int, str]  # people seats only: LLM and bot seats are played by the runner; never changed in
     # place but replaced as a whole (under the lock), so everybody may read it without the lock
     seats: list[dict]  # JSON-safe specs; the resolved ChatModel never enters here
     open_minds: bool
+    host_hash: str | None = None  # SHA-256 of the host token, kept for restored games too
+    seat_hashes: dict[int, str] = field(default_factory=dict)  # SHA-256 of each seat token, kept for restored games
     cheat: bool = False
     counted: bool = True
     stopped: bool = False
@@ -186,6 +188,13 @@ class GameRecord:
     def has_person(self) -> bool:
         """True when at least one seat is a person."""
         return any(s.get("kind") == "person" for s in self.seats)
+
+    def seat_ids(self) -> set[int]:
+        """Seats with a token right now, plain or hash only (a restored game has hashes only)."""
+        return set(self.seat_tokens) | set(self.seat_hashes)
+
+    def has_seat_token(self, seat: int) -> bool:
+        return seat in self.seat_tokens or seat in self.seat_hashes
 
     def over(self) -> bool:
         """The game is over and its end is saved and shown. Between working out the last move and saving it the phase
@@ -427,15 +436,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return False
 
     def _caller(self) -> _Caller:
-        """Who this request is, by constant-time token comparison over all live games."""
+        """Who this request is, by constant-time token comparison over all live games.
+
+        Plain tokens are checked when this process made them; restored games
+        keep only SHA-256 hashes, so the presented token's hash is compared too."""
         token = self._token()
         if token is None:
             return _Caller()
+        given_hash = hash_token(token)
         for record in self.server.games():
-            if _same_token(token, record.host_token):
+            if record.host_hash and hmac.compare_digest(given_hash, record.host_hash):
+                return _Caller(record=record, role="host")
+            if record.host_token and _same_token(token, record.host_token):
                 return _Caller(record=record, role="host")
             for seat, seat_token in list(record.seat_tokens.items()):
                 if _same_token(token, seat_token):
+                    return _Caller(record=record, role="seat", seat=seat)
+            for seat, wanted in list(record.seat_hashes.items()):
+                if hmac.compare_digest(given_hash, wanted):
                     return _Caller(record=record, role="seat", seat=seat)
         return _Caller()
 
@@ -1180,7 +1198,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if cloud_requests is self._BAD_BODY:
             return
         with self.server.lock:
-            if self.server.find(game_id) is not None:
+            open_already = self.server.find(game_id)
+            if open_already is not None and open_already.host_token == "":
+                # an old link woke this game after a restart; nobody here knows a link in plain text:
+                # the admin gets new ones, the old ones end
+                with open_already.lock:
+                    old = sorted(open_already.seat_ids())
+                    open_already.host_hash, open_already.seat_hashes = None, {}
+                    open_already.host_token = _new_token()
+                    open_already.seat_tokens = {seat: _new_token() for seat in old}
+                for seat in (None, *old):
+                    open_already.hub.close_seat(seat)
+                self._save_tokens(open_already)
+                self._json(201, self._tokens(open_already))
+                return
+            if open_already is not None:
                 self._fail(409, "already_open", "this game is open already")
                 return
             try:
@@ -1293,29 +1325,80 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._record_if_over(record)
         return publish
 
+    def _resolve_deferred(self, seats: list[dict]) -> list[dict]:
+        """Seat specs for a restored cloud game: local models resolved, cloud seats left
+        without a model until the host gives a new cloud budget (resume / continue)."""
+        out: list[dict] = []
+        for spec in seats:
+            spec = dict(spec)
+            if spec.get("kind") == "llm" and not self._is_cloud(spec.get("model_id")):
+                spec["model"] = self.server.book.open(spec["model_id"], effort=spec.get("effort") or None)
+            out.append(spec)
+        return out
+
+    def _save_tokens(self, record: GameRecord) -> None:
+        """Persist only the hashes of a record's tokens (never plain text, never in a save).
+
+        A failed write is logged and swallowed: the game still works in this process."""
+        try:
+            host_hash = record.host_hash or (hash_token(record.host_token) if record.host_token else None)
+            if host_hash is None:
+                return
+            seat_hashes = dict(record.seat_hashes)
+            for seat, token in record.seat_tokens.items():
+                if token:
+                    seat_hashes[seat] = hash_token(token)
+            self.server.token_vault.set_game(record.id, host_hash, seat_hashes)
+        except Exception:
+            self.server.log_lines.append("token vault save failed")
+
     def _register(self, game_id: str, game: Game, seats: list[dict], open_minds: bool, counted: bool = True,
                   paused: bool = False, cloud_requests: int | None = None,
                   recorded: bool = False, cheat: bool = False,
                   runner_seats: list[dict] | None = None, budget: Budget | None = None,
-                  freed: set[int] | None = None) -> GameRecord:
+                  freed: set[int] | None = None, restored_hashes: dict | None = None,
+                  defer_cloud: bool = False) -> GameRecord:
         """Build the record and the runner; seat tokens only for people, and none for the seats
         given away (`freed`): those stay free in the room, also after a restart.
 
         A game that starts paused gets pause(True) BEFORE start(), so no model is asked in between;
         the hub watermark covers the events the game already has, so a reader gets the whole replay.
         Callers that already resolved the models pass `runner_seats` (and its `budget`) so a
-        refused create is refused before anything is stored, not re-resolved after."""
-        if runner_seats is None:
-            budget = self._budget_for(seats, cloud_requests)
-            runner_seats = self._resolve_models(seats, budget)
+        refused create is refused before anything is stored, not re-resolved after.
+        With `restored_hashes` the tokens are the old ones, known only as hashes: no new
+        tokens are made and the vault is left as it was."""
         freed_set = {i for i in (freed or set())
                      if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(seats)
                      and seats[i].get("kind") == "person"}
-        record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
-                            seat_tokens={i: _new_token() for i, seat in enumerate(seats)
-                                         if seat.get("kind") == "person" and i not in freed_set},
-                            seats=seats, open_minds=open_minds, counted=counted, budget=budget,
-                            cloud_requests=cloud_requests, recorded=recorded, cheat=cheat)
+        if restored_hashes is not None:
+            if runner_seats is None:
+                runner_seats = self._resolve_deferred(seats) if defer_cloud else self._resolve_models(seats, None)
+            host_hash = restored_hashes.get("host") if isinstance(restored_hashes, dict) else None
+            seat_hashes: dict[int, str] = {}
+            raw_seats = restored_hashes.get("seats") if isinstance(restored_hashes, dict) else None
+            if isinstance(raw_seats, dict):
+                for key, value in raw_seats.items():
+                    try:
+                        seat = int(key)
+                    except (TypeError, ValueError):
+                        continue
+                    if (isinstance(value, str) and len(value) == 64 and seat in range(len(seats))
+                            and seats[seat].get("kind") == "person" and seat not in freed_set):
+                        seat_hashes[seat] = value
+            record = GameRecord(id=game_id, game=game, runner=None, host_token="",
+                                host_hash=host_hash if isinstance(host_hash, str) else None,
+                                seat_hashes=seat_hashes, seat_tokens={},
+                                seats=seats, open_minds=open_minds, counted=counted, budget=None,
+                                cloud_requests=None, recorded=recorded, cheat=cheat)
+        else:
+            if runner_seats is None:
+                budget = self._budget_for(seats, cloud_requests)
+                runner_seats = self._resolve_models(seats, budget)
+            record = GameRecord(id=game_id, game=game, runner=None, host_token=_new_token(),
+                                seat_tokens={i: _new_token() for i, seat in enumerate(seats)
+                                             if seat.get("kind") == "person" and i not in freed_set},
+                                seats=seats, open_minds=open_minds, counted=counted, budget=budget,
+                                cloud_requests=cloud_requests, recorded=recorded, cheat=cheat)
         record.freed = freed_set
         record.hub.last_event_no = len(game.events)  # the events the game has are published
         record.runner = Runner(game, runner_seats, self.server.store, game_id,
@@ -1325,6 +1408,72 @@ class Handler(http.server.BaseHTTPRequestHandler):
         record.runner.start()
         with self.server.lock:
             self.server.games_list().append(record)
+        if restored_hashes is None:
+            self._save_tokens(record)
+        return record
+
+    def _token_matches_entry(self, token: str, entry: dict) -> bool:
+        """Constant-time check of a presented token against a vault entry's hashes."""
+        given = hash_token(token)
+        host = entry.get("host") if isinstance(entry, dict) else None
+        if isinstance(host, str) and hmac.compare_digest(given, host):
+            return True
+        seats = entry.get("seats") if isinstance(entry, dict) else None
+        if isinstance(seats, dict):
+            for wanted in seats.values():
+                if isinstance(wanted, str) and hmac.compare_digest(given, wanted):
+                    return True
+        return False
+
+    def _restore_pending(self, game_id: str, *, require_token: bool = False) -> GameRecord | None:
+        """Open a saved game again from its vault hashes, paused, keeping the old tokens.
+
+        Lazy: only called when the game is not open. With `require_token` the request's
+        token must match a hash first, so a wrong token gets the same 404 as today.
+        Any damage (save, seat naming a model that is gone, bad entry) leaves the game
+        closed and the entry in place, and never takes the server down."""
+        if self.server.find(game_id) is not None:
+            return self.server.find(game_id)
+        entry = self.server.token_vault.get(game_id)
+        if not entry or not isinstance(entry.get("host"), str):
+            return None
+        if require_token:
+            token = self._token()
+            if token is None or not self._token_matches_entry(token, entry):
+                return None
+        with self.server.lock:
+            if self.server.find(game_id) is not None:
+                return self.server.find(game_id)
+            try:
+                game, meta = self.server.store.load(game_id)
+            except SaveError as exc:
+                if getattr(exc, "code", None) == "unknown_game":
+                    try:
+                        self.server.token_vault.remove_game(game_id)
+                    except Exception:
+                        pass
+                self.server.log_lines.append("restore failed")
+                return None
+            except Exception:
+                self.server.log_lines.append("restore failed")
+                return None
+            try:
+                seats = meta.get("seats", [])
+                self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
+                known_models = {m["id"] for m in self.server.book.list()}
+                seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
+                defer_cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
+                record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
+                                        counted=bool(meta.get("counted", True)), paused=True,
+                                        recorded=bool(meta.get("recorded", False)),
+                                        cheat=bool(meta.get("cheat", False)),
+                                        freed=self._freed_seats(meta, len(seats)),
+                                        restored_hashes=entry, defer_cloud=defer_cloud)
+                self._room_info(record, meta)
+            except Exception:
+                self.server.log_lines.append("restore failed")
+                return None
+        self._record_if_over(record)
         return record
 
     # -- /api/games/ID: view, live, report, export ------------------------------------------
@@ -1332,6 +1481,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _get_game(self, tail: list[str], query: str) -> None:
         self._need(len(tail) >= 1 and _ID_RE.fullmatch(tail[0]), "no such call")
         record = self.server.find(tail[0])
+        if record is None:
+            record = self._restore_pending(tail[0], require_token=True)
         if record is None:
             self._fail(404, "no_game", "no such game")
             return
@@ -1497,6 +1648,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         record = self.server.find(tail[0])
         if record is None:
+            record = self._restore_pending(tail[0], require_token=True)
+        if record is None:
             self._fail(404, "no_game", "no such game")
             return
         what = tail[1]
@@ -1547,8 +1700,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         record.runner.pause(True)
         self._json(200, {"status": record.status()})
 
+    def _needs_budget(self, record: GameRecord) -> bool:
+        """A cloud seat with no Budget: restored games carry none, so the host must give a new one."""
+        return record.budget is None and any(
+            s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in record.seats)
+
+    def _rebuild_runner(self, record: GameRecord) -> None:
+        """A new runner on the last saved state, with the record's current Budget. Call with `switch` held."""
+        record.stopped = True
+        record.runner.stop()  # the old one may still sit in a save; loading waits for that save
+        game, _meta = self.server.store.load(record.id)
+        runner_seats = self._resolve_models(record.seats, record.budget)
+        new_runner = Runner(game, runner_seats, self.server.store, record.id,
+                            publish=self._publish_hook(record), sleep=time.sleep)
+        record.game, record.runner = game, new_runner
+        record.hub.catch_up(game.events)
+        new_runner.start()
+        record.stopped = False
+        self._record_if_over(record)
+
     def _host_resume(self, record: GameRecord) -> None:
-        record.runner.pause(False)
+        if not self._needs_budget(record):
+            record.runner.pause(False)
+            self._json(200, {"status": record.status()})
+            return
+        cloud_requests = self._opt_cloud_requests()
+        if cloud_requests is self._BAD_BODY:
+            return
+        if cloud_requests is None:
+            self._fail(400, "bad_request", "a cloud model needs cloud_requests in the body")
+            return
+        with record.switch:
+            record.budget = Budget(cloud_requests)
+            record.cloud_requests = cloud_requests
+            self._rebuild_runner(record)
         self._json(200, {"status": record.status()})
 
     def _host_stop(self, record: GameRecord) -> None:
@@ -1561,23 +1746,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Go on: after a pause at once, after a stop or an error with a new runner on the last saved state.
 
         Two presses at once start one runner, because `switch` lets one of them in at a time. If loading fails
-        the game stays stopped and can be continued later. The game keeps its one Budget."""
+        the game stays stopped and can be continued later. The game keeps its one Budget, unless a new
+        `cloud_requests` in the body gives it a fresh one (a restored cloud game has none)."""
+        cloud_requests = self._opt_cloud_requests()
+        if cloud_requests is self._BAD_BODY:
+            return
         with record.switch:
-            if not record.stopped and record.status()["state"] != "error":
+            if not record.stopped and record.status()["state"] != "error" and not self._needs_budget(record):
                 record.runner.pause(False)
                 self._json(200, {"status": record.status()})
                 return
-            record.stopped = True
-            record.runner.stop()  # the old one may still sit in a save; loading waits for that save
-            game, _meta = self.server.store.load(record.id)
-            runner_seats = self._resolve_models(record.seats, record.budget)
-            new_runner = Runner(game, runner_seats, self.server.store, record.id,
-                                publish=self._publish_hook(record), sleep=time.sleep)
-            record.game, record.runner = game, new_runner
-            record.hub.catch_up(game.events)
-            new_runner.start()
-            record.stopped = False
-            self._record_if_over(record)
+            if self._needs_budget(record) and cloud_requests is None:
+                self._fail(400, "bad_request", "a cloud model needs cloud_requests in the body")
+                return
+            if cloud_requests is not None and self._needs_budget(record):
+                record.budget = Budget(cloud_requests)
+                record.cloud_requests = cloud_requests
+            self._rebuild_runner(record)
             self._json(200, {"status": record.status()})
 
     def _host_fork(self, record: GameRecord) -> None:
@@ -1635,10 +1820,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # The old person's token and streams end first: without people left the seats' secrets become open.
         with record.lock:
             record.seat_tokens = {s: t for s, t in record.seat_tokens.items() if s != seat}
+            record.seat_hashes = {s: h for s, h in record.seat_hashes.items() if s != seat}
         record.hub.close_seat(seat)
         record.runner.replace(seat, resolved)  # the runner's seat ...
         record.seats = new_seats               # ... and record.seats change together, after the save
         record.counted = False
+        self._save_tokens(record)
         self._json(200, {"status": record.status(), "counted": False})
 
     def _host_free(self, record: GameRecord) -> None:
@@ -1651,12 +1838,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with record.lock:  # check and give in one step: two joins at once leave the seat with one person
             if record.seats[seat].get("kind") != "person":
                 problem = (400, "bad_seat", "only a person seat can be freed")
-            elif seat not in record.seat_tokens:
+            elif not record.has_seat_token(seat):
                 problem = (409, "already_free", "this seat is already free")
             else:
                 problem = None
             if problem is None:
                 record.seat_tokens = {s: t for s, t in record.seat_tokens.items() if s != seat}
+                record.seat_hashes = {s: h for s, h in record.seat_hashes.items() if s != seat}
                 record.freed.add(seat)
                 freed_left = sorted(record.freed)
         if problem is not None:
@@ -1667,6 +1855,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.store.set_meta(record.id, free_seats=freed_left)
         except SaveError:
             self.server.log_lines.append("free seat meta failed")  # the seat is free in memory anyway
+        self._save_tokens(record)
         self._json(200, {"ok": True, "seat": seat})
 
     def _cheat(self, record: GameRecord) -> None:
@@ -1722,15 +1911,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         game_id = entry.get("game")
         record = self.server.find(game_id) if isinstance(game_id, str) else None
+        if record is None and isinstance(game_id, str):
+            record = self._restore_pending(game_id)  # the room code is the credential here
         if record is not None:
-            seats, taken, title = record.seats, set(record.seat_tokens), record.title or entry.get("title", "")
+            seats, taken, title = record.seats, record.seat_ids(), record.title or entry.get("title", "")
         else:
             meta = self._meta_of(game_id)
             if meta is None or not isinstance(meta.get("seats"), list):
                 self._fail(404, "not_found", "no such room")  # registered, but the save is gone
                 return
             seats = meta["seats"]
-            taken = set()  # a closed game: every person seat is free again, tokens die with the restart
+            vault_entry = self.server.token_vault.get(game_id) if isinstance(game_id, str) else None
+            taken = {int(k) for k in (vault_entry or {}).get("seats", {}) if str(k).isdigit()}
             title = str(meta.get("title") or entry.get("title", ""))
         free = [{"seat": i, "name": str(s.get("name", ""))} for i, s in enumerate(seats)
                 if isinstance(s, dict) and s.get("kind") == "person" and i not in taken]
@@ -1744,6 +1936,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         game_id = entry.get("game")
         record = self.server.find(game_id) if isinstance(game_id, str) else None
+        if record is None and isinstance(game_id, str):
+            record = self._restore_pending(game_id)
         if record is None:
             self._fail(409, "game_closed", "the game is not open: the host has to open it first")
             return
@@ -1756,13 +1950,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with record.lock:  # check and give in one step: two joins at once leave the seat with one person
             if record.seats[seat].get("kind") != "person":
                 problem = (400, "bad_seat", "only a person seat can be joined")
-            elif seat in record.seat_tokens:
+            elif record.has_seat_token(seat):
                 problem = (409, "seat_taken", "this seat is taken")
             else:
                 problem = None
             if problem is None:
                 token = _new_token()
                 record.seat_tokens = {**record.seat_tokens, seat: token}
+                record.seat_hashes = {**record.seat_hashes, seat: hash_token(token)}
                 record.freed.discard(seat)
                 # shown in "seats"; the name inside the game stays the one from the start, LLMs were told that one
                 record.seats = [{**s, "name": name} if i == seat else s for i, s in enumerate(record.seats)]
@@ -1775,6 +1970,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.store.set_meta(game_id, free_seats=freed_left, seats=seats)
         except SaveError:
             self.server.log_lines.append("join free meta failed")  # the seat is joined in memory anyway
+        self._save_tokens(record)
         self._json(200, {"game": game_id, "seat": seat, "token": token})
 
     # -- odds and world preview --------------------------------------------------------------
@@ -1870,7 +2066,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with hub.lock:  # connect, take the watermark and the buffer in one step
             conn = hub.add()
             conn.seat = caller.seat if caller.role == "seat" else None
-            if caller.role == "seat" and caller.seat not in record.seat_tokens:
+            if caller.role == "seat" and not record.has_seat_token(caller.seat):
                 conn.dead = True  # replaced between the token check and here
             watermark = hub.last_event_no
             backlog = list(hub.buffer)
@@ -2174,7 +2370,22 @@ class GameServer(http.server.ThreadingHTTPServer):
         self.rooms_lock = threading.Lock()
         self.rooms: dict[str, dict] = {}  # code -> {"game": id, "title": str}
         self._room_fails: deque[float] = deque()  # times of wrong room codes, for the limit
+        # Token hashes only (0600, its own file, never a save): a restart restores
+        # games lazily, at the first request with a valid token, from these hashes.
+        self.token_vault = TokenVault(os.path.join(self.data_dir, "game-tokens.json"))
+        self._prune_token_vault()
         self._load_rooms()
+
+    def _prune_token_vault(self) -> None:
+        """Drop token hashes whose save is gone; a damaged store leaves the vault alone."""
+        try:
+            ids = {entry.get("id") for entry in self.store.list() if isinstance(entry, dict)}
+        except Exception:
+            return
+        try:
+            self.token_vault.prune({i for i in ids if isinstance(i, str)})
+        except Exception:
+            pass
 
     def _load_rooms(self) -> None:
         """Every save with a room code is in the registry; a damaged store simply has no rooms."""
