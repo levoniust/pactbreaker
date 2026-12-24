@@ -201,6 +201,10 @@ def check_terms(state, terms, a: int, b: int) -> dict:
         raise RuleError("invalid_terms", "secret must be a bool")
     if secret and settings is not None and not getattr(settings, "secret_pacts", True):
         raise RuleError("secret_pacts_disabled", "secret pacts are disabled in this game")
+    known = {"kind", "secret", "rounds", "stakes", "sweeteners", *_ALL_KIND_FIELDS}
+    extra = set(terms) - known
+    if extra:  # say so instead of ignoring a mistyped field
+        raise RuleError("unknown_field", f"a pact has no field {sorted(map(str, extra))[0][:40]!r}")
     # Fields belonging to other kinds are not allowed to carry a value.
     for field in _ALL_KIND_FIELDS:
         if field in _KIND_FIELDS[kind]:

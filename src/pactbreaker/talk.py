@@ -81,6 +81,9 @@ def _normalise_sources(sources: Any) -> list[dict[str, int]]:
     for entry in sources:
         if not isinstance(entry, dict) or "territory" not in entry or "armies" not in entry:
             raise RuleError("invalid_sources", "each source needs territory and armies")
+        extra = set(entry) - {"territory", "armies"}
+        if extra:
+            raise RuleError("unknown_field", f"a source has no field {sorted(map(str, extra))[0][:40]!r}")
         territory, armies = entry["territory"], entry["armies"]
         if not _is_int(territory) or not _is_int(armies) or armies < 0:
             raise RuleError("invalid_sources", "source territory and armies must be whole numbers")

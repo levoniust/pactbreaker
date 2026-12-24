@@ -413,6 +413,9 @@ class Game:
         for entry in placements:
             if not isinstance(entry, dict) or not _is_int(entry.get("territory")) or not _is_int(entry.get("armies")):
                 raise RuleError("bad_placements", "each placement needs int territory and armies")
+            extra = set(entry) - {"territory", "armies"}
+            if extra:
+                raise RuleError("unknown_field", f"a placement has no field {sorted(map(str, extra))[0][:40]!r}")
             territory, armies = entry["territory"], entry["armies"]
             if not 0 <= territory < len(state.armies):
                 raise RuleError("bad_territory", f"unknown territory {territory!r}")
@@ -586,6 +589,8 @@ class Game:
             raise RuleError("bad_move", "move needs int from, to and armies")
         if not (0 <= src < len(state.armies)) or not (0 <= dst < len(state.armies)):
             raise RuleError("bad_territory", "unknown territory in move")
+        if src == dst:
+            raise RuleError("bad_move", "a move needs two different territories")
         if state.owner[src] != seat or state.owner[dst] != seat:
             raise RuleError("not_owned", "both move endpoints must be owned by you")
         if armies < 1 or armies > state.free_armies(src):
