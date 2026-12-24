@@ -201,20 +201,43 @@ def _opener() -> urllib.request.OpenerDirector:
 
 
 _SERVER_LOCK = threading.Lock()
-_SERVER_LIMITS: dict[tuple[str, str, int], dict[str, Any]] = {}
+_SERVER_LIMITS: dict[tuple[str, str, int], "_Slots"] = {}
 
 
-def _server_limit(key: tuple[str, str, int], slots: int) -> threading.Semaphore:
+class _Slots:
+    """How many requests run at once on one server. Can get smaller while requests run: they count against the
+    new number too, and the next one waits until there is room."""
+
+    def __init__(self, slots: int) -> None:
+        self.slots = slots
+        self._running = 0
+        self._changed = threading.Condition()
+
+    def shrink(self, slots: int) -> None:
+        with self._changed:
+            self.slots = min(self.slots, slots)
+
+    def acquire(self) -> None:
+        with self._changed:
+            while self._running >= self.slots:
+                self._changed.wait()
+            self._running += 1
+
+    def release(self) -> None:
+        with self._changed:
+            self._running -= 1
+            self._changed.notify()
+
+
+def _server_limit(key: tuple[str, str, int], slots: int) -> _Slots:
     """The shared request limit of one server; the smallest slots given for it wins."""
     with _SERVER_LOCK:
         limit = _SERVER_LIMITS.get(key)
         if limit is None:
-            limit = {"sem": threading.Semaphore(slots), "slots": slots}
-            _SERVER_LIMITS[key] = limit
-        elif slots < limit["slots"]:
-            limit["slots"] = slots
-            limit["sem"] = threading.Semaphore(slots)  # new requests queue on the smaller limit
-        return limit["sem"]
+            limit = _SERVER_LIMITS[key] = _Slots(slots)
+        else:
+            limit.shrink(slots)
+        return limit
 
 
 class ChatModel:
@@ -476,6 +499,8 @@ class ChatModel:
             while b"\n" in buffer and not done:
                 line, buffer = buffer.split(b"\n", 1)
                 handle(line)
+                if len(text) + len(thinking) > _MAX_JSON_BYTES:  # the letters, not the packaging around each word
+                    raise Offline("server stream is too large")
         if buffer.strip() and not done:
             handle(buffer)
         if not done and not finish:

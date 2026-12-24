@@ -207,6 +207,25 @@ class _Caller:
     seat: int = -1
 
 
+def _rename_players(game: Game, given: dict[int, str]) -> None:
+    """A save from elsewhere carries the old names in its state and its first event too. Only the loaded copy
+    changes; the saved events stay as they are, their chain of hashes would break."""
+    for number, name in given.items():
+        game.state.players[number].name = name
+        for event in game.events:
+            names = event["data"].get("names") if event.get("type") == "game_started" else None
+            if isinstance(names, list) and number < len(names):
+                names[number] = name
+
+
+def _keep_shown_names(record: "GameRecord", game: Game) -> None:
+    """`game` was loaded again from the store, which keeps the names of the save it came from:
+    it gets the names that this game shows."""
+    _rename_players(game, {number: shown.name for number, (shown, saved)
+                                in enumerate(zip(record.game.state.players, game.state.players))
+                                if shown.name != saved.name})
+
+
 @dataclass
 class GameRecord:
     """One running game and everything the server keeps about it."""
@@ -1292,17 +1311,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 given[number] = seat["name"]
         return given
 
-    @staticmethod
-    def _rename_players(game: Game, given: dict[int, str]) -> None:
-        """A save from elsewhere carries the old names in its state and its first event too. Only the loaded copy
-        changes; the saved events stay as they are, their chain of hashes would break."""
-        for number, name in given.items():
-            game.state.players[number].name = name
-            for event in game.events:
-                names = event["data"].get("names") if event.get("type") == "game_started" else None
-                if isinstance(names, list) and number < len(names):
-                    names[number] = name
-
     def _open_saved(self, game_id: str) -> None:
         """POST /api/games/ID/open (admin): load a saved game, paused, with new tokens.
 
@@ -1343,7 +1351,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
             known_models = {m["id"] for m in self.server.book.list()}
             seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
-            self._rename_players(game, self._hide_who_plays(seats))  # also in a save from before names were hidden
+            _rename_players(game, self._hide_who_plays(seats))  # also in a save from before names were hidden
             # seats given away before a restart stay free: they are not tokened again here
             record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
                                     counted=bool(meta.get("counted", True)), paused=True,
@@ -1601,7 +1609,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._need(len(seats) == len(game.state.players), "the save's seats do not fit the game")
                 known_models = {m["id"] for m in self.server.book.list()}
                 seats = [self._seat_spec(raw, known_models, i) for i, raw in enumerate(seats)]
-                self._rename_players(game, self._hide_who_plays(seats))
+                _rename_players(game, self._hide_who_plays(seats))
                 defer_cloud = any(s.get("kind") == "llm" and self._is_cloud(s.get("model_id")) for s in seats)
                 watch_entry = self.server.watch_vault.get(game_id) if getattr(self.server, "watch_vault", None) else None
                 record = self._register(game_id, game, seats, bool(meta.get("open_minds", False)),
@@ -1916,6 +1924,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         record.stopped = True
         record.runner.stop()  # the old one may still sit in a save; loading waits for that save
         game, _meta = self.server.store.load(record.id)
+        _keep_shown_names(record, game)
         runner_seats = self._resolve_models(record.seats, record.budget)
         new_runner = Runner(game, runner_seats, self.server.store, record.id,
                             publish=self._publish_hook(record), sleep=time.sleep)
@@ -2003,6 +2012,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         runner_seats = self._resolve_models(seats, budget)
         new_id = self.server.store.fork(record.id, event_no)
         game, meta = self.server.store.load(new_id)
+        _keep_shown_names(record, game)
         new_record = self._register(new_id, game, seats, bool(meta.get("open_minds", False)), counted=False,
                                     paused=True, cloud_requests=cloud_requests,
                                     runner_seats=runner_seats, budget=budget,

@@ -292,8 +292,8 @@ def test_fog_unknown_lands_show_question_mark_and_no_chance(gweb):
 
 def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
     found = False
-    for _attempt in range(5):
-        game = gweb.new_game(["person", "bot"], settings=quick_settings())
+    for _attempt in range(12):
+        game = gweb.new_game(["person", "greedy"], settings=quick_settings())
         page = open_game(gweb, game)
         # play the first turn without attacking, then wait for the next own turn
         start = time.monotonic()
@@ -332,7 +332,7 @@ def test_while_you_waited_shows_at_most_three_concerning_lines(gweb):
             page.close()
             break
         page.close()
-    assert found, "bot never took a land or broke a pact during five attempts"
+    assert found, "bot never took a land or broke a pact during twelve attempts"
     assert_clean(gweb)
 
 

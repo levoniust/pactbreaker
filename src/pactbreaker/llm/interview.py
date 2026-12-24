@@ -142,7 +142,7 @@ def _land_names(view: Any) -> str:
     lands = world.get("territories") if isinstance(world, dict) else None
     if not isinstance(lands, list):
         return ""
-    pairs = [f"{t['id']} = {t['name']}" for t in lands
+    pairs = [f"{t['id']} = {_one_line(re.sub('[:=,;]', ' ', t['name']))}" for t in lands  # a drawn map may name its lands anything
              if isinstance(t, dict) and _is_int(t.get("id")) and isinstance(t.get("name"), str) and t["name"]]
     text = ", ".join(pairs)
     return text if len(text) <= 1500 else ""

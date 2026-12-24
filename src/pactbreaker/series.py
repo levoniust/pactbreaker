@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -402,11 +403,25 @@ class Series:
         if self.scoreboard is not None and record.get("ranking"):
             try:
                 # known by folder and game: a result line lost by hand is played again, but not rated twice
-                place = hashlib.sha256(str(self.folder.resolve()).encode()).hexdigest()[:16]
+                place = self._series_id()
                 self.scoreboard.record({**_scoreboard_entry(record, spec), "id": f"{place}:{spec['id']}"})
             except Exception as exc:
                 self._note_failure(spec["id"], f"scoreboard: {exc}")
         return "done"
+
+    def _series_id(self) -> str:
+        """Who this series is, kept in its folder: a copied or moved folder stays the same series."""
+        path = self.folder / "series-id"
+        try:
+            known = path.read_text(encoding="utf-8").strip()
+        except (FileNotFoundError, UnicodeDecodeError):
+            known = ""
+        if re.fullmatch(r"[0-9a-f]{16}", known):
+            return known
+        # from the path, as older versions did it: what they have rated stays known
+        fresh = hashlib.sha256(str(self.folder.resolve()).encode()).hexdigest()[:16]
+        path.write_text(fresh + "\n", encoding="utf-8")
+        return fresh
 
     def _wait_over(self, runner: Any, stop) -> str:
         while True:
