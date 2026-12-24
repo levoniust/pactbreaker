@@ -48,8 +48,8 @@ export function openBattle(host, { attacker, defender, onSkip = null }) {
   const trays = ["attack", "defend"].map((name) => el("div", {
     class: `b-dice b-dice--${name}`, dataset: { seat: String((name === "attack" ? attacker : defender).seat ?? "") },
   }));
-  const line = el("p", { class: "b-line", role: "status" }, "");
-  const skipButton = onSkip ? el("button", { type: "button", class: "btn small b-skip", onclick: () => skip() }, "Skip") : null;
+  const line = el("p", { class: "b-line b-line--running", role: "status" }, "The dice roll by themselves. Nothing to press.");
+  const skipButton = onSkip ? el("button", { type: "button", class: "btn small b-skip", onclick: () => skip() }, "Skip the dice") : null;
   const box = el("div", { class: "b-fight", role: "group", "aria-label": `${attacker.land} attacks ${defender.land}` },
     el("div", { class: "b-row" }, sides[0].node, trays[0], el("span", { class: "b-against", "aria-hidden": "true" }, "against"), trays[1], sides[1].node),
     el("div", { class: "b-foot" }, line, skipButton));
@@ -113,6 +113,7 @@ export function openBattle(host, { attacker, defender, onSkip = null }) {
   async function finish(text, won, ms) {
     if (closed) return;
     line.textContent = text;
+    line.classList.remove("b-line--running");
     box.classList.add(won ? "is-taken" : "is-held");
     skipButton?.remove();
     await pause(ms);

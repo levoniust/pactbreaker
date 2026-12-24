@@ -93,7 +93,7 @@ def test_replay_shows_result_map_timeline_and_panels(web):
     assert web.page.get_by_role("button", name="Previous event").count() == 1
     assert web.page.get_by_role("button", name="Next event").count() == 1
     for label in ("Slow", "Normal", "Fast"):
-        assert web.page.get_by_role("button", name=label).count() == 1
+        assert web.page.get_by_role("button", name=label, exact=True).count() == 1  # a land may be called Faston
     assert web.page.locator("select").count() == 0
     assert web.page.locator(".a-chart").count() == 1
     assert web.page.locator(".a-big-play").is_visible()

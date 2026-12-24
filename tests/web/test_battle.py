@@ -13,7 +13,7 @@ WATCH = """() => {
     if (fight) window.seen.push({
       dice: fight.querySelectorAll('.b-die').length,
       owner: document.querySelector(`.pb-land[data-id="${window.target}"]`)?.getAttribute('aria-label'),
-      line: fight.querySelector('.b-line').textContent,
+      line: fight.querySelector('.b-line:not(.b-line--running)')?.textContent ?? '', // the result, not the hint
       counts: [...fight.querySelectorAll('.b-count')].map((node) => node.textContent),
     });
     window.watching = requestAnimationFrame(look);
@@ -298,4 +298,27 @@ def test_the_chat_fills_its_column_on_a_large_screen(gweb):
     offer = page.locator(".c-offer-panel")
     if offer.count() and offer.first.is_visible():  # nothing is put up, so no deposit can be lost
         assert "goes to the other side" not in offer.first.inner_text()
+    assert_clean(gweb)
+
+
+def test_a_newcomer_on_a_phone_sees_the_chance_first_and_knows_the_dice_roll_alone(gweb):
+    page, game, source, target = ready_to_attack(gweb, {"width": 390, "height": 844})
+    odds = page.locator(".g-odds")
+    odds.filter(has_text="Chance to take it").wait_for(timeout=5000)
+    button = page.get_by_role("button", name="Attack", exact=True)
+    assert odds.bounding_box()["y"] < button.bounding_box()["y"]
+    button.click()
+    page.get_by_text("The dice roll by themselves.").wait_for(timeout=3000)
+    page.get_by_role("button", name="Skip the dice").click(timeout=4000)
+    page.locator(".b-fight").wait_for(state="detached", timeout=8000)
+    assert_clean(gweb)
+
+
+def test_the_hint_to_write_something_goes_away_while_writing(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    page.get_by_role("button", name="Send message").click()
+    hint = page.locator(".c-form-error")
+    assert hint.first.is_visible() and "Write something first" in hint.first.inner_text()
+    page.keyboard.type("Hello")  # the field is ready to write in
+    assert page.locator("#c-msg-text").input_value() == "Hello" and not hint.first.is_visible()
     assert_clean(gweb)

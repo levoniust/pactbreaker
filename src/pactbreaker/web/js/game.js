@@ -994,6 +994,9 @@ export function show(container, params) {
       el("div", { class: "g-turn-actions" }, ...actions));
     panel.append(top);
     if (details) panel.append(details);
+    // on a phone the chance has to be seen before the button, and nothing below may be missed
+    const odds = details?.querySelector(".g-odds");
+    if (odds?.textContent && matchMedia("(max-width: 640px)").matches) top.querySelector(".g-turn-left").append(odds);
   }
 
   function nextSeatAfter(seat) {

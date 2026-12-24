@@ -1012,7 +1012,7 @@ export function createChat(container, options) {
     const offerBtn = el("button", { type: "button", class: "c-offer-btn" }, "Offer a pact");
     async function submit() {
       const value = text.value.trim();
-      if (!value) { errorBox.hidden = false; errorBox.textContent = "Write something first."; toast("Write something first.", "error"); return; }
+      if (!value) { text.focus(); errorBox.hidden = false; errorBox.textContent = "Write something first."; return; }
       const to = recipient.value === "all" ? "all" : seatInt(recipient.value);
       if (to === null && recipient.value !== "all") { errorBox.hidden = false; errorBox.textContent = "Choose who to send this to."; return; }
       if (await send({ type: "message", to, text: value })) {
@@ -1026,7 +1026,7 @@ export function createChat(container, options) {
     text.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); submit(); }
     });
-    text.addEventListener("input", () => autoGrow(text));
+    text.addEventListener("input", () => { autoGrow(text); errorBox.hidden = true; });
     const form = el("form", { class: "c-form c-message-form c-composer-row", onsubmit: (e) => { e.preventDefault(); submit(); } },
       text, errorBox, recipient, submitBtn, offerBtn);
     autoGrow(text);

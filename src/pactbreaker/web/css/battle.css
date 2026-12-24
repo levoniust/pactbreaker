@@ -112,6 +112,7 @@
   min-height: 36px;
 }
 
+.b-line--running { color: var(--dim); font-weight: 400 !important; }
 .b-line { margin: 0; font-weight: 700; text-align: center; }
 .is-taken .b-line { color: var(--good); }
 
