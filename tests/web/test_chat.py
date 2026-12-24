@@ -286,6 +286,19 @@ def test_summary_only_important_things(site):
     assert not site.errors, site.errors
 
 
+def test_several_lands_taken_in_a_row_are_one_sentence(site):
+    page = site.new_page()
+    take = lambda number, land, loser: event(number, "conquered", {"from": 1, "to": land, "armies": 1, "previous_owner": loser, "attacker": 1}, seat=1)
+    feed(page, [
+        event(1, "turn_started", {"armies_due": 5}, seat=1),
+        take(2, 2, 0), take(3, 0, 0), take(4, 3, 2),
+        event(5, "turn_ended", {"idle": False}, seat=1),
+    ])
+    text = page.locator(".c-summary").text_content()
+    assert text.count("Bea took ") == 2 and " and " in text.split(" from Ada.")[0] and text.count("from Ada") == 1, text
+    assert not site.errors, site.errors
+
+
 def test_turn_summary_and_pacts_tab(site):
     page = site.new_page()
     feed(page, [

@@ -1010,7 +1010,8 @@ export function createMap(container, worldInput, themeInput) {
       entry.inner.setAttribute("stroke-width", "1");
       entry.inner.setAttribute("fill", "none");
       const pending = pendingPreview.get(territory.id) || 0;
-      entry.armyText.textContent = owner === null ? (armies ? String(armies) : "") : seatMark(board, owner) + " " + (known ? armies : "?");
+      if (owner === null) entry.armyText.textContent = armies ? String(armies) : "";
+      else entry.armyText.replaceChildren(svgEl("tspan", { class: "pb-land-mark" }, seatMark(board, owner) + " "), document.createTextNode(known ? String(armies) : "?"));
       if (known && owner !== null && pending > 0) entry.armyText.append(svgEl("tspan", { class: "pb-land-plus", dy: "-0.45em" }, "+" + pending)); // small and raised: the land next door keeps its room
       entry.armyText.setAttribute("fill", owner === null ? theme.css["--text"] || "#e8f6ff" : colour);
       entry.ownerText.textContent = seatName(owner);

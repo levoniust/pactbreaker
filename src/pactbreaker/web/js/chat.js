@@ -1293,7 +1293,24 @@ export function createChat(container, options) {
     let line = "";
     try { line = describe(e, currentBoard ?? { world: game.world, seats: seatSources() }, seatNames()); } catch { line = ""; }
     if (typeof line === "string" && line.trim()) {
-      pendingTurn.lines.push(line.trim());
+      line = line.trim();
+      const land = e.type === "conquered" ? landName(e.data?.to) : "";
+      if (land && line.includes(land)) { // several lands taken from the same player in a row: one sentence
+        const pair = `${e.seat}|${e.data.previous_owner ?? "empty"}`;
+        const run = pendingTurn.run;
+        if (run?.pair === pair) {
+          if (!run.lands.includes(land)) run.lands.push(land);
+          const names = [...run.lands];
+          const last = names.pop();
+          pendingTurn.lines[pendingTurn.lines.length - 1] = run.before + (names.length ? `${names.join(", ")} and ${last}` : last) + run.after;
+          return;
+        }
+        const at = line.indexOf(land, line.indexOf(" took ") + 1);
+        pendingTurn.run = { pair, lands: [land], before: line.slice(0, at), after: line.slice(at + land.length) };
+      } else {
+        pendingTurn.run = null;
+      }
+      pendingTurn.lines.push(line);
       if (!pendingTurn.started) { pendingTurn.turn_no = e.turn_no ?? pendingTurn.turn_no; pendingTurn.round = e.round ?? pendingTurn.round; pendingTurn.seat = seatInt(e.seat); }
     }
   }

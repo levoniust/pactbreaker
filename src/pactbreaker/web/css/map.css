@@ -485,6 +485,10 @@
 .pb-map-svg .pb-region-label.is-asked,
 .pb-map-svg.pb-has-badges .pb-region-label.is-asked { opacity: 1; fill: var(--accent); }
 
+.pb-land-mark {
+  font-size: 0.72em; /* the number is what counts; in small lands every bit of room helps */
+}
+
 .pb-land-plus {
   font-size: 0.6em;
   fill: var(--text);
