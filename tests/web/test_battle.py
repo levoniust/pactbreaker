@@ -347,3 +347,33 @@ def test_a_click_on_the_dice_skips_them_but_not_a_double_click_on_attack(gweb):
     }""")
     assert seen == [False, True]
     assert_clean(gweb)
+
+
+def test_the_end_shows_how_the_lands_went(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "greedy", "greedy"], settings={**quick_settings(), "win_mode": "round_limit", "round_limit": 2}))
+    for _ in range(4):
+        if page.locator(".g-verdict").count() or not to_attack(page):
+            break
+        page.get_by_role("button", name="End turn").click()
+        page.wait_for_timeout(600)
+    page.locator(".g-verdict").wait_for(timeout=15000)
+    assert page.locator(".g-curve-line").count() == 3 and page.locator(".g-curve-mark").count() == 3
+    told = page.locator(".g-curve").get_attribute("aria-label")
+    lands = [int(n) for n in re.findall(r"to (\d+)", told)]
+    cards = [int(re.search(r"(\d+) lands?", text).group(1)) for text in page.locator(".g-player").all_inner_texts()]
+    assert lands == cards, (told, cards)  # the lines end where the board ends
+    assert_clean(gweb)
+
+
+def test_the_curve_counts_every_turn(gweb):
+    page = gweb.new_page((800, 600))
+    seen = page.evaluate("""async () => {
+      const { landsOverTime, landsCurve } = await import('/js/curve.js');
+      const e = (type, seat, data = {}, round = 1) => ({ type, seat, round, data });
+      const events = [e('game_started', null, { owner: [0, 0, 1, null] }, 0), e('turn_started', 0), e('conquered', 0, { to: 2 }),
+        e('turn_ended', 0), e('turn_started', 1, {}, 2), e('black_death', 1, { emptied: [0] }, 2), e('turn_ended', 1, {}, 2)];
+      const got = landsOverTime(events, [0, 1]);
+      return [got.turns, [...got.counts.values()], got.rounds, got.most,
+        landsCurve(events.slice(0, 3), [0, 1], () => ({ name: 'A', mark: 'x' })) === null, landsOverTime(undefined, [0]).turns];
+    }""")
+    assert seen == [2, [[2, 3, 2], [1, 0, 0]], [[0, 1], [1, 2]], 3, True, 0]

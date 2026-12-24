@@ -7,6 +7,8 @@ import { createMap, MARKS } from "./map.js";
 import { THEMES, applyTheme, current as currentTheme } from "./themes.js";
 import { placeAdvice, attackAdvice, percentOf } from "./advice.js";
 import { mountInterviews } from "./interview.js";
+import { landsCurve } from "./curve.js";
+import { highlights } from "./highlights.js";
 import { closedBorders } from "./mountains.js";
 
 const TELL_AT_MOST = 600; // events; after a longer absence the page shows the board as it is now
@@ -1444,14 +1446,26 @@ export function show(container, params) {
     );
     const mine = myGameInNumbers();
     if (mine) panel.append(el("p", { class: "g-my-game" }, mine));
+    const story = el("div", { class: "g-end" });
+    panel.append(story);
     if (ranking.length) {
-      panel.append(el("ol", { class: "g-ranking" },
-        ...ranking.map((seat) => el("li", { class: `g-seat-${seat}` }, `${seatInfo(seat).mark} ${seatInfo(seat).name}`,
+      story.append(el("ol", { class: "g-ranking" },
+        ...ranking.map((seat) => el("li", {}, el("span", { class: `g-seat-${seat}` }, seatInfo(seat).mark), ` ${seatInfo(seat).name}`,
           (() => {
             const entry = (view?.seats || []).find((item) => item?.seat === seat);
             const who = entry?.kind === "llm" ? entry.model : entry?.kind === "bot" && entry.bot ? `bot ${entry.bot}` : null;
             return who ? el("span", { class: "g-by" }, ` (${who})`) : null; // the server tells it only at the end
           })()))));
+    }
+    const seats = (view?.seats || []).map((entry) => entry.seat).filter(isInt).sort((a, b) => a - b);
+    const names = [];
+    for (const seat of seats) names[seat] = seatInfo(seat).name;
+    const curve = landsCurve(view?.events, seats, seatInfo);
+    if (curve) story.append(curve);
+    const moments = highlights(view?.events, names, view?.world).slice(0, 3);
+    if (moments.length) {
+      story.append(el("ul", { class: "g-moments", "aria-label": "What to remember" },
+        ...moments.map((moment) => el("li", {}, el("strong", {}, `${moment.title}:`), ` ${moment.text}`))));
     }
     try { interviewHandle?.destroy(); } catch { /* already gone */ }
     const interviewHolder = el("div", { class: "g-interviews" });

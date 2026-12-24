@@ -194,15 +194,6 @@
 
 .g-player-facts,
 .g-player-facts span,
-.g-ranking .g-seat-0,
-.g-ranking .g-seat-1,
-.g-ranking .g-seat-2,
-.g-ranking .g-seat-3,
-.g-ranking .g-seat-4,
-.g-ranking .g-seat-5 {
-  color: var(--text);
-}
-
 .g-player-id {
   font-weight: 700;
 }
@@ -868,4 +859,85 @@
   min-height: 34px;
   padding: 4px 8px;
   font-size: 0.85rem;
+}
+
+/* -- the end of a game: the order, how the lands went to and fro, and what to remember ---------- */
+.g-end {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 4px 20px;
+  align-items: start;
+}
+
+.g-curve-box {
+  margin: 0;
+  max-width: 640px;
+}
+
+.g-curve-box figcaption {
+  color: var(--dim);
+  font-size: 0.85rem;
+}
+
+.g-curve {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.g-curve-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+
+.g-curve-word {
+  fill: var(--dim);
+  font-size: 14px;
+}
+
+.g-curve-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 4px currentColor);
+  stroke-dasharray: 1;
+  animation: g-curve-draw 1.8s ease-out both;
+}
+
+.g-curve-mark {
+  fill: currentColor;
+  font-size: 14px;
+}
+
+@keyframes g-curve-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+.g-moments {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.g-moments li {
+  margin-bottom: 4px;
+}
+
+@media (max-width: 640px) {
+  .g-end {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .g-curve-word {
+    font-size: 17px; /* the picture is drawn smaller here */
+  }
+
+  .g-curve-mark {
+    font-size: 20px;
+  }
 }
