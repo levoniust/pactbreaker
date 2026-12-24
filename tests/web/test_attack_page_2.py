@@ -492,11 +492,21 @@ def test_attack_same_land_twice_and_cancel(web):
     assert_clean(web)
 
 
+def _game_with_attack(web, enough):
+    """A game at its attack stage in which a land passes `enough`. The map is random, so up to six games are tried."""
+    for _ in range(6):
+        game = web.new_game(["person", "bot"], settings=quick_settings())
+        page = open_game(web, game)
+        view, terrs, neighbours, free, sources, targets = _attack_pair(web, page, game)
+        src = next((s for s in sources if enough(s, terrs, free, targets)), None)
+        if src is not None:
+            return game, page, view, terrs, neighbours, free, sources, targets, src
+    raise AssertionError("six random games had no such land")
+
+
 def test_attack_stop_number_and_odds_belong_to_pair(web):
-    game = web.new_game(["person", "bot"], settings=quick_settings())
-    page = open_game(web, game)
-    view, terrs, neighbours, free, sources, targets = _attack_pair(web, page, game)
-    src = next(s for s in sources if free(s) >= 2 and terrs[s]["armies"] >= 3)
+    game, page, view, terrs, neighbours, free, sources, targets, src = _game_with_attack(
+        web, lambda s, terrs, free, targets: free(s) >= 2 and terrs[s]["armies"] >= 3)
     _land(page, src).click(); page.wait_for_timeout(200)
     tgt = targets[src][0]
     _land(page, tgt).click()
@@ -549,10 +559,8 @@ def test_attack_suggest_keeps_a_valid_pair_and_odds(web):
 
 
 def test_attack_reclicking_target_keeps_stop_number(web):
-    game = web.new_game(["person", "bot"], settings=quick_settings())
-    page = open_game(web, game)
-    view, terrs, neighbours, free, sources, targets = _attack_pair(web, page, game)
-    src = next(s for s in sources if free(s) >= 3)
+    game, page, view, terrs, neighbours, free, sources, targets, src = _game_with_attack(
+        web, lambda s, terrs, free, targets: free(s) >= 3)
     tgt = targets[src][0]
     _land(page, src).click(); page.wait_for_timeout(200)
     _land(page, tgt).click(); page.wait_for_timeout(300)

@@ -941,6 +941,7 @@ class Store:
             raise SaveError("bad_state", f"cannot rebuild fork source: {exc}") from exc
         new_meta = dict(meta)
         new_meta["counted"] = False
+        new_meta.pop("interviews", None)  # the copy has its own end, and its own interviews after it
         new_meta.pop("cheat", None)  # the copy starts with minds closed, also when it is opened again later
         round_ = src_state.get("round", 1)
         turn_no = src_state.get("turn_no", 0)
@@ -984,6 +985,11 @@ class Store:
                     (game_id_new, 1, _dumps(thought, "thought")),
                 )
         return game_id_new
+
+    @_locked
+    def meta(self, game_id: str) -> dict[str, Any]:
+        """The metadata of one save, without reading its events."""
+        return _loads(self._games_row(game_id)[1], "meta")
 
     @_locked
     def list(self) -> list[dict[str, Any]]:

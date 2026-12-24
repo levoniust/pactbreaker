@@ -51,7 +51,7 @@
 .a-speed .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .a-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px; }
 .a-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
-.a-tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; clip-path: none; color: var(--dim); padding: 6px 10px; min-height: 36px; }
+.a-tab { flex: 0 1 auto; min-width: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; clip-path: none; color: var(--dim); padding: 6px 8px; min-height: 36px; font-size: 0.95rem; }
 .a-tab:hover { color: var(--text); box-shadow: none; }
 .a-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); box-shadow: none; }
 .a-tabpanel { flex: 1; min-height: 0; overflow-y: auto; padding-top: 8px; }

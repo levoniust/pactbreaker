@@ -48,7 +48,8 @@ from .elo import Scoreboard, setup_key
 from .engine import Game
 from .estimate import duration
 from .habits import HabitBook, describe as describe_habits, habits as count_habits
-from .llm.connect import Budget, ConnectError, NeedsKey, NoModelList, find_models
+from .llm import interview as _interview
+from .llm.connect import Budget, ConnectError, NeedsKey, NoModelList, UsedUp, find_models
 from .maps import MapBook, check_map, world_from_map
 from .model import Phase, RuleError, Settings
 from .models import ModelBook
@@ -233,9 +234,17 @@ class GameRecord:
     room: str | None = None  # the room code of this game, if it has one
     title: str = ""  # the world's name, shown with the room
     freed: set[int] = field(default_factory=set)  # seats given away by the host; saved, so they survive a restart
+    interview_stop: threading.Event = field(default_factory=threading.Event)  # set when the server stops
+    interview_lock: threading.RLock = field(default_factory=threading.RLock)  # one interview run per game
+    interview_checked: bool = False  # _maybe_interviews has decided for this record
+    interview_busy: bool = False  # the interview thread is at work
+    ended_before: bool = field(init=False, default=False)  # it was over already when it was opened here
     # Order of the locks: switch, then the runner's lock, then lock / hub.lock / the store's lock. The runner publishes
     # while holding its own lock and publishing takes the last three, so nobody may hold those and wait for the runner.
     switch: threading.Lock = field(default_factory=threading.Lock)  # stop, continue and replace: one after another
+
+    def __post_init__(self) -> None:
+        self.ended_before = self.game.state.phase == Phase.OVER
 
     def has_person(self) -> bool:
         """True when at least one seat is a person."""
@@ -1623,6 +1632,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return
             thoughts = list(record.runner.thoughts)  # a copy: the runner goes on while it is sent
             self._json(200, {"thoughts": thoughts[after or 0:]})  # by place: several may belong to one event
+        elif len(tail) == 2 and what == "interviews":
+            caller = self._caller_of(record)
+            if caller.role == "none":
+                self._fail(403, "no_access", "a seat, host or watch token is needed")
+                return
+            if not record.over():
+                self._fail(409, "not_over", "the game is not over yet")
+                return
+            saved = self._interviews_meta(record)
+            items = []
+            if saved is not None:
+                for item in saved.get("items", []):
+                    if isinstance(item, dict) and isinstance(item.get("seat"), int) \
+                            and not isinstance(item.get("seat"), bool):
+                        items.append({"seat": item["seat"],
+                                      "text": item.get("text") if isinstance(item.get("text"), str) else "",
+                                      "reason": item.get("reason") if isinstance(item.get("reason"), str) else None})
+            items.sort(key=lambda item: item["seat"])
+            finished = saved is not None and saved.get("state") == "done"
+            # "running" only while somebody is asking or about to: a page waits for as long as it reads that
+            coming = record.interview_busy or not (record.interview_checked or record.ended_before)
+            state = "running" if coming and not finished else "done"
+            self._json(200, {"state": state, "items": items})
         elif len(tail) == 2 and what in ("report", "export"):
             caller = self._caller_of(record)
             if what == "report":
@@ -2387,25 +2419,144 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _record_if_over(self, record: GameRecord) -> None:
         """A counted game that is over goes on the scoreboard exactly once, also across a restart.
 
-        The check and the mark happen under the record lock; a failure is logged, never silent."""
+        The check and the mark happen under the record lock; a failure is logged, never silent.
+        Interviews start here too, after the game is over and saved; they never touch the scoreboard."""
         try:
             with record.lock:
-                if record.recorded or not record.counted:
-                    return
-                if record.game.state.phase != Phase.OVER:
-                    return
-                ranking = self._ranking(record)
-                if not ranking:
-                    return
-                # habits first: both books take the game at most once (the book keeps game ids,
-                # the scoreboard the recorded flag), so a retry after a fault cannot double-count
-                self._record_habits(record)
-                self.server.scoreboard.record({"ranking": ranking, "counted": True,
-                                               "reason": f"game {record.id}"})
-                record.recorded = True
-                self.server.store.set_meta(record.id, recorded=True)
+                if not record.recorded and record.counted and record.game.state.phase == Phase.OVER:
+                    ranking = self._ranking(record)
+                    if ranking:
+                        # habits first: both books take the game at most once (the book keeps game ids,
+                        # the scoreboard the recorded flag), so a retry after a fault cannot double-count
+                        self._record_habits(record)
+                        self.server.scoreboard.record({"ranking": ranking, "counted": True,
+                                                       "reason": f"game {record.id}"})
+                        record.recorded = True
+                        self.server.store.set_meta(record.id, recorded=True)
         except Exception as exc:
             self.server.log_lines.append(f"scoreboard record failed: {type(exc).__name__}")
+        self._maybe_interviews(record)
+
+    def _interviews_meta(self, record: GameRecord) -> dict | None:
+        """The saved interviews of one game, or None when there are none yet."""
+        try:
+            value = self.server.store.meta(record.id).get("interviews")
+        except Exception:
+            return None
+        return value if isinstance(value, dict) and isinstance(value.get("items"), list) else None
+
+    def _set_interviews(self, record: GameRecord, value: dict) -> bool:
+        try:
+            self.server.store.set_meta(record.id, interviews=value)
+            return True
+        except Exception:
+            self.server.log_lines.append("interview save failed")
+            return False
+
+    def _maybe_interviews(self, record: GameRecord) -> None:
+        """Start the after-game interviews once, in a daemon thread, after the game is over.
+
+        Only saved games with the setting on, and only the seats not asked yet: a game that
+        is only opened again keeps the interviews it already has, and one interrupted before
+        all were asked is finished on the next opening. Nothing waits for the thread."""
+        try:
+            with record.interview_lock:
+                if record.interview_checked:
+                    return
+                if record.id in getattr(self.server, "tournament_records", {}):
+                    record.interview_checked = True  # tournament games have no save to keep them in
+                    return
+                if not record.over():
+                    return
+                saved = self._interviews_meta(record)
+                if saved is None and record.ended_before:
+                    record.interview_checked = True  # an old game that is only looked at: no model is woken for it
+                    return
+                if getattr(record.game.state.settings, "interviews", True) is not True:
+                    record.interview_checked = True
+                    self._set_interviews(record, {"state": "done", "items": []})
+                    return
+                llm_seats = [i for i, spec in enumerate(record.seats) if spec.get("kind") == "llm"]
+                if not llm_seats:
+                    record.interview_checked = True
+                    self._set_interviews(record, {"state": "done", "items": []})
+                    return
+                if any(self._is_cloud(record.seats[i].get("model_id")) for i in llm_seats) \
+                        and record.budget is None:
+                    return  # a cloud game restored without a budget: wait for resume/continue
+                if saved is not None and saved.get("state") == "done":
+                    record.interview_checked = True
+                    return
+                done = {item.get("seat") for item in (saved or {}).get("items", []) if isinstance(item, dict)
+                        and isinstance(item.get("seat"), int) and not isinstance(item.get("seat"), bool)}
+                missing = [i for i in llm_seats if i not in done]
+                if not missing:
+                    record.interview_checked = True
+                    self._set_interviews(record, {"state": "done", "items": saved["items"]})
+                    return
+                record.interview_checked = True
+                if saved is None:
+                    self._set_interviews(record, {"state": "running", "items": []})
+                record.interview_busy = True
+                thread = threading.Thread(target=self._run_interviews, args=(record, missing),
+                                          name=f"interviews-{record.id}", daemon=True)
+                thread.start()
+        except Exception as exc:
+            self.server.log_lines.append(f"interviews start failed: {type(exc).__name__}")
+
+    def _run_interviews(self, record: GameRecord, missing: list[int]) -> None:
+        """Ask the missing AI seats once each and keep every answer in the save's meta."""
+        try:
+            try:
+                snapshot = record.runner.read(lambda game: views.spectator(game))
+            except Exception:
+                snapshot = views.spectator(record.game)
+            thoughts = list(record.runner.thoughts) if record.runner is not None else []
+            diary: dict[int, list[str]] = {}
+            for thought in thoughts:
+                if not isinstance(thought, dict):
+                    continue
+                if thought.get("kind") == "replaced":
+                    diary[thought["seat"]] = []
+                elif thought.get("kind") == "diary" and not thought.get("unused") \
+                        and isinstance(thought.get("seat"), int):
+                    diary.setdefault(thought["seat"], []).append(str(thought.get("text") or ""))
+            seats = [{"seat": i, "kind": "llm", "name": str(record.seats[i].get("name") or ""),
+                      "view": snapshot, "notes": diary.get(i, []),
+                      "model_id": record.seats[i].get("model_id")}
+                     for i in missing]
+            models: dict[Any, Any] = {}
+
+            def ask(seat: dict, messages: list[dict], timeout: float = 120.0, effort: str = "low") -> Any:
+                cloud = self._is_cloud(seat.get("model_id"))
+                if cloud and (record.budget is None or record.budget.used >= record.budget.limit):
+                    raise UsedUp("the request limit for this game is used up")
+                key = (seat.get("model_id"), effort)
+                if key not in models:
+                    models[key] = self.server.book.open(seat["model_id"], effort=effort or None,
+                                                         budget=record.budget if cloud else None)
+                return models[key].ask(messages, timeout)
+
+            def save(item: dict) -> None:
+                current = self._interviews_meta(record)
+                items = [entry for entry in (current or {}).get("items", []) if isinstance(entry, dict)]
+                for index, entry in enumerate(items):
+                    if entry.get("seat") == item.get("seat"):
+                        items[index] = item
+                        break
+                else:
+                    items.append(item)
+                items.sort(key=lambda entry: entry.get("seat") if isinstance(entry.get("seat"), int) else 0)
+                self._set_interviews(record, {"state": "running", "items": items})
+
+            _interview.run(seats, ask, save, record.interview_stop)
+            if not record.interview_stop.is_set():
+                current = self._interviews_meta(record)
+                self._set_interviews(record, {"state": "done", "items": (current or {}).get("items", [])})
+        except Exception as exc:
+            self.server.log_lines.append(f"interviews failed: {type(exc).__name__}")
+        finally:
+            record.interview_busy = False
 
     def _get_scoreboard(self, tail: list[str], query: str) -> None:
         self._need(not tail, "no such call")
@@ -2762,9 +2913,22 @@ class GameServer(http.server.ThreadingHTTPServer):
     def handle_error(self, request: bytes, client_address: tuple) -> None:
         """A reader that vanished mid-stream is normal here: no traceback on the console."""
 
-    def stop_games(self) -> None:
-        """Stop every runner: used when the server shuts down."""
+    def shutdown(self) -> None:
+        """Stop interview threads cleanly, then shut the server down as usual."""
         for record in self.games():
+            try:
+                record.interview_stop.set()
+            except Exception:
+                pass
+        super().shutdown()
+
+    def stop_games(self) -> None:
+        """Stop every runner and every interview thread: used when the server shuts down."""
+        for record in self.games():
+            try:
+                record.interview_stop.set()
+            except Exception:
+                pass
             try:
                 record.runner.stop()
             except Exception:

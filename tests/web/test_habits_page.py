@@ -48,8 +48,8 @@ def test_habits_page_before_anything(web):
     web.page.goto(web.base_url + "#/scores")
     web.page.get_by_role("heading", name="No scores yet").wait_for(timeout=5000)
     web.page.get_by_role("heading", name="How they play").wait_for(timeout=5000)
+    web.page.locator(".h-section .h-empty", has_text="No game has been counted yet").wait_for(timeout=5000)
     text = web.page.locator(".h-section").inner_text()
-    assert "No game has been counted yet" in text
     assert "keeps its word" in text.lower()  # the sentence says what will be here
     assert_clean_console(web)
 

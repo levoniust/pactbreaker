@@ -189,6 +189,9 @@ def _table() -> list[tuple]:
         ("fog", "World", "Fog of war",
          "You only see army counts on your own lands, lands touching your own, and lands of a pact partner. Everywhere else the count is hidden. On: less scouting, more surprises.",
          "bool", None, None, None, False),
+        ("interviews", "Ending", "After-game interviews",
+         "When the game is over, each AI at the table is asked once why it won or lost, whom it trusted, and what it would do differently. Off: no interviews are asked.",
+         "bool", None, None, None, False),
     ]
 
 

@@ -5,6 +5,7 @@ import { boardFromView, apply as boardApply, describe as boardDescribe, importan
 import { createMap, MARKS } from "./map.js";
 import { THEMES, applyTheme, current as currentTheme } from "./themes.js";
 import { placeAdvice, attackAdvice, percentOf } from "./advice.js";
+import { mountInterviews } from "./interview.js";
 
 const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
 const PACE_MS = { slow: 900, normal: 450, fast: 120, instant: 0 };
@@ -156,6 +157,7 @@ export function show(container, params) {
   let mindsWasOpen = false;
   let mindsRestarted = false;
   let overHandled = false;
+  let interviewHandle = null;
   let eliminatedShown = false;
   let cheatArmedAt = 0;
   let unread = 0;
@@ -705,8 +707,8 @@ export function show(container, params) {
     if (drawn === pauseDrawn) return;
     pauseDrawn = drawn;
     clear(pauseWrap);
-    if (!isHost()) return;
     const state = status?.state;
+    if (!isHost() || state === "over") return;
     if (state === "pausing") {
       pauseWrap.append(el("button", { type: "button", class: "btn small", disabled: true }, "Pausing..."));
     } else if (state === "paused") {
@@ -889,7 +891,7 @@ export function show(container, params) {
         el("span", { class: "g-player-short" }, shortName),
       ];
       if (player.seat === mySeat()) head.push(el("span", { class: "g-player-you" }, "(you)"));
-      if (onTurnNow) head.push(el("span", { class: "g-player-turn" }, "on turn"));
+      if (onTurnNow && phaseNow() !== "over") head.push(el("span", { class: "g-player-turn" }, "on turn"));
       if (!info.alive) head.push(el("span", { class: "g-player-rank" }, `rank ${isInt(info.rank) ? info.rank : "?"}`));
       const facts = [
         el("span", { class: "g-player-lands" }, `${lands} ${lands === 1 ? "land" : "lands"}`),
@@ -1388,6 +1390,10 @@ export function show(container, params) {
             return who ? el("span", { class: "g-by" }, ` (${who})`) : null; // the server tells it only at the end
           })()))));
     }
+    try { interviewHandle?.destroy(); } catch { /* already gone */ }
+    const interviewHolder = el("div", { class: "g-interviews" });
+    panel.appendChild(interviewHolder);
+    interviewHandle = mountInterviews(interviewHolder, id, view?.seats || []);
     panel.append(el("div", { class: "row" },
       el("a", { class: "btn primary", href: `#/replay/${id}` }, "Watch again"),
       el("a", { class: "btn", href: "#/scores" }, "Scores"),
@@ -2121,6 +2127,7 @@ export function show(container, params) {
       document.removeEventListener("pagehide", onPageHide);
       try { liveHandle?.close(); } catch { /* already closed */ }
       try { chat?.destroy(); } catch { /* already destroyed */ }
+      try { interviewHandle?.destroy(); } catch { /* already gone */ }
       try { map?.destroy(); } catch { /* already destroyed */ }
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keyup", onKeyUp);

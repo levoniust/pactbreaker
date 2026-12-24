@@ -10,6 +10,7 @@ import { highlights } from "./highlights.js";
 import { withNames } from "./words.js";
 import { withNewLimit } from "./game.js";
 import { habitsSection, parseSetup } from "./habits.js";
+import { mountInterviews } from "./interview.js";
 
 function isInt(value) { return typeof value === "number" && Number.isInteger(value); }
 function isObj(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -150,6 +151,7 @@ function showReplay(container, id) {
   let hlTimer = null;
   let hlRunning = false;
   let forkBusy = false;
+  let interviewHandle = null;
 
   // -- sound -----------------------------------------------------------------------------------
   const IMPORTANT_SOUNDS = new Set(["conquer", "betrayal", "pact", "plague", "knockout", "victory"]);
@@ -834,10 +836,12 @@ function showReplay(container, id) {
   const pactsScores = el("div", {});
   const pactsGroups = el("div", {});
   const pactsPanel = el("section", { class: "a-tabpanel", role: "tabpanel", "aria-label": "Pacts" }, pactsScores, pactsGroups);
+  const interviewsPanel = el("section", { class: "a-tabpanel", role: "tabpanel", "aria-label": "Interviews" });
   const tabs = [
     { label: "What happened", panel: narrationPanel },
     { label: "Thoughts", panel: thoughtsPanel },
     { label: "Pacts", panel: pactsPanel },
+    { label: "Interviews", panel: interviewsPanel },
   ];
   const tablist = el("div", { class: "a-tabs", role: "tablist", "aria-label": "Replay details" });
   for (const tab of tabs) {
@@ -852,7 +856,7 @@ function showReplay(container, id) {
   const hlList = el("ul", { class: "a-hl-list" });
   const hlFold = el("details", { class: "a-highlights", open: true }, el("summary", {}, "Highlights"), hlPlayButton, hlList);
   if (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches) hlFold.open = false;
-  const sideCol = el("aside", { class: "panel a-side", "aria-label": "Replay details" }, hlFold, tablist, narrationPanel, thoughtsPanel, pactsPanel);
+  const sideCol = el("aside", { class: "panel a-side", "aria-label": "Replay details" }, hlFold, tablist, narrationPanel, thoughtsPanel, pactsPanel, interviewsPanel);
   const mainCol = el("div", { class: "a-main" }, mapBox, sentenceRow, timelineEl, controls);
   root.append(header, el("div", { class: "a-layout" }, mainCol, sideCol));
   clear(container);
@@ -941,6 +945,9 @@ function showReplay(container, id) {
     buildTimeline();
     buildPacts();
     buildHighlights();
+    try { interviewHandle?.destroy(); } catch { /* already gone */ }
+    interviewHandle = mountInterviews(interviewsPanel, id, seatsShown,
+      { emptyText: "No AI played this game, so there are no interviews." });
     loaded = true;
     playButton.disabled = false;
     goTo(0, false, true);
@@ -968,6 +975,7 @@ function showReplay(container, id) {
       closeSoundPanel();
       document.removeEventListener("keydown", onKey);
       try { resizeObserver?.disconnect(); } catch { /* already gone */ }
+      try { interviewHandle?.destroy(); } catch { /* already gone */ }
       try { map?.destroy(); } catch { /* already gone */ }
     },
   };

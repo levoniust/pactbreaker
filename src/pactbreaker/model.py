@@ -129,6 +129,7 @@ class Settings:
     domination_share: float = 0.6
     round_limit: int = 0  # 0 = off; required for win_mode round_limit
     fog: bool = False  # fog of war: seats only see army counts they are allowed to know
+    interviews: bool = True  # after-game interviews: each AI seat is asked once, when the game is over
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

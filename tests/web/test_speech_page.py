@@ -273,6 +273,20 @@ def test_keyboard_reaches_look_from_the_address(web, speech_server):
     assert_clean(web)
 
 
+def test_settings_that_load_late_do_not_replace_what_was_found(web, speech_server):
+    page = web.new_page((1280, 800), path="#/")
+    page.evaluate("t => localStorage.setItem('pactbreaker.admin', JSON.stringify(t))", web.admin_token)
+    held = []
+    page.route("**/api/speech", lambda route: held.append(route) if route.request.method == "GET" else route.continue_())
+    page.evaluate("location.hash = '#/speech'")
+    look(page, speech_server.url)
+    assert held, "the saved settings were never asked for"
+    for route in held:
+        route.continue_()
+    page.wait_for_timeout(300)
+    assert "Found:" in page.locator(".sp-status").inner_text()
+
+
 def test_screenshots_two_sizes_two_themes(web, speech_server):
     made = []
     for theme in ("grid", "light"):

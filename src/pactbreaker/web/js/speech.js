@@ -270,6 +270,8 @@ export function show(container, params) {
     }
   }
 
+  let looked = false; // a search has begun: what was saved before may load late, but not replace its result
+
   async function doLook() {
     const address = normalizeAddress(urlInput.value);
     if (!address) {
@@ -277,6 +279,7 @@ export function show(container, params) {
       return;
     }
     urlInput.value = address;
+    looked = true;
     lookButton.disabled = true;
     setStatus("Looking...", true);
     try {
@@ -329,6 +332,7 @@ export function show(container, params) {
       offButton.hidden = false;
       toast("Speech is turned on.", "good");
       keyInput.value = "";
+      looked = false;
       await loadSaved();
     } catch (error) {
       if (!destroyed) toast(error && error.message ? error.message : "Speech could not be saved.", "error");
@@ -348,6 +352,7 @@ export function show(container, params) {
       toast("Speech is turned off.", "good");
       keyInput.value = "";
       hasKeyNote.textContent = "";
+      looked = false;
       await loadSaved();
     } catch (error) {
       if (!destroyed) toast(error && error.message ? error.message : "Speech could not be switched off.", "error");
@@ -362,8 +367,9 @@ export function show(container, params) {
       if (destroyed) return;
       if (data && data.on && typeof data.url === "string" && data.url) {
         if (!addressTyped) urlInput.value = data.url;
-        showRest();
         offButton.hidden = false;
+        if (looked) return;
+        showRest();
         showModelInput();
         if (typeof data.model === "string") modelInput.value = data.model;
         if (Array.isArray(data.voices) && data.voices.length) {
@@ -374,8 +380,9 @@ export function show(container, params) {
           : "";
         setStatus("Speech is turned on.");
       } else {
-        setStatus("Speech is turned off.");
         offButton.hidden = true;
+        if (looked) return;
+        setStatus("Speech is turned off.");
         updatePlayerLine();
       }
     } catch (error) {

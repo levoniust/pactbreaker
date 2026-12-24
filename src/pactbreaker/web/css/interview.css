@@ -1,0 +1,81 @@
+/* interview.css — the "Afterwards" box: one card per AI seat. Theme colours only. */
+
+.i-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.i-box[hidden] { display: none; }
+
+.i-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.i-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.i-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  padding: 10px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.i-card-head {
+  margin: 0 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.95rem;
+}
+
+.i-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6em;
+  height: 1.6em;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+
+.i-mark.seat-0, .i-name.seat-0 { color: var(--seat0); }
+.i-mark.seat-1, .i-name.seat-1 { color: var(--seat1); }
+.i-mark.seat-2, .i-name.seat-2 { color: var(--seat2); }
+.i-mark.seat-3, .i-name.seat-3 { color: var(--seat3); }
+.i-mark.seat-4, .i-name.seat-4 { color: var(--seat4); }
+.i-mark.seat-5, .i-name.seat-5 { color: var(--seat5); }
+
+.i-name { color: var(--text); overflow-wrap: anywhere; }
+
+.i-text, .i-thinking, .i-reason {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.i-thinking { color: var(--dim); }
+.i-reason { color: var(--dim); }
+
+@media (max-width: 640px) {
+  .i-cards { grid-template-columns: minmax(0, 1fr); }
+  .i-box { padding: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .i-box, .i-card { animation: none; transition: none; }
+}

@@ -144,6 +144,8 @@ def make(preset: str = "standard", **changes) -> Settings    # validated
 def check(settings: Settings) -> list[str]                    # problems in plain words, empty = fine
 def describe() -> list[dict]                                  # SPECS as JSON for a settings screen
 ```
+`interviews` is a bool in the "Ending" group, default on: ask each AI seat once after the game is over
+(see `llm/interview.py`).
 
 ### pacts.py
 ```python
@@ -329,6 +331,22 @@ class LlmSeat:  # keeps the diary; one retry, then None so the caller uses Game.
 ```
 `error`: the engine refused the previous answer with this reason; decide() then makes exactly one attempt and tells the model.
 
+### llm/interview.py
+```python
+def questions(view: dict, seat: int, notes: list[str] | None = None) -> list[dict]  # system + user messages, at most 6000 letters, three questions
+def clean(text) -> str                          # plain text only, at most 700 letters, cut at a sentence
+def run(seats, ask, save, stop=None) -> list[dict]  # each AI seat once, in order, 120 s, low effort
+```
+After the game is over and saved, each LLM seat is asked once (setting `interviews`, default on; never in
+tournament games, which have no save to keep the answers in). The prompt holds only plain facts of that
+seat by table name: final places, rounds, how it was knocked out and by whom, pacts kept and broken by
+either side, and its own last notes quoted as data. No model, personality, effort or person/LLM marker is
+told to the model, and no other player's text is included. A seat that fails gets `{"seat", "text": "",
+"reason"}` with one plain reason and never stops the others; answers are kept in the save's meta under
+`interviews` (`{"state": "running"|"done", "items": [{"seat", "text", "reason"}]}`). Interviews never
+change an event, the scoreboard or a rating. A cloud seat spends the game's `Budget` and is skipped when
+it is used up.
+
 ### watch.py, watch.html
 Read-only page for games without people, until the real front end exists: `python -m pactbreaker.watch game.json --folder DIR`,
 later `--replay DIR/game.json`. Every action is in `DIR/games.db` at once; `--resume` with the same config goes on after a stop or a kill. Shows every secret except the dice key. `GET /data?after=REVISION` = new or grown records,
@@ -406,6 +424,7 @@ Cloud models refuse to open unless `allow_cloud=True` was set for that game toge
 | `POST /api/games/ID/watch` | host only: `{}` or `{"minds": bool}` -> `{"watch_token"}` (a new one ends the old); `{"off": true}` ends the link and closes its streams. The watch token works only for `GET /api/games/ID`, `.../live` and `.../thoughts` (thoughts only when minds are open for a watcher); every POST with it gets 403. Only its SHA-256 hash is kept, in a token vault like the others, so it survives a restart and ends with the game. A watcher sees the outsider view (`views.view` with a seat nobody has) while the game runs — public board, public talk and public pacts only, no army numbers under fog — even in an open-minds game, unless `{"minds": true}` was asked for and no person plays; after the game is over, the watcher sees what everybody at the table sees (`views.spectator`). |
 | `GET /api/games/ID/report`, `/export`; `POST /api/import` | |
 | `POST /api/games/ID/cheat` | opens all thoughts for all people, marks the game as not counted, tells everyone |
+| `GET /api/games/ID/interviews` | same rights as `GET /api/games/ID` (seat, host or watch token); `409` while the game runs, else `{"state": "running"\|"done", "items": [{"seat", "text", "reason"}]}` from the save's meta |
 | `GET /api/scoreboard` | |
 | `GET /api/habits` | how each model and bot setup plays: `{entries: [{setup, games, style, numbers}]}`, the same rights as the scoreboard; people never appear here |
 | `GET /api/speech`, `POST /api/speech`, `POST /api/speech/find`, `POST /api/speech/try` | speech settings (admin to change; the admin view also gets url, model, voices and `has_key`, never the key), discovery of models and voices, and one try sound, without saving |

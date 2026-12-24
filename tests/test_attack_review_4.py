@@ -200,6 +200,8 @@ def test_continue_during_a_pending_stop_does_not_claim_the_game_resumed(tmp_path
         _resolve_models = Handler._resolve_models
         _publish_hook = Handler._publish_hook
         _record_if_over = Handler._record_if_over
+        _maybe_interviews = Handler._maybe_interviews
+        _interviews_meta = Handler._interviews_meta
 
     game = _game()
     store = Store(tmp_path / "g.db")
@@ -413,6 +415,8 @@ def test_continue_after_an_error_brings_the_game_back(tmp_path):
         _resolve_models = Handler._resolve_models
         _publish_hook = Handler._publish_hook
         _record_if_over = Handler._record_if_over
+        _maybe_interviews = Handler._maybe_interviews
+        _interviews_meta = Handler._interviews_meta
 
     store = Store(tmp_path / "g.db")
     game = simulate._build_game(2, 1, 1, "starter", {})
