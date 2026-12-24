@@ -466,6 +466,7 @@ def test_damaged_saved_seats_do_not_crash_new_game(web):
     page.evaluate("() => localStorage.setItem('pactbreaker.new-seats', '[null]')")
     page.evaluate("() => { location.hash = '#/new'; }")
     page.locator("button.s-start").wait_for(timeout=8000)
+    page.locator(".s-seat-row").nth(1).wait_for(timeout=8000)  # they come with the settings
     assert "The settings could not be loaded" not in page.locator("body").inner_text()
     assert page.locator(".s-seat-row").count() >= 2
 

@@ -110,11 +110,18 @@ def _finish(show, seconds=20):
 
 @pytest.mark.parametrize("page", ["as saved", "lost", "damaged"])
 def test_a_stopped_game_goes_on_where_it_was(tmp_path, page):
-    first = watch.Show(_config(), tmp_path)
-    first.runner.start()
-    while first.game.state.round < 3:
-        time.sleep(0.001)
-    first.runner.stop()  # and no save of the page, like after a kill
+    for again in range(5):  # 1 game in 1500 is won before round 3: then another game
+        folder = tmp_path / str(again)
+        first = watch.Show(_config(), folder)
+        first.runner.start()
+        deadline = time.time() + 20
+        while first.game.state.round < 3 and first.game.state.winner is None and time.time() < deadline:
+            time.sleep(0.001)
+        first.runner.stop()  # and no save of the page, like after a kill
+        if first.game.state.round >= 3:
+            break
+    assert first.game.state.round >= 3
+    tmp_path = folder
     before = json.loads(json.dumps(first.game.events))
     if page == "lost":
         (tmp_path / "game.json").unlink()

@@ -143,7 +143,7 @@ export function attackAdvice(board, seat, odds) {
     if (board.owner[entry.to] === seat) continue;
     if (!neighboursOf(board, entry.from).includes(entry.to)) continue;
     const free = freeArmies(board, entry.from);
-    if (free === null || free < 2) continue;
+    if (free === null || free < (board.owner[entry.to] === null ? 1 : 2)) continue; // empty land needs no dice
     const region = regionOf(board, entry.to);
     const completesRegion = region !== null && regionMissing(board, seat, region) === 1;
     candidates.push({ from: entry.from, to: entry.to, chance: entry.chance, completesRegion,

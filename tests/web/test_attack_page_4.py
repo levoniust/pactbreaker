@@ -592,8 +592,8 @@ def test_long_wait_resets_when_an_event_arrives(gweb):
     line.filter(has_text="has been deciding for 30 seconds. You have nothing to press").wait_for(timeout=4000)
     # seat 1 attacks an empty land (an event, still seat 1's turn): the count begins anew
     state = _state(gweb, game)
-    source = next(t for t, owner in enumerate(state.owner) if owner == 1)
-    empty = next(t for t in state.world.neighbours(source) if state.owner[t] != 1)
+    source, empty = next((t, near) for t, owner in enumerate(state.owner) if owner == 1
+                         for near in state.world.neighbours(t) if state.owner[near] != 1)
     state.owner[empty] = None
     state.armies[empty] = 0
     state.armies[source] = 5

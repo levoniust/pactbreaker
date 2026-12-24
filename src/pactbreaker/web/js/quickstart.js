@@ -1,7 +1,7 @@
 // js/quickstart.js — the three steps on the start page: who plays, how long, your name. Everything is chosen
 // already, so Play now works at once. start.js starts the game from the plan this gives it.
 import { MARKS } from "./board.js";
-import { clear, el, saveName, savedName, store } from "./ui.js";
+import { cleanName, clear, el, saveName, savedName, store } from "./ui.js";
 
 const PLAN_KEY = "pactbreaker.quick-plan";
 export const SHORT_ROUNDS = 10;
@@ -135,7 +135,7 @@ export function quickStart({ onPlay, onAll }) {
 
   async function play() {
     if (busy) return;
-    const name = nameInput.value.trim();
+    const name = cleanName(nameInput.value);
     if (plan.who !== "watch") {
       if (!name) {
         tellName("Type the name the others will see, then press Play now.");

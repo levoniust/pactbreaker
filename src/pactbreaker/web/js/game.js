@@ -1534,8 +1534,7 @@ export function show(container, params) {
       line.textContent = text;
     } catch {
       if (attackFrom !== from || attackTo !== to || stopWhen !== stop || !document.contains(line)) return;
-      const text = fact ? `Chance to take it: ${percentOf(fact.chance)}.` : "Chance: unknown right now.";
-      oddsCache.set(key, text);
+      const text = fact ? `Chance to take it: ${percentOf(fact.chance)}.` : "Chance: unknown right now."; // not kept: the next look asks again
       oddsShown = text;
       line.textContent = text;
     }
@@ -1928,6 +1927,7 @@ export function show(container, params) {
         stopWhen = 1;
         oddsShown = null;
       }
+      if (attackFrom !== null) stopWhen = Math.max(1, Math.min(stopWhen, fresh.territories[attackFrom].armies - 1));
       if (moveFrom !== null && !(fresh?.phase === "move" && freshFree(moveFrom) >= 1)) {
         moveFrom = null;
         moveTo = null;
@@ -2320,8 +2320,7 @@ export function show(container, params) {
       }
       if (neighboursOf(attackFrom).includes(territoryId) && ownerOf(territoryId) !== seat) {
         attackTo = territoryId;
-        targetPickedAt = Date.now();
-        stopWhen = 1;
+        targetPickedAt = Date.now(); // the stop number stays: it belongs to the land that attacks
         oddsShown = null;
         pickReason = null;
         adviceText = null;
@@ -2355,8 +2354,8 @@ export function show(container, params) {
         return;
       }
       if (territoryId !== moveTo && ownerOf(territoryId) === seat && reachableOwn(moveFrom).includes(territoryId)) {
+        if (moveTo === null) moveArmies = freeOf(moveFrom); // only another target: the number stays
         moveTo = territoryId;
-        moveArmies = freeOf(moveFrom);
         pickReason = null;
         renderTurn();
       } else if (territoryId === moveFrom) {

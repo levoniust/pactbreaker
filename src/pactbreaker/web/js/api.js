@@ -335,10 +335,11 @@ export const api = {
     return call("DELETE", `/api/series/${enc(id)}`, undefined, adminToken());
   },
   async exportGame(id) {
+    const token = adminToken() || gameToken(id, "seat"); // a running game goes only to the owner
     const response = await fetchWithTimeout(`/api/games/${enc(id)}/export`, {
       method: "GET",
       headers: { Accept: "application/octet-stream",
-        ...(gameToken(id, "seat") ? { Authorization: `Bearer ${gameToken(id, "seat")}` } : {}) },
+        ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     if (!response.ok) {
       const data = await readJson(response);

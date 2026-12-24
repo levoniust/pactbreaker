@@ -6,7 +6,7 @@
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
 import { hostOnly } from "./hostkey.js";
-import { clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, savedName, saveName, store, toast } from "./ui.js";
+import { cleanName, clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, savedName, saveName, store, toast } from "./ui.js";
 import { quickStart, seatsOf, SHORT_ROUNDS } from "./quickstart.js";
 import * as turnbell from "./turnbell.js";
 
@@ -411,6 +411,10 @@ function savedSeats() {
   if (!Array.isArray(saved)) return null;
   const good = saved.filter((seat) => seat && typeof seat === "object" && ["me", "friend", "person", "bot", "llm"].includes(seat.kind)
     && (seat.name === undefined || seat.name === null || typeof seat.name === "string"));
+  for (const seat of good) {
+    if (seat.kind === "bot" && !Object.hasOwn(BOT_WAYS, seat.bot ?? "")) seat.bot = "greedy";
+    if (seat.kind === "llm" && typeof seat.model_id !== "string") seat.model_id = "";
+  }
   return good.length >= 2 ? good.slice(0, 6) : null;
 }
 
@@ -437,6 +441,7 @@ function planSeats(plan) {
 }
 
 async function playNow(plan, say) {
+  const page = location.hash;
   try {
     const seats = planSeats(plan);
     const free = seats.filter((seat) => seat.kind === "bot");
@@ -456,16 +461,25 @@ async function playNow(plan, say) {
     });
     const mine = seats[0].kind === "me";
     tokens.save(created.id, { seat: mine ? 0 : null, token: mine ? created.seat_tokens["0"] : null, host: created.host_token });
-    if (seats.some((seat) => seat.open)) await roomDialog(created);
-    await enterGame(created.id, seats);
+    if (seats.some((seat) => seat.open) && location.hash === page) await roomDialog(created);
+    await enterGame(created.id, seats, page);
   } catch (error) {
     toast(error.message, "error");
   }
 }
 
+/** Who has gone to another page meanwhile stays there; the new game waits on the start menu. */
+function goneFrom(page) {
+  if (location.hash === page) return false;
+  toast("Your new game is ready. It waits on the start menu.", "good");
+  return true;
+}
+
 /** Off to the game; one that only simple bots play is over at once and shown move by move. */
-async function enterGame(id, seats) {
-  if (seats.every((seat) => seat.kind === "bot") && await playedOut(id)) {
+async function enterGame(id, seats, page) {
+  const over = seats.every((seat) => seat.kind === "bot") && await playedOut(id);
+  if (goneFrom(page)) return;
+  if (over) {
     store.set("pactbreaker.replay.play", id);
     location.hash = `#/replay/${id}`;
     return;
@@ -1042,16 +1056,23 @@ function newGameScreen(container) {
     renderAll();
   }
 
+  const sentAway = []; // seats a smaller number took away: they come back with a larger one
+
+  function fillSeats(n) {
+    while (state.seats.length > n) sentAway.push(state.seats.pop());
+    while (state.seats.length < n) {
+      const back = sentAway.pop();
+      if (back && back.name && state.seats.some((seat) => seat.name === back.name)) back.name = tableName(state.seats);
+      state.seats.push(back || { kind: "bot", bot: BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length], name: tableName(state.seats) });
+    }
+  }
+
   function syncPlayers(count) {
     const n = Math.max(2, Math.min(playerCap(), Math.round(count) || 2));
     const before = mapSizes(effective("players")).findIndex((size) => size.lands === effective("territories"));
     state.changes.players = n;
     if (!state.ownMap && before >= 0 && mapSizes(n)[before].lands !== effective("territories")) followLands(mapSizes(n)[before].lands);
-    while (state.seats.length < n) {
-      const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
-      state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });
-    }
-    while (state.seats.length > n) state.seats.pop();
+    fillSeats(n);
     persistSeats();
     renderTop();
     renderSeats();
@@ -1133,13 +1154,13 @@ function newGameScreen(container) {
         for (const model of state.models) {
           modelSelect.appendChild(el("option", { value: model.id }, `${model.name} (${seat.effort || model.effort || state.thinking})`));
         }
-        if (seat.gone) { // it was removed while this page was open: the person chooses again, not the page
+        if (seat.gone || (seat.model_id && !state.models.some((m) => m.id === seat.model_id))) { // it was removed meanwhile: the person chooses again, not the page
           modelSelect.prepend(el("option", { value: "" }, "Choose a model"));
           modelSelect.value = "";
           seat.model_id = "";
+          seat.gone = true;
         } else {
-          modelSelect.value = seat.model_id && state.models.some((m) => m.id === seat.model_id)
-            ? seat.model_id : state.models[0].id;
+          modelSelect.value = seat.model_id || state.models[0].id;
           seat.model_id = modelSelect.value;
         }
         row.appendChild(modelSelect);
@@ -1246,10 +1267,12 @@ function newGameScreen(container) {
 
   function changeKind(seat, kind) {
     const own = seat.kind === "me" || seat.kind === "person"; // a person takes the name along
+    if (own && kind !== "me" && kind !== "friend") seat.personName = seat.name; // and finds it again when coming back
     if (kind === "me" || kind === "friend") {
       const open = kind === "friend";
       seat.kind = "person";
       seat.open = open;
+      if (!own && seat.personName) seat.name = seat.personName;
       if (!seat.name) seat.name = open ? "" : savedName();
     } else if (kind === "llm") {
       seat.kind = "llm";
@@ -1299,7 +1322,7 @@ function newGameScreen(container) {
       const codeInput = el("input", {
         type: "text",
         class: "mono s-world-code",
-        value: state.code || "",
+        value: state.badCode || state.code || "",
         "aria-label": "World code",
         placeholder: "Paste a world code",
         onchange: (event) => refreshWorld(String(event.target.value).trim() || undefined),
@@ -1369,11 +1392,14 @@ function newGameScreen(container) {
       state.world = data.world;
       state.code = data.code;
       state.worldError = "";
+      state.badCode = "";
     } catch (error) {
       if (gen !== worldGen) return;
       state.worldError = plainProblem(error.message);
+      state.badCode = !state.ownMap && code && code !== state.code ? code : "";
     }
     renderWorld();
+    renderStart();
   }
 
   // -- more settings -------------------------------------------------------------
@@ -1773,8 +1799,9 @@ function newGameScreen(container) {
     const missing = [...(state.unmatched || [])];
     const marked = state.problems.length - missing.length; // shown at their settings: the server would refuse them
     if (marked > 0) missing.push(marked === 1 ? "One setting does not fit yet; it is marked." : `${marked} settings do not fit yet; they are marked.`);
+    if (state.badCode) missing.push("This world code does not work: correct it, or press Another world.");
     state.seats.forEach((seat, i) => {
-      if ((seat.kind === "me" || seat.kind === "friend" || (seat.kind === "person" && !seat.open)) && !String(seat.name || "").trim()) {
+      if ((seat.kind === "me" || seat.kind === "friend" || (seat.kind === "person" && !seat.open)) && !cleanName(seat.name)) {
         missing.push(`Seat ${i + 1} needs a name.`);
       }
       if (seat.kind === "llm" && !state.models.some((m) => m.id === seat.model_id)) {
@@ -1845,6 +1872,7 @@ function newGameScreen(container) {
 
   async function startGame() {
     if (state.creating) return;
+    const page = location.hash;
     state.creating = true;
     renderStart();
     await lookAtModels();
@@ -1856,20 +1884,21 @@ function newGameScreen(container) {
       return;
     }
     try {
+      const seats = state.seats.map((seat) => ({ ...seat })); // the table as it is now: it can still be changed while the server works
       const openIndices = [];
-      state.seats.forEach((seat, i) => {
+      seats.forEach((seat, i) => {
         if (seat.kind === "person" && seat.open) openIndices.push(i);
       });
-      const seatSpecs = state.seats.map((seat) => {
+      const seatSpecs = seats.map((seat) => {
         if (seat.kind === "person" || seat.kind === "me") return { kind: "person", name: String(seat.name).trim() };
         if (seat.kind === "llm") {
-          const spec = { kind: "llm", name: seat.name || tableName(state.seats), model_id: seat.model_id };
+          const spec = { kind: "llm", name: seat.name || tableName(seats), model_id: seat.model_id };
           if (seat.effort) spec.effort = seat.effort;
           const personality = personalityFor(seat);
           if (personality) spec.personality = personality;
           return spec;
         }
-        return { kind: "bot", bot: seat.bot, name: seat.name || tableName(state.seats) };
+        return { kind: "bot", bot: seat.bot, name: seat.name || tableName(seats) };
       });
       const body = { settings: sentSettings(), seats: seatSpecs, open_minds: false };
       if (openIndices.length) body.open_seats = openIndices;
@@ -1887,7 +1916,7 @@ function newGameScreen(container) {
       }
 
       const created = await api.createGame(body);
-      const mySeat = state.seats.findIndex((s) => s.kind === "me" || (s.kind === "person" && !s.open));
+      const mySeat = seats.findIndex((s) => s.kind === "me" || (s.kind === "person" && !s.open));
       tokens.save(created.id, {
         seat: mySeat >= 0 ? mySeat : null,
         token: mySeat >= 0 && created.seat_tokens[String(mySeat)] ? created.seat_tokens[String(mySeat)] : null,
@@ -1896,8 +1925,8 @@ function newGameScreen(container) {
       state.creating = false;
       draft = null;
       left = true;
-      if (openIndices.length) await roomDialog(created);
-      await enterGame(created.id, state.seats);
+      if (openIndices.length && location.hash === page) await roomDialog(created);
+      await enterGame(created.id, seats, page);
     } catch (error) {
       state.creating = false;
       toast(error.message, "error");
@@ -1909,11 +1938,7 @@ function newGameScreen(container) {
 
   function adjustSeats() {
     const wanted = Math.max(2, Math.min(playerCap(), Number(effective("players")) || 2));
-    while (state.seats.length < wanted) {
-      const bot = BOT_NAMES[(state.seats.length + 1) % BOT_NAMES.length];
-      state.seats.push({ kind: "bot", bot, name: tableName(state.seats) });
-    }
-    while (state.seats.length > wanted) state.seats.pop();
+    fillSeats(wanted);
     state.changes.players = state.seats.length; // the seats and the setting must agree
   }
 
@@ -2645,7 +2670,9 @@ function joinScreen(container, presetCode) {
     return String(value || "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 8);
   }
 
+  let looks = 0; // only the newest look counts, and none after the page is left
   async function lookup() {
+    const look = ++looks;
     const code = normalizeCode(codeInput.value);
     if (code.length < 8) {
       showCode(true);
@@ -2658,12 +2685,19 @@ function joinScreen(container, presetCode) {
     try {
       room = await api.room(code);
     } catch (error) {
+      if (look !== looks) return;
       showCode(true);
       clear(resultBox);
       resultBox.appendChild(el("p", { class: "s-problem" }, error.status === 404 ? "No game with that code." : error.message));
       return;
     }
-    if (await mineAlready(room)) return;
+    if (look !== looks) return;
+    const mine = await mineAlready(room);
+    if (look !== looks) return;
+    if (mine) {
+      location.hash = `#/game/${room.game}`;
+      return;
+    }
     renderRoom(code, room);
   }
 
@@ -2677,7 +2711,6 @@ function joinScreen(container, presetCode) {
     } catch {
       return false; // the seat was given to somebody else
     }
-    location.hash = `#/game/${room.game}`;
     return true;
   }
 
@@ -2717,7 +2750,7 @@ function joinScreen(container, presetCode) {
       class: "primary q-play",
       onclick: async () => {
         const seat = Number(seatSelect.value);
-        const name = nameInput.value.trim();
+        const name = cleanName(nameInput.value);
         if (!name) {
           nameProblem.hidden = false;
           nameInput.focus();
@@ -2739,7 +2772,7 @@ function joinScreen(container, presetCode) {
   }
 
   if (presetCode) lookup();
-  return { destroy() {} };
+  return { destroy() { looks += 1; } };
 }
 
 // --- the router ---------------------------------------------------------------------

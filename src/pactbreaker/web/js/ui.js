@@ -164,14 +164,19 @@ export function confirmDialog(title, text, yes = "Yes", no = "Cancel") {
   }).then((value) => value === true);
 }
 
+/** A name as the server keeps it: signs nobody can see are no name. */
+export function cleanName(value) {
+  return String(value || "").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").replace(/\s+/g, " ").trim();
+}
+
 /** The name typed last time on this device; anything strange in the storage is no name. */
 export function savedName() {
   const name = store.get("pactbreaker.name", "");
-  return typeof name === "string" ? name.slice(0, 40) : "";
+  return typeof name === "string" ? cleanName(name).slice(0, 40) : "";
 }
 
 export function saveName(value) {
-  const name = String(value || "").trim();
+  const name = cleanName(value);
   if (name) store.set("pactbreaker.name", name);
   else store.remove("pactbreaker.name"); // cleared means forgotten
 }

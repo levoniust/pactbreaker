@@ -39,6 +39,19 @@ def test_every_closed_border_is_drawn_and_no_other(gweb):
     assert_clean(gweb)
 
 
+def test_lands_that_meet_in_a_corner_get_no_mountains(gweb):
+    """3 of 1000 worlds have such a corner; these seeds are three of them."""
+    from pactbreaker import worldgen
+    from pactbreaker.settings import make
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    settings = make("quick", players=2)
+    for seed in (593, 1534, 2811, *range(40)):
+        world = worldgen.generate(settings, worldgen.encode(settings, seed))
+        world = world.to_dict() if hasattr(world, "to_dict") else world
+        drawn = page.evaluate("""async (world) => (await import("/js/mountains.js")).closedBorders(world).map((b) => [b.a, b.b])""", world)
+        assert {tuple(pair) for pair in drawn} == closed_pairs(world), seed
+
+
 def test_the_pure_functions(gweb):
     page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
     found = page.evaluate("""async () => {

@@ -41,7 +41,9 @@ export function closedBorders(world) {
     const { runs } = border;
     if (runs.length > 1 && spot(runs[runs.length - 1].at(-1)) === spot(runs[0][0])) runs[0] = [...runs.pop(), ...runs[0].slice(1)];
   }
-  return [...found.values()];
+  // two lands that meet in hardly more than a corner: nobody would look for a way there
+  const long = (run) => run.slice(1).reduce((sum, q, i) => sum + Math.hypot(q[0] - run[i][0], q[1] - run[i][1]), 0);
+  return [...found.values()].filter((border) => border.runs.reduce((sum, run) => sum + long(run), 0) > 0.1);
 }
 
 /** Points along a line of points, `step` apart and centred; at least one. */
