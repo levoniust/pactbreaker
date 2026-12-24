@@ -503,7 +503,7 @@ export function createChat(container, options) {
         break;
       }
       case "live": {
-        const kids = [headerNode(entry), el("p", { class: "c-text" }, entry.text || ""), el("p", { class: "c-live-note" }, "writing…")];
+        const kids = [headerNode(entry), el("p", { class: "c-text" }, liveWords(entry.text)), el("p", { class: "c-live-note" }, "writing…")];
         const listen = entry.text ? listenButton(entry.text, entry.seat) : null;
         if (listen) kids.push(listen);
         node = el("article", attrs, kids);
@@ -552,10 +552,10 @@ export function createChat(container, options) {
         break;
       case "thinking":
       case "diary": {
-        const label = entry.kind === "thinking" ? "thinks:" : "diary:";
+        const label = entry.kind === "thinking" ? "thinks:" : "notes:";
         node = el("article", attrs, headerNode(entry),
           el("p", { class: "c-thought-label" }, label),
-          el("p", { class: "c-text c-thought-text" }, entry.text || ""));
+          el("p", { class: "c-text c-thought-text" }, entry.kind === "diary" ? withNames(entry.text) : entry.text || ""));
         thoughtMoreButton(node, entry);
         break;
       }
@@ -1175,6 +1175,7 @@ export function createChat(container, options) {
       composerEl.appendChild(el("p", { class: "c-status" }, "Not your turn. You can write when it is your turn."));
     }
     for (const [id, value] of Object.entries(saved)) {
+      if (!id) continue; // a field without a name cannot be found again
       const node = composerEl.querySelector(`#${CSS.escape(id)}`);
       if (node && node.value !== value) { node.value = value; autoGrow(node); }
     }
@@ -1356,6 +1357,22 @@ export function createChat(container, options) {
     return { piece, seat: seatInt(p.seat), turn_no: isInt(p.turn_no) ? p.turn_no : null,
       full: p.kind === kind || isInt(p.no) };
   }
+  /** Models note numbers ("seat 0", "territory 9"); a reader knows the names. */
+  function withNames(text) {
+    return String(text || "")
+      .replace(/\bseat (\d)\b/gi, (all, n) => (seatSources().some((s) => seatInt(s?.seat) === Number(n)) ? seatName(Number(n)) : all))
+      .replace(/\bterritory (\d{1,3})\b/gi, (all, n) => landName(Number(n)) || all);
+  }
+  /** A model writes its answer as data; a reader wants only the words in it, also while they are half written. */
+  function liveWords(raw) {
+    const text = String(raw || "");
+    if (!text.trimStart().startsWith("{") && !text.includes('"diary"')) return text;
+    const words = [];
+    for (const [, part] of text.matchAll(/"(?:diary|text)"\s*:\s*"((?:[^"\\]|\\.)*)/g)) {
+      try { words.push(JSON.parse(`"${part}"`)); } catch { words.push(part.replace(/\\./g, " ")); }
+    }
+    return words.join("\n");
+  }
   function streamText(p, kind) {
     if (destroyed) return;
     const parsed = parseStream(p, kind);
@@ -1372,7 +1389,7 @@ export function createChat(container, options) {
     entry.text = parsed.full ? parsed.piece : entry.text + parsed.piece;
     if (entry._node) {
       const body = entry._node.querySelector(".c-text");
-      if (body) body.textContent = entry.text;
+      if (body) body.textContent = entry.kind === "live" ? liveWords(entry.text) : entry.text;
       if (entry.kind === "thinking") thoughtMoreButton(entry._node, entry);
     }
   }

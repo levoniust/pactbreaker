@@ -47,7 +47,7 @@ from .dice import SecretDice
 from .elo import Scoreboard, setup_key
 from .engine import Game
 from .estimate import duration
-from .llm.connect import Budget
+from .llm.connect import Budget, ConnectError, NeedsKey, NoModelList, find_models
 from .maps import MapBook, check_map, world_from_map
 from .model import Phase, RuleError, Settings
 from .models import ModelBook
@@ -629,6 +629,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif target == "models" and not tail:
                 if self._admin():
                     self._post_models(tail, query)
+            elif target == "models" and tail == ["find"]:
+                if self._admin():
+                    self._post_find_models(tail, query)
             elif target == "maps" and not tail:
                 if self._admin():
                     self._post_maps(tail, query)
@@ -831,6 +834,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
         cloud = self._opt_bool(body, "cloud")
         model_id = self.server.book.add(name, url, model, key=key, effort=effort, slots=slots, cloud=cloud)
         self._json(201, {"id": model_id})
+
+    def _post_find_models(self, tail: list[str], query: str) -> None:
+        """POST /api/models/find (admin): {url, key?} -> {models: [...]}.
+
+        The address rules are ChatModel's (http/https with a host, via
+        find_models). Failures are fixed plain words, 502: the key, the
+        address and any upstream detail never reach the answer or the log.
+        """
+        self._need(tail == ["find"], "no such call")
+        body = self._read_json()
+        if body is None:
+            return
+        url = self._str(body, "url")
+        self._need(all(32 <= ord(ch) != 127 for ch in url), "url must be a short non-empty string")
+        key = self._opt_str(body, "key", maximum=4096) or None
+        try:
+            models = find_models(url, key=key)
+        except NeedsKey:
+            self._fail(502, "model_find_needs_key", "This address wants a key")
+        except NoModelList:
+            self._fail(502, "model_find_no_list", "This address answers, but it has no list of models")
+        except ConnectError as error:
+            if getattr(error, "status", None) is not None:
+                self._fail(502, "model_find_no_list", "This address answers, but it has no list of models")
+            else:
+                self._fail(502, "model_find_unreachable", "Nothing answers at this address")
+        else:
+            self._json(200, {"models": models})
+            return
+        return
 
     def _delete_model(self, tail: list[str], query: str) -> None:
         self._need(len(tail) == 1 and _ID_RE.fullmatch(tail[0]), "no such call")
@@ -1788,13 +1821,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             def numbered(ev: dict) -> dict | None:
                 """The event as this caller may see it, or None."""
                 nonlocal counted
-                own = bool(views.events_for([ev], viewer))
-                counted += own
+                own = views.events_for([ev], viewer)  # never the engine's own event: in the fog it holds hidden numbers
+                counted += len(own)
                 if not self._allowed({"kind": "event", "data": ev}, record, caller):
                     return None
                 if record.minds_open():
-                    return ev
-                return {**ev, "no": counted} if own else None
+                    return views.events_for([ev], None)[0]
+                return {**own[0], "no": counted} if own else None
 
             send({"kind": "status", "data": self._filter_status(record.status(), caller.role == "host")})
             for ev in record.game.events:  # the replay source: the game's own events

@@ -464,6 +464,20 @@
   min-height: 1.4em;
 }
 
+.s-find-status {
+  color: var(--dim);
+  margin: -8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.s-find-status:empty {
+  display: none;
+}
+
+.s-find-manual {
+  align-self: flex-start;
+}
+
 .s-join-code-row {
   gap: 10px;
   align-items: stretch;
@@ -538,4 +552,4 @@
   .s-hero-world {
     animation: none; /* the world stands still when quiet motion is wanted */
   }
-}
+}.s-models button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }

@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import unicodedata
 import threading
 import time
 import urllib.error
@@ -29,6 +30,10 @@ _FALLBACK_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 
 _UA = "pactbreaker/0.1"
 _MAX_JSON_BYTES = 16 * 1024 * 1024  # a non-streaming answer should never be this big
+_MAX_FIND_BYTES = 1024 * 1024  # a /models list for the finder should never be this big
+_FIND_TIMEOUT = 8.0  # the finder waits at most this long for a /models list
+_MAX_MODEL_NAMES = 200  # the finder returns at most this many names
+_MAX_MODEL_NAME = 200  # and each name at most this many characters
 
 
 class ConnectError(Exception):
@@ -43,6 +48,14 @@ class Refused(ConnectError):
     """HTTP 4xx other than 408 and 429: the request itself is wrong; waiting will not help."""
 
 
+class NeedsKey(Refused):
+    """HTTP 401 or 403: the server answers, but only with a key."""
+
+
+class NoModelList(Offline):
+    """The server answered, but its answer was not a usable list of models."""
+
+
 class TooSlow(ConnectError):
     """The time limit for one request ran out. Queuing for a slot does not count against it."""
 
@@ -55,6 +68,18 @@ def _effort_rank(level: str) -> int:
 def _is_refusal(code: int) -> bool:
     """A 4xx that is not a timeout or a rate limit means the request is wrong, not the server."""
     return 400 <= code < 500 and code not in (408, 429)
+
+
+def _http_error(error: urllib.error.HTTPError) -> ConnectError:
+    """A ConnectError for an HTTP status, carrying `.status` and no body or key."""
+    if error.code in (401, 403):
+        exc: ConnectError = NeedsKey("server wants a key")
+    elif _is_refusal(error.code):
+        exc = Refused("server refused the request")
+    else:
+        exc = Offline("server returned an error status")
+    exc.status = error.code  # type: ignore[attr-defined]
+    return exc
 
 
 class Budget:
@@ -131,6 +156,36 @@ def _usage_tokens(usage: dict[str, Any]) -> tuple[int, int]:
         return 0
 
     return num("prompt_tokens", "input_tokens"), num("completion_tokens", "output_tokens")
+
+
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """(scheme, host, port) of a URL, or None when it does not parse."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            return None
+        return parts.scheme, parts.hostname.lower(), parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return None
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Redirects only to http/https, and never carry a key to another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None or _origin(new.full_url) is None:
+            raise urllib.error.HTTPError(newurl if new is None else new.full_url, code, msg, headers, fp)
+        if _origin(req.full_url) != _origin(new.full_url):
+            for store in (new.headers, new.unredirected_hdrs):
+                for name in [name for name in store if name.lower() == "authorization"]:
+                    del store[name]
+        return new
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    """An opener with the usual environment proxies and the safe redirect handler."""
+    return urllib.request.build_opener(_SafeRedirectHandler(), urllib.request.ProxyHandler())
 
 
 _SERVER_LOCK = threading.Lock()
@@ -218,11 +273,37 @@ class ChatModel:
                 self._efforts_cache = list(_FALLBACK_EFFORTS)
         return list(self._efforts_cache)
 
-    def _model_entries(self, timeout: float = 30) -> list[Any]:
-        data = self._get_json(self.url + "/models", timeout)
+    def find_models(self, timeout: float = _FIND_TIMEOUT) -> list[str]:
+        """The model names for a person who does not know one yet, capped and cleaned.
+
+        At most `_MAX_MODEL_NAMES` names, each at most `_MAX_MODEL_NAME` characters and
+        without control characters; junk entries are skipped, order and first spelling
+        are kept. Raises NeedsKey, NoModelList, Refused or Offline as `_get_json` does.
+        """
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not (0 < timeout < math.inf):
+            raise ValueError("timeout must be a finite positive number of seconds")
+        entries = self._model_entries(timeout, max_bytes=_MAX_FIND_BYTES)
+        names: list[str] = []
+        seen: set[str] = set()
+        for item in entries:
+            mid = item.get("id") if isinstance(item, dict) else item
+            if (not isinstance(mid, str) or not 0 < len(mid) <= _MAX_MODEL_NAME or mid in seen
+                    or any(unicodedata.category(ch) == "Cc" for ch in mid)):
+                continue
+            seen.add(mid)
+            names.append(mid)
+            if len(names) >= _MAX_MODEL_NAMES:
+                break
+        return names
+
+    def _model_entries(self, timeout: float = 30, max_bytes: int = _MAX_JSON_BYTES) -> list[Any]:
+        if max_bytes == _MAX_JSON_BYTES:
+            data = self._get_json(self.url + "/models", timeout)
+        else:
+            data = self._get_json(self.url + "/models", timeout, max_bytes=max_bytes)
         items = data.get("data") if isinstance(data, dict) else data
         if not isinstance(items, list):
-            raise Offline("server did not return a list of models")
+            raise NoModelList("server did not return a list of models")
         return items
 
     def ask(
@@ -290,7 +371,7 @@ class ChatModel:
         started = time.monotonic()
         deadline = started + timeout
         try:
-            response = urllib.request.urlopen(request, timeout=timeout)
+            response = _opener().open(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             body = b""
             try:
@@ -467,26 +548,53 @@ class ChatModel:
         except (http.client.IncompleteRead, OSError) as error:
             raise Offline(f"the connection broke while reading: {error}") from error
 
-    def _get_json(self, url: str, timeout: float = 30) -> Any:
+    def _get_json(self, url: str, timeout: float = 30, max_bytes: int = _MAX_JSON_BYTES) -> Any:
+        """One GET as JSON, within `timeout` in total and `max_bytes` of body.
+
+        The raised error carries `.status` when the server answered with an HTTP
+        status. HTTP 401/403 raise NeedsKey, other 4xx (but 408/429) Refused, and
+        invalid JSON or an oversized body NoModelList; a server that cannot be
+        reached, is slow, or answers 5xx raises Offline.
+        """
         headers = {"Accept": "application/json", "User-Agent": _UA}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         request = urllib.request.Request(url, headers=headers, method="GET")
+        deadline = time.monotonic() + timeout
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                body = response.read()
+            with _opener().open(request, timeout=timeout) as response:
+                fp = getattr(response, "fp", None) or response
+                body = b""
+                while True:
+                    chunk = self._read_chunk(fp, deadline)
+                    if not chunk:
+                        break
+                    body += chunk
+                    if len(body) > max_bytes:
+                        raise NoModelList("server answer is too large")
         except urllib.error.HTTPError as error:
-            if _is_refusal(error.code):
-                raise Refused(f"server refused the request for {url}: HTTP {error.code}") from error
-            raise Offline(f"server returned HTTP {error.code} for {url}") from error
+            raise _http_error(error) from error
+        except TooSlow as error:
+            raise Offline("server did not answer within the time limit") from error
         except TimeoutError as error:
-            raise Offline(f"server did not answer {url} within {timeout}s") from error
+            raise Offline("server did not answer within the time limit") from error
         except (urllib.error.URLError, OSError) as error:
-            raise Offline(f"cannot reach server: {error}") from error
+            raise Offline("cannot reach server") from error
         try:
             return json.loads(body.decode("utf-8", "replace"))
         except ValueError:
-            raise Offline(f"server sent invalid JSON for {url}") from None
+            raise NoModelList("server sent invalid JSON") from None
+
+
+def find_models(url: str, key: str | None = None, timeout: float = _FIND_TIMEOUT) -> list[str]:
+    """Model names at `url` (OpenAI style `/v1/models`), for a person who does not know one.
+
+    Same address rules as ChatModel: `http://` or `https://` with a host, and the
+    address is normalised to end in `/v1`. The key, when given, is sent only to
+    that address (see `_SafeRedirectHandler`). At most `_FIND_TIMEOUT` seconds
+    unless `timeout` says otherwise.
+    """
+    return ChatModel(url, "__find__", key=key, effort="").find_models(timeout)
 
 
 def _check_messages(messages: list[dict[str, Any]]) -> None:

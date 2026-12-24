@@ -199,6 +199,10 @@ def test_streams_join_and_thoughts_need_open_minds(site):
       window.__chat.diary({seat: 1, turn_no: 6, text: "dear diary"});
     }""")
     assert "Hello there" in page.locator(".c-list").text_content()
+    page.evaluate("""() => { for (const part of ['{"dia', 'ry": "I will \\\\"wait\\\\" for', ' Bea", "mess', 'age": {"to": 1, "text": "Pea'])
+      window.__chat.text({seat: 2, turn_no: 6, text: part}); }""")
+    draft = page.locator(".c-list").text_content()
+    assert 'I will "wait" for Bea' in draft and "Pea" in draft and "{" not in draft and "diary" not in draft
     assert page.locator(".c-thought").count() == 0  # minds closed
     page.locator(".c-tab[data-tab='seat:1']").click()
     assert "thinking piece" not in page.locator(".c-list").text_content()
@@ -297,6 +301,7 @@ def test_waiting_offer_card_and_accept(site):
         "text": "Truce?"}, seat=1)])
     page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 42}])")
     card = page.locator(".c-answer-card")
+    card.first.wait_for(timeout=8000)
     assert card.count() == 1
     # One card only: the offer is not repeated in the list.
     assert page.locator(".c-list .c-offer-card").count() == 0
@@ -309,6 +314,7 @@ def test_waiting_offer_card_and_accept(site):
     assert "break" in summary and summary.endswith(".")
     assert summary.count(".") == 1  # one sentence
     card.get_by_role("button", name="Accept").click()
+    page.wait_for_timeout(100)
     actions = sent(page)
     assert len(actions) == 1
     assert actions[0]["type"] == "answer" and actions[0]["id"] == 42 and actions[0]["answer"] == "accept"
@@ -523,6 +529,7 @@ def test_waiting_answer_before_offer_event(site):
     page = site.new_page()
     page.evaluate("() => window.__chat.compose([{seat: 0, kind: 'answer', id: 99}])")
     card = page.locator(".c-answer-card")
+    card.first.wait_for(timeout=8000)
     assert card.count() == 1
     card.get_by_role("button", name="Accept").click()
     assert sent(page) == [{"type": "answer", "id": 99, "answer": "accept", "sources": []}]
@@ -656,8 +663,9 @@ def test_real_bot_game_events(site):
     while time.time() < deadline:
         status, view = request("GET", f"/api/games/{created['id']}", token=created["host_token"])
         types = {e.get("type") for e in view.get("events", [])} if status == 200 else set()
-        # Quiet turns leave no entry by design, so wait for something worth a line.
-        if types & {"message", "offer", "talked", "conquered", "pact_signed", "black_death", "game_over"}:
+        # Quiet turns leave no entry by design, and the line for a turn comes when the turn has ended.
+        kinds = [e.get("type") for e in view.get("events", [])] if status == 200 else []
+        if "game_over" in types or ("conquered" in kinds and "turn_ended" in kinds[kinds.index("conquered"):]):
             break
         time.sleep(0.25)
     assert view.get("events"), view

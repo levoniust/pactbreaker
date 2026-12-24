@@ -492,10 +492,12 @@ def test_models_screen_add_test_change_remove(web):
 
     card = page.locator(".s-model-card").filter(has_text="Local")
     card.wait_for(timeout=8000)
-    assert card.get_by_text("not tested").count() == 1
+    # adding runs the test by itself: nothing answers on port 9
+    card.locator(".chip", has_text="unsuitable").wait_for(timeout=10000)
+    assert card.locator(".s-model-tested").inner_text().startswith("Last test:")
 
     card.get_by_role("button", name="Test").click()
-    card.locator(".chip", has_text="unsuitable").wait_for(timeout=10000)  # nothing answers on port 9
+    card.locator(".chip", has_text="unsuitable").wait_for(timeout=10000)
     assert card.locator(".s-model-tested").inner_text().startswith("Last test:")
 
     card.get_by_role("button", name="Change").click()
@@ -511,6 +513,161 @@ def test_models_screen_add_test_change_remove(web):
     page.locator("dialog[open]").get_by_role("button", name="Remove", exact=True).click()  # the confirm dialog
     page.locator(".s-model-card").wait_for(state="detached", timeout=8000)
     assert_clean(web)
+
+
+class FinderPair:
+    """A stand-in that reports two models, and nothing for a chat question."""
+
+    daemon_threads = True
+
+    def __init__(self):
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/v1/models"):
+                    self._send(200, {"data": [{"id": "alpha-one"}, {"id": "beta-two"}]})
+                else:
+                    self._send(404, {"error": "no"})
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                if length:
+                    self.rfile.read(length)
+                self._send(404, {"error": "no"})
+
+            def _send(self, status, obj):
+                blob = json.dumps(obj).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(blob)))
+                self.end_headers()
+                self.wfile.write(blob)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self):
+        host, port = self.server.server_address
+        return f"http://{host}:{port}/v1"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def open_add_form(page, cloud=False):
+    page.get_by_role("button", name="A cloud service" if cloud else "On my own computer or network").click()
+    return page.locator("section[aria-label='Add a model']")
+
+
+def test_models_finder_one_model_fills_in_and_suggests_a_name(web):
+    book = BookModel()
+    try:
+        page = open_screen(web, "#/models")
+        page.get_by_role("heading", name="AI models").wait_for(timeout=5000)
+        assert "AI models are the minds your AI players play with." in page.locator(".s-models").inner_text()
+        form = open_add_form(page)
+        assert form.locator(".field > label").all_inner_texts() == [
+            "Address", "Model name", "Name", "Thinking level"]
+        form.get_by_label("Address").fill(book.url[len("http://"):])  # no http://: added by itself
+        page.wait_for_function("() => document.querySelector('[aria-label=\"Address\"]').value.startsWith('http://')")
+        form.locator(".s-find-status").filter(has_text="Found: bookpass").wait_for(timeout=8000)
+        assert not form.get_by_label("Model name").is_visible()
+        assert form.get_by_label("Found models").input_value() == "bookpass"
+        assert form.get_by_label("Name", exact=True).input_value() == "Bookpass"
+        form.get_by_role("button", name="Add the model").click()
+        card = page.locator(".s-model-card").filter(has_text="Bookpass")
+        card.wait_for(timeout=10000)
+        card.locator(".chip", has_text="ready").wait_for(timeout=12000)
+        assert_clean(web)
+    finally:
+        book.stop()
+
+
+def test_models_finder_two_models_choose_then_type_myself(web):
+    pair = FinderPair()
+    try:
+        page = open_screen(web, "#/models")
+        form = open_add_form(page)
+        form.get_by_label("Address").fill(pair.url)
+        form.locator(".s-find-status").filter(has_text="Found: alpha-one, beta-two").wait_for(timeout=8000)
+        found = form.get_by_label("Found models")
+        assert found.locator("option").all_inner_texts() == ["Choose a model", "alpha-one", "beta-two"]
+        assert form.get_by_label("Name", exact=True).input_value() == ""
+        found.select_option(label="beta-two")
+        assert form.get_by_label("Name", exact=True).input_value() == "Beta two"
+        form.get_by_role("button", name="Type a name myself").click()
+        assert form.get_by_label("Model name").is_visible()
+        assert form.get_by_label("Model name").input_value() == "beta-two"
+        form.get_by_label("Model name").fill("custom-name")
+        # going back to the address without changing it must not bring the list back over the typed name
+        form.get_by_label("Address").focus()
+        form.get_by_label("Name", exact=True).focus()
+        page.wait_for_timeout(900)
+        assert form.get_by_label("Model name").input_value() == "custom-name"
+        assert form.get_by_label("Model name").is_visible()
+        form.get_by_role("button", name="Add the model").click()
+        page.locator(".s-model-card").filter(has_text="Beta two").wait_for(timeout=10000)
+        assert_clean(web)
+    finally:
+        pair.stop()
+
+
+def test_models_finder_cloud_waits_for_key_and_keeps_its_key_note(web):
+    book = BookModel()
+    try:
+        page = open_screen(web, "#/models")
+        form = open_add_form(page, cloud=True)
+        assert form.locator(".field > label").all_inner_texts() == [
+            "Address", "Key", "Model name", "Name", "Thinking level"]
+        assert "never shown again" in form.inner_text()
+        form.get_by_label("Address").fill(book.url)
+        page.wait_for_timeout(800)
+        assert form.locator(".s-find-status").inner_text().strip() == ""
+        form.get_by_label("Key").fill("a-test-key")
+        form.locator(".s-find-status").filter(has_text="Found: bookpass").wait_for(timeout=8000)
+        form.get_by_role("button", name="Add the model").click()
+        card = page.locator(".s-model-card").filter(has_text="Bookpass")
+        card.wait_for(timeout=10000)
+        assert "Cloud service" in card.inner_text()
+        assert_clean(web)
+    finally:
+        book.stop()
+
+
+def test_models_finder_dead_address_shows_plain_words_and_keeps_input(web):
+    page = open_screen(web, "#/models")
+    form = open_add_form(page)
+    form.get_by_label("Address").fill("http://127.0.0.1:9/v1")
+    form.locator(".s-find-status").filter(has_text="Nothing answers at this address").wait_for(timeout=8000)
+    assert form.get_by_label("Model name").is_visible()
+    assert form.get_by_label("Name", exact=True).input_value() == ""
+    assert_clean(web)
+
+
+def test_models_finder_screenshots(web):
+    book = BookModel()
+    try:
+        made = []
+        for viewport in ((1280, 800), (820, 1180), (390, 844)):
+            page = open_screen(web, "#/models", viewport)
+            form = open_add_form(page)
+            form.get_by_label("Address").fill(book.url)
+            form.locator(".s-find-status").filter(has_text="Found: bookpass").wait_for(timeout=8000)
+            page.wait_for_timeout(150)
+            made.append(web.screenshot_page(page, f"start-models-finder-{viewport[0]}x{viewport[1]}"))
+        assert len(made) == 3
+        assert_clean(web)
+    finally:
+        book.stop()
 
 
 def test_new_game_offers_to_add_a_model_and_keeps_the_table(web):

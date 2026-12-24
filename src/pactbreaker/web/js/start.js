@@ -13,6 +13,8 @@ import { clear, confirmDialog, dialog, duration, el, field, loadCss, store, toas
 
 const NAME_KEY = "pactbreaker.name";
 const SEATS_KEY = "pactbreaker.new-seats"; // the table of seats, so typed names stay
+const testing = new Set(); // ids of the models a test is running for
+let startTest = null; // the id of a model just added: its card starts the test
 const TESTS_KEY = "pactbreaker.model-tests"; // {modelId: {verdict, why, seconds, legal, efforts, at}}
 const SECONDS_KEY = "pactbreaker.model-seconds"; // {modelId: seconds} — what the time estimate uses
 const ADMIN_KEY = "pactbreaker.admin"; // the same key api.js keeps the admin token under
@@ -1321,7 +1323,7 @@ function modelsScreen(container) {
     clear(root);
     root.appendChild(el("h1", { tabindex: -1 }, "AI models"));
     root.appendChild(el("p", { class: "s-help" },
-      "Every AI seat draws its mind from this book. A key is stored in the server's model book file and is never shown again."));
+      "AI models are the minds your AI players play with."));
 
     const list = el("div", { class: "grid s-model-list" });
     for (const model of models) list.appendChild(modelCard(model, refresh));
@@ -1354,8 +1356,8 @@ function modelCard(model, refresh) {
   const testButton = el("button", {
     type: "button",
     onclick: async () => {
-      testButton.disabled = true;
-      testButton.textContent = "Testing…";
+      testing.add(model.id);
+      showTesting();
       try {
         const result = await api.testModel(model.id);
         saveTest(model.id, result);
@@ -1363,9 +1365,13 @@ function modelCard(model, refresh) {
       } catch (error) {
         toast(error.message, "error");
       }
-      refresh();
+      testing.delete(model.id);
+      if (testButton.isConnected || document.querySelector(".s-models")) refresh();
     },
   }, "Test");
+  const showTesting = () => { testButton.disabled = true; testButton.textContent = "Testing…"; };
+  if (testing.has(model.id)) showTesting();
+  if (startTest === model.id) { startTest = null; testButton.click(); }
   card.appendChild(el("div", { class: "row" },
     testButton,
     el("button", { type: "button", class: "quiet", onclick: () => changeModel(model, refresh) }, "Change"),
@@ -1410,28 +1416,157 @@ function testWords(modelId) {
   return `Last test: ${parts.join("; ")}.${entry.why ? ` ${entry.why}` : ""}`;
 }
 
-function modelFormBody(existing, withKeyNote) {
+function modelFormBody(existing) {
   const name = el("input", { type: "text", maxlength: 200, value: existing ? existing.name : "", "aria-label": "Name" });
-  const url = el("input", { type: "text", value: existing ? existing.url : "", placeholder: "http://127.0.0.1:1234/v1", "aria-label": "Address" });
+  const url = el("input", { type: "text", value: existing ? existing.url : "", placeholder: "127.0.0.1:1234/v1", "aria-label": "Address" });
   const model = el("input", { type: "text", maxlength: 500, value: existing ? existing.model : "", placeholder: "the model name the service uses", "aria-label": "Model name" });
   const effort = el("select", { "aria-label": "Thinking level" });
   for (const level of EFFORT_LEVELS) effort.appendChild(el("option", { value: level }, level));
   effort.value = existing && existing.effort ? existing.effort : "xhigh";
   const fields = [
-    field({ label: "Name", help: "What the seat and the cards call it.", input: name }),
-    field({ label: "Address", help: "Where the model lives. It must start with http:// or https://", input: url }),
+    field({ label: "Address", help: "Where the model lives. Add http:// if it is missing.", input: url }),
     field({ label: "Model name", help: "The model the service answers with.", input: model }),
+    field({ label: "Name", help: "What the seat and the cards call it.", input: name }),
     field({ label: "Thinking level", help: "How hard it thinks by default.", input: effort }),
   ];
-  if (withKeyNote) {
-    fields.push(el("p", { class: "s-help" },
-      "Cloud services charge per use. The key is stored in the server's model book file and is never shown again."));
-  }
   return { fields, name, url, model, effort };
 }
 
+const FIND_DEBOUNCE_MS = 500;
+
+function normalizeAddress(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  if (/^https?:\/\//i.test(value)) return value;
+  if (/^https?:/i.test(value)) return value.replace(/^(https?):\/*/, "$1://");
+  return `http://${value}`;
+}
+
+function friendlyName(modelName) {
+  const last = String(modelName || "").split("/").pop().trim();
+  const words = last.replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "";
+}
+
+function attachModelFinder({ name, url, model, modelField, keyInput = null, status }) {
+  const modelId = model.id;
+  let timer = null;
+  let sequence = 0;
+  let cancelled = false;
+  let select = null;
+  let manualButton = null;
+  let asked = { address: null, key: null }; // what the last search was for
+
+  function suggestName(modelName) {
+    if (name.value.trim() === "") name.value = friendlyName(modelName);
+  }
+
+  function showInput() {
+    if (select) select.remove();
+    if (manualButton) manualButton.remove();
+    select = null;
+    manualButton = null;
+    model.id = modelId;
+    model.hidden = false;
+  }
+
+  function showSelect(models) {
+    const previous = model.value.trim();
+    if (select) select.remove();
+    if (manualButton) manualButton.remove();
+    select = el("select", { id: modelId, "aria-label": "Found models" });
+    select.appendChild(el("option", { value: "" }, "Choose a model"));
+    for (const item of models) select.appendChild(el("option", { value: item }, item));
+    if (models.length === 1 || models.includes(previous)) {
+      select.value = models.length === 1 ? models[0] : previous;
+      model.value = select.value;
+      if (models.length === 1) suggestName(models[0]);
+    } else {
+      model.value = previous;  // keep a name typed by hand, even if it is not in the list
+    }
+    const pick = () => {
+      model.value = select.value;
+      if (select.value) suggestName(select.value);
+    };
+    select.addEventListener("change", pick);
+    select.addEventListener("input", pick);
+    modelField.appendChild(select);
+    model.hidden = true;
+    manualButton = el("button", {
+      type: "button", class: "quiet s-find-manual",
+      onclick: () => {
+        if (select) model.value = select.value;
+        showInput();
+        model.focus();
+      },
+    }, "Type a name myself");
+    modelField.appendChild(manualButton);
+  }
+
+  function currentKey() {
+    return keyInput ? keyInput.value.trim() : "";
+  }
+
+  async function run() {
+    if (cancelled) return;
+    const address = normalizeAddress(url.value);
+    if (address) url.value = address;
+    const key = currentKey();
+    if (!address || (keyInput && !key)) {
+      asked = { address: null, key: null };
+      showInput();
+      status.textContent = "";
+      return;
+    }
+    if (address === asked.address && key === asked.key) return; // one search for one address: leaving the field is no reason
+    asked = { address, key };
+    const mySequence = ++sequence;
+    const stale = () => cancelled || mySequence !== sequence
+      || url.value !== address || currentKey() !== key;
+    status.textContent = "Looking...";
+    status.setAttribute("aria-busy", "true");
+    try {
+      const result = await api.findModels(address, key || undefined);
+      if (stale()) return;
+      const models = Array.isArray(result && result.models) ? result.models : [];
+      if (!models.length) {
+        showInput();
+        status.textContent = "No models found at this address.";
+        return;
+      }
+      showSelect(models);
+      status.textContent = `Found: ${models.join(", ")}`;
+    } catch (error) {
+      if (stale()) return;
+      asked = { address: null, key: null }; // a failed search may be tried again
+      showInput();
+      status.textContent = error && error.message ? error.message : "Nothing answers at this address.";
+    } finally {
+      if (!cancelled && mySequence === sequence) status.removeAttribute("aria-busy");
+    }
+  }
+
+  function schedule() {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; run(); }, FIND_DEBOUNCE_MS);
+  }
+
+  url.addEventListener("input", schedule);
+  url.addEventListener("blur", () => { if (timer !== null) { clearTimeout(timer); timer = null; } run(); });
+  if (keyInput) {
+    keyInput.addEventListener("input", schedule);
+    keyInput.addEventListener("blur", () => { if (timer !== null) { clearTimeout(timer); timer = null; } run(); });
+  }
+  return function cancel() {
+    cancelled = true;
+    sequence += 1;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+}
+
 function changeModel(model, refresh) {
-  const form = modelFormBody(model, false);
+  const form = modelFormBody(model);
   dialog({
     title: `Change ${model.name}`,
     body: el("div", { class: "stack" },
@@ -1479,34 +1614,47 @@ function addModelForm(refresh) {
   const formBox = el("div", { class: "stack stack--tight", hidden: true });
   whereRow.appendChild(el("button", {
     type: "button",
+    "aria-pressed": "false",
     onclick: () => showForm(false),
   }, "On my own computer or network"));
   whereRow.appendChild(el("button", {
     type: "button",
+    "aria-pressed": "false",
     onclick: () => showForm(true),
   }, "A cloud service"));
   panel.appendChild(whereRow);
   panel.appendChild(formBox);
 
+  let cancelFinder = null;
+
   function showForm(cloud) {
+    [...whereRow.children].forEach((button, i) => button.setAttribute("aria-pressed", String((i === 1) === cloud)));
+    if (cancelFinder) { cancelFinder(); cancelFinder = null; }
     clear(formBox);
     formBox.hidden = false;
-    const form = modelFormBody(null, cloud);
+    const form = modelFormBody(null);
+    const status = el("p", { class: "s-find-status", role: "status", "aria-live": "polite" });
+    form.fields.splice(2, 0, status);
     const keyInput = cloud
       ? el("input", { type: "password", value: "", "aria-label": "Key" })
       : null;
     if (keyInput) {
-      form.fields.splice(3, 0, field({ label: "Key", help: "Stored in the server's model book file, never shown again.", input: keyInput }));
+      form.fields.splice(1, 0, field({ label: "Key", input: keyInput }));
       form.fields.push(el("p", { class: "s-help" },
-        "A cloud service charges per use. Keep a limit on the key so one game cannot spend it all."));
+        "The key is stored in the server's model book file and is never shown again. "
+        + "A cloud service charges per use. Keep a limit on the key so one game cannot spend it all."));
     }
+    cancelFinder = attachModelFinder({
+      name: form.name, url: form.url, model: form.model,
+      modelField: form.model.parentElement, keyInput, status,
+    });
     const addButton = el("button", {
       type: "button",
       class: "primary",
       onclick: async () => {
         const body = {
           name: form.name.value.trim(),
-          url: form.url.value.trim(),
+          url: normalizeAddress(form.url.value),
           model: form.model.value.trim(),
           effort: form.effort.value,
           cloud,
@@ -1517,10 +1665,14 @@ function addModelForm(refresh) {
         }
         if (cloud && keyInput && keyInput.value.trim()) body.key = keyInput.value.trim();
         try {
-          await api.addModel(body);
+          addButton.disabled = true;
+          const added = await api.addModel(body);
+          if (!cloud) startTest = added?.id ?? null; // a cloud service costs money: there the person presses Test
           toast(`Added ${body.name}.`, "good");
+          if (cancelFinder) { cancelFinder(); cancelFinder = null; }
           refresh();
         } catch (error) {
+          addButton.disabled = false;
           toast(error.message, "error");
         }
       },
@@ -1534,7 +1686,7 @@ function addModelForm(refresh) {
 
 // a small dialog to add a model from the new game seat, and come back with the table as it was
 function addModelDialog(done) {
-  const form = modelFormBody(null, false);
+  const form = modelFormBody(null);
   const cloudSelect = el("select", { "aria-label": "Where does it live" });
   cloudSelect.appendChild(el("option", { value: "local" }, "On my own computer or network"));
   cloudSelect.appendChild(el("option", { value: "cloud" }, "A cloud service"));
@@ -1556,7 +1708,7 @@ function addModelDialog(done) {
     if (!answer) return;
     const body = {
       name: form.name.value.trim(),
-      url: form.url.value.trim(),
+      url: normalizeAddress(form.url.value),
       model: form.model.value.trim(),
       effort: form.effort.value,
       cloud: cloudSelect.value === "cloud",

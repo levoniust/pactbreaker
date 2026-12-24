@@ -181,6 +181,11 @@ export const api = {
   addModel(m) {
     return call("POST", "/api/models", m, adminToken());
   },
+  findModels(url, key) {
+    const body = { url };
+    if (key) body.key = key;
+    return call("POST", "/api/models/find", body, adminToken(), 12000);
+  },
   removeModel(id) {
     return call("DELETE", `/api/models/${enc(id)}`, undefined, adminToken());
   },
@@ -431,6 +436,7 @@ export function live(id, options = {}) {
       const [blocks, rest] = extractBlocks(buffer);
       buffer = rest;
       for (const block of blocks) {
+        if (closed) return; // the rest of this piece came for somebody who has left
         const record = parseBlock(block);
         if (record) handleRecord(record);
       }

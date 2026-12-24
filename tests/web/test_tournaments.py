@@ -76,7 +76,7 @@ def create_enabled(page):
 def test_list_empty(web):
     page = open_screen(web, "#/tournaments")
     page.get_by_role("heading", name="Tournaments").wait_for(timeout=5000)
-    assert page.get_by_text("No tournaments yet").count() == 1
+    page.get_by_text("No tournaments yet").wait_for(timeout=8000)
     assert page.get_by_role("button", name="New tournament").is_visible()
     assert_clean(web)
 
