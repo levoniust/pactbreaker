@@ -1149,8 +1149,8 @@ def test_odd_inputs_only_ruleerror_and_unchanged():
 
 
 @T
-def test_an_attack_earlier_in_the_signing_turn_counts_for_a_joint_target():
-    """The rules of the plan do not settle this case; the test holds what the game does until the owner decides."""
+def test_an_attack_earlier_in_the_signing_turn_does_not_count_for_a_joint_target():
+    """Decided by the owner on 12-24: only attacks after the signing count."""
     settings = Settings(players=3, start_pool=0, final_plague_round=0, idle_turns=99)
     game = _new_game(settings, [0, 0, 1, 2, 2, 1, 1, 2, 2, 2, 2, 2], [0, 1, 2],
                      ScriptedDice(rolls=[6, 6, 6, 1, 1], picks=[]))
@@ -1160,7 +1160,35 @@ def test_an_attack_earlier_in_the_signing_turn_counts_for_a_joint_target():
                                                     "stakes": {}, "sweeteners": {}, "target": 1}, "sources": []})
     game.act(2, {"type": "answer", "id": 0, "answer": "accept", "sources": []})
     game.act(0, {"type": "end_turn"})
-    assert game.state.pacts[-1].tried == [0]
+    assert game.state.pacts[-1].tried == []
+
+
+@T
+@pytest.mark.parametrize("before,rolls,tried", [
+    (False, [6, 6, 6, 1, 1], [0]),  # signed first, then taken
+    (True, [6, 6, 6, 1, 1, 6, 6, 6, 1, 1], [0]),  # one land before, another one after the signing
+])
+def test_attacks_after_the_signing_count_in_the_same_turn(before, rolls, tried):
+    settings = Settings(players=3, start_pool=0, final_plague_round=0, idle_turns=99)
+    game = _new_game(settings, [0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2], [0, 1, 2], ScriptedDice(rolls=rolls, picks=[]))
+    due = game.state.turn.armies_due
+    game.act(0, {"type": "place", "placements": [{"territory": 1, "armies": due}]})
+    at = 1
+
+    def take(src):
+        dst = next(n for n in game.state.world.neighbours(src) if game.state.owner[n] == 1)
+        game.act(0, {"type": "attack", "from": src, "to": dst, "stop_when_armies_left": 1})
+        assert game.state.owner[dst] == 0
+        return dst
+
+    if before:
+        at = take(at)
+    game.act(0, {"type": "offer", "to": 2, "terms": {"kind": "joint_target", "rounds": 2, "secret": False,
+                                                    "stakes": {}, "sweeteners": {}, "target": 1}, "sources": []})
+    game.act(2, {"type": "answer", "id": 0, "answer": "accept", "sources": []})
+    take(at)
+    game.act(0, {"type": "end_turn"})
+    assert game.state.pacts[-1].tried == tried
 
 
 @T

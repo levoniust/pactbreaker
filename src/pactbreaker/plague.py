@@ -149,11 +149,30 @@ def record_attack(state, defender: int | None, free_before: int, defenders: int,
     state.turn.fail_chance *= 1.0 - chance
     if isinstance(defender, int) and not isinstance(defender, bool):
         state.turn.fail_by_target[defender] = state.turn.fail_by_target.get(defender, 1.0) * (1.0 - chance)
+        _since_signing(state, state.turn.seat, defender, chance, captured)
     if captured:
         state.turn.captured = True
         if isinstance(defender, int) and not isinstance(defender, bool) and defender not in state.turn.captured_from:
             state.turn.captured_from.append(defender)
     return chance
+
+
+def _since_signing(state, seat: int, defender: int | None, chance: float, captured: bool) -> None:
+    """Attacks on the target of a joint-target pact that was signed earlier in this turn."""
+    for pact in state.pacts:
+        if (pact.status == "active" and pact.signed_turn == state.turn_no and seat in (pact.a, pact.b)
+                and pact.terms.get("kind") == "joint_target" and pact.terms.get("target") == defender):
+            pact.fail_since *= 1.0 - chance
+            pact.took_since = pact.took_since or captured
+
+
+def tried_target(state, pact) -> bool:
+    """A real try of the active seat against the pact's target; in the turn of the signing only what came after it."""
+    target = pact.terms.get("target")
+    if pact.signed_turn != state.turn_no:
+        return real_try(state, target=target)
+    need = getattr(state.settings, "effort_share", 0.5) * state.turn.best_by_target.get(target, 0.0)
+    return pact.took_since or (need > 0 and 1.0 - pact.fail_since >= need)
 
 
 def turn_chance(state) -> float:
@@ -220,7 +239,7 @@ def end_turn(state, seat, dice, emit) -> None:
         if not isinstance(pact.terms, dict) or pact.terms.get("kind") != "joint_target":
             continue
         target = pact.terms.get("target")
-        if isinstance(target, int) and not isinstance(target, bool) and real_try(state, target=target):
+        if isinstance(target, int) and not isinstance(target, bool) and tried_target(state, pact):
             if seat not in pact.tried:
                 pact.tried.append(seat)
     player.idle_streak = streak

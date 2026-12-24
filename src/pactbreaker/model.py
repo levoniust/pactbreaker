@@ -172,6 +172,10 @@ class Pact:
     status: str = "active"  # active | ended (time ran out, agreed, or two players left) | broken | void (a party was eliminated)
     broken_by: int | None = None
     taken: list[int] = field(default_factory=list)  # shared_border: named lands taken since the signing, they no longer count
+    # joint_target: in the turn of the signing only attacks after it count (signed_turn: turn_no then; -1 in older saves)
+    signed_turn: int = -1
+    fail_since: float = 1.0  # chance that every attack on the target since the signing fails, in that turn
+    took_since: bool = False  # a land of the target taken since the signing, in that turn
 
 
 @dataclass

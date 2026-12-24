@@ -63,7 +63,7 @@ const SUMMARY_TYPES = new Set(["conquered", "pact_signed", "pact_broken", "pact_
 const KIND_SENTENCES = {
   ceasefire: "Neither side may attack the other.",
   shared_border: "Neither side may keep too many armies on the named border lands.",
-  joint_target: "Both sides promise to attack the same player.",
+  joint_target: "Both sides promise to attack the same player. Only attacks after signing count.",
   end_pact: "The named pact ends early and its deposits come back.",
 };
 

@@ -188,9 +188,9 @@ def test_attack_suggest_chooses_without_sending(page_game):
     assert to_attack(page)
     before = view_of(page._web, game)
     page.get_by_role("button", name="Suggest", exact=True).click()
-    page.locator(".g-advice, .g-region", has_text=re.compile("^(Suggested|No good attack|With it all of)")).wait_for(timeout=6000)
+    page.locator(".g-advice, .g-region", has_text=re.compile("^(Suggested|No good attack|With it all of)")).first.wait_for(timeout=6000)
     # the map is random: now and then no attack has a chance of 60 %, and then nothing may be chosen
-    chosen = 0 if "No good attack" in page.locator(".g-advice, .g-region").inner_text() else 1
+    chosen = 0 if "No good attack" in " ".join(page.locator(".g-advice, .g-region").all_inner_texts()) else 1
     assert page.locator(".pb-land.pb-from").count() == chosen
     assert page.locator(".pb-land.pb-to").count() == chosen
     after = view_of(page._web, game)

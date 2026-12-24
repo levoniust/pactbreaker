@@ -200,6 +200,7 @@ def turn_chance(state) -> float                  # 1 - fail_chance
 def needed(state) -> float                       # effort_share * best_chance
 def real_try(state, target: int | None = None) -> bool   # captured, or turn_chance >= needed; with target: only attacks on that seat
 def next_loss(state, seat) -> int
+def tried_target(state, pact) -> bool            # real_try against its target; in the turn of the signing only attacks after it
 def end_turn(state, seat, dice, emit) -> None    # marks `tried` in joint pacts, idle count, Black Death
 def final_plague(state, dice, emit) -> None      # at the end of round final_plague_round and every later one, all players at once
 def take_armies(armies: dict[int, int], count: int, dice) -> dict[int, int]   # {territory: lost}, last armies only when all are at 1

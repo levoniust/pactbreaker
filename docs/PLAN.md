@@ -127,7 +127,7 @@ The game never blocks the breaking of a pact. It only records it.
 - Shared border: if one of the named territories you still own holds more than N armies at the end of your own turn.
   Territories taken later do not count.
 - Joint target: if you made no real try against the target before the deadline (same meaning as under Black Death, but compared
-  with the best chance against that target). This is judged per player. If the target is eliminated before you tried, or was never within your reach, the
+  with the best chance against that target). Only attacks after the signing count. This is judged per player. If the target is eliminated before you tried, or was never within your reach, the
   pact ends for you as neither kept nor broken.
 
 **Pact yield (setting `pact_yield`, 0 to 3, default 0):** at reinforcement a player gets this many extra armies for every *public* ceasefire that is still active, was signed in an earlier round, and whose partner is still alive — at most one per partner. A broken, ended or secret ceasefire gives nothing, and no yield is paid when only two players are left.
@@ -472,6 +472,8 @@ A phase is finished only when everything under **Done when** has passed.
   that, the same maps are played with and without talking, and what we measure (such as broken pacts and land changing
   hands) and how big the difference must be is fixed **before** the test. If there is no difference, the talking is
   decoration and must be redesigned.
+- **Outcome (2026-12-24):** neither of the two tests was passed (docs/TALK-TEST.md, docs/TALK-TEST-2.md). The owner accepted
+  the pacts as they are.
 
 **A5. Server, saves and replay**
 - [ ] API with live updates, autosave, resume, save slots, export and import, replay

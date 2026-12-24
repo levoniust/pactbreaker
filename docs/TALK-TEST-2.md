@@ -46,3 +46,5 @@ to more fighting can therefore not be said.
 first test, and in this one the difference is too small to tell from chance. The focus on one victim rose by about the same in both tests
 (+11.4 % and +10.5 %), below the bar both times. A guess, not shown by these tests: a ceasefire moves a war to another neighbour more than it
 prevents it. The bar stays where it was. There is no third try with the same idea; what happens next is for the owner to decide.
+
+**Decision, 2026-12-24.** The owner accepted the pacts as they are, although the test was not passed. `pact_yield` stays off.

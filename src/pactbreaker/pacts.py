@@ -425,6 +425,7 @@ def sign(state, a, b, terms, sources_a, sources_b, emit) -> Pact:
         stakes={a: stake_a, b: stake_b},
         sweeteners={a: sweet_a, b: sweet_b},
         collected=False,
+        signed_turn=state.turn_no,
     )
     state.pacts.append(pact)
     _emit(

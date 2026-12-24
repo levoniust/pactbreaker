@@ -202,6 +202,4 @@ final-plague batches, by territories/armies before the hit), and
 
 ## What became of the finding
 
-Not changed: whether an attack in the signing turn, made before the signature, counts for a joint target is a question
-of the pact rules that docs/PLAN.md does not settle. It waits for the owner's decision about the pact rules (gate A4).
-The test states what the game does today.
+Fixed on 12-24 after a decision of the owner: only attacks after the signing count for a joint target.
