@@ -428,7 +428,8 @@ export function show(container, params) {
     } else if (isInt(turnSeat)) {
       const info = seatInfo(turnSeat);
       statusLine.appendChild(el("span", { class: `g-status-who g-seat-${turnSeat}` },
-        `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}${turnSeat === mySeat() ? " — your turn" : ""}`));
+        turnSeat === mySeat() ? `${info.mark} Your turn: ${{ reinforce: "place", attack: "attack", move: "move" }[phaseNow()] || phaseLabel(phaseNow())}`
+          : `${info.mark} ${info.name} is ${phaseLabel(phaseNow())}`));
     }
     if (phaseNow() !== "over" && status?.state === "running" && isInt(turnSeat) && turnSeat !== mySeat()) {
       statusLine.appendChild(document.createTextNode(seconds >= 3 ? ` (thinking for ${seconds} seconds)` : " ..."));

@@ -11,7 +11,6 @@ import http.server
 import json
 import os
 import socket
-import socketserver
 import tempfile
 import threading
 import time
@@ -169,8 +168,7 @@ class _FakeSpeech:
         self.max_inflight = 0  # the high-water mark of that
         outer = self
 
-        class Handler(socketserver.ThreadingMixIn, http.server.BaseHTTPRequestHandler):
-            daemon_threads = True
+        class Handler(http.server.BaseHTTPRequestHandler):
 
             def do_POST(self):
                 with outer.lock:
@@ -200,7 +198,7 @@ class _FakeSpeech:
             def log_message(self, *args):
                 pass
 
-        self.httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -791,12 +789,12 @@ def test_speech_odd_answers(tmp_path):
 
 def test_speech_parallel_limit_and_busy(monkeypatch):
     """At most MAX_PARALLEL requests at once; the rest fail quickly with 'busy', nothing hangs."""
-    monkeypatch.setattr(speech_mod, "TIMEOUT", 0.6)
+    monkeypatch.setattr(speech_mod, "TIMEOUT", 2.4)
     fake = _FakeSpeech()
     slow = threading.Semaphore(0)
 
     def slow_reply(body):
-        time.sleep(0.5)  # both slots busy for half a second
+        time.sleep(1.4)  # both slots busy; the reserve of a second is for a busy computer
         return (200, "audio/wav", WAV)
 
     fake.reply = slow_reply
@@ -822,7 +820,7 @@ def test_speech_parallel_limit_and_busy(monkeypatch):
         elapsed = time.monotonic() - start
         assert all(not t.is_alive() for t in threads), "a say() hung"
         assert elapsed < 6.0, f"the four say() calls took {elapsed:.1f}s"
-        assert fake.max_inflight <= 2, f"more than MAX_PARALLEL at once: {fake.max_inflight}"
+        assert fake.max_inflight == 2, f"not exactly MAX_PARALLEL at once: {fake.max_inflight}"
         ok = [i for i, value in results.items() if value == WAV]
         failed = [i for i, value in results.items() if value != WAV]
         assert len(ok) >= 2, results  # the slots did work
