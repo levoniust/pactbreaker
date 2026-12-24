@@ -382,6 +382,8 @@ def check_map(data) -> list[str]:
                     if not (_is_finite(point[0]) and _is_finite(point[1])):
                         bad = True
                         break
+                    if not all(COORD_MIN <= c <= COORD_MAX for c in point):
+                        bad = True  # the search for neighbours below would take a very long time with a far point
                 if not bad:
                     points = _dedupe([(float(p[0]), float(p[1])) for p in polygon])
                     if len(points) < MIN_POINTS:

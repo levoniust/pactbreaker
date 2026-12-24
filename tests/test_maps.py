@@ -153,10 +153,12 @@ def test_check_map_region_without_lands():
 
 def test_check_map_not_connected():
     data = lattice_map(cols=3, rows=2)
-    for land in data["lands"][3:]:  # move the second row far away
+    lowest = max(point[1] for land in data["lands"] for point in land["polygon"])
+    for land in data["lands"][3:]:  # move the second row to the far edge, still on the map
         for point in land["polygon"]:
-            point[1] += 900.0
-        land["y"] += 900.0
+            point[1] += 1000.0 - lowest
+        land["y"] += 1000.0 - lowest
+    assert not any("outside the map" in p for p in check_map(data))
     assert any("not all connected" in p for p in check_map(data))
 
 

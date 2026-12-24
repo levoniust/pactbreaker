@@ -1158,7 +1158,9 @@ class TokenVault:
                 parent, f".{os.path.basename(self.path)}.tmp.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}")
             fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
-                os.write(fd, text.encode("utf-8"))
+                left = memoryview(text.encode("utf-8"))
+                while left:  # a nearly full disk may take only a part, without an error
+                    left = left[os.write(fd, left):]
                 os.fsync(fd)
             finally:
                 os.close(fd)
