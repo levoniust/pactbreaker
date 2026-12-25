@@ -1503,7 +1503,7 @@ export function show(container, params) {
   function renderAttack(panel) {
     const freeFrom = attackFrom !== null ? freeOf(attackFrom) : 0;
     let heading = "Attack?";
-    let text = CLICK + " a bright enemy land to attack it: the percentage is your chance to win. You can also stop here.";
+    let text = CLICK + " a bright enemy land to attack it: the percentage is your chance to win, a filled one is good. You can also stop here.";
     if (attackFrom !== null && attackTo === null) {
       heading = `From ${landName(attackFrom)}`;
       text = `${landName(attackFrom)} has ${freeFrom} ${freeFrom === 1 ? "army" : "armies"} free to fight and can attack ${targetNames(attackFrom)}. ${CLICK} the one you want: its percentage is your chance to win.`;

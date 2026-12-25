@@ -745,3 +745,15 @@ def test_a_press_on_a_chance_chooses_the_land_it_belongs_to(gweb):
     print("pressed", pressed, "wrong", len(wrong))
     assert pressed >= 10 and not wrong, (pressed, wrong)
     assert_clean(gweb)
+
+
+def test_good_and_poor_chances_look_different(gweb):
+    page = open_game(gweb, gweb.new_game(["person", "bot"], settings=quick_settings()))
+    assert to_attack(page)
+    page.wait_for_timeout(500)
+    labels = page.evaluate("""() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none'
+        && el.textContent.includes('%')).map(el => [el.textContent, el.classList.contains('is-good'), el.classList.contains('is-poor')])""")
+    assert labels
+    for text, good, poor in labels:
+        percent = float(text.strip("<>%"))
+        assert (good, poor) == (percent >= 70, percent < 40), text

@@ -271,6 +271,8 @@ function normalizeAttack(rollsInput) {
 
 let mapCounter = 0;
 
+const GOOD_CHANCE = 70;
+const POOR_CHANCE = 40;
 const TAGS = new Set(["lost", "pact"]); // words on a land; every other badge is a chance
 
 export function createMap(container, worldInput, themeInput) {
@@ -612,7 +614,7 @@ export function createMap(container, worldInput, themeInput) {
       owner: clamp(10 / eff, 12, 48),
       reserved: clamp(10 / eff, 11, 40),
       region: clamp(10 / eff, 16, 48),
-      badge: clamp(11 / eff, 14, 40),
+      badge: clamp(12.5 / eff, 14, 44),
     };
   }
 
@@ -965,6 +967,9 @@ export function createMap(container, worldInput, themeInput) {
         && (selection.choices.has(id) || selection.to === id));
       entry.badge.style.display = show ? "" : "none";
       for (const tag of TAGS) entry.badge.classList.toggle(`is-${tag}`, word === tag);
+      const percent = show && !TAGS.has(word) ? Number(String(word).replace(/[^0-9.]/g, "") || NaN) : NaN;
+      entry.badge.classList.toggle("is-good", percent >= GOOD_CHANCE); // seen without reading every number
+      entry.badge.classList.toggle("is-poor", percent < POOR_CHANCE);
       if (show && entry.badgeText) entry.badgeText.textContent = selection.badges.get(id);
     }
   }

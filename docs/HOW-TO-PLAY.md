@@ -412,6 +412,26 @@ time away continues from where it left off.
 
 ---
 
+## If you started the game
+
+Whoever starts a game runs it, also while playing in it. **Pause** is at the top of the screen, the rest is under
+**Options**.
+
+- **Pause.** The turn that is being played is finished first, then everything waits. The same button goes on.
+- **Stop.** The game is saved and stops after the action that is under way. You can go on later from the same screen.
+- **Replace a player.** An AI model or a simple bot takes over a seat, with all its lands, armies and pacts. The
+  game then no longer counts for the ratings. Models that cost money are listed only when the game was started with
+  a limit for paid questions. If you hand over your own seat, you stay and watch as the host.
+- **Free a seat.** For a friend who has lost the browser or cannot go on. You get a link and a code. Whoever joins
+  with it takes over the seat and sees everything that player knew. The old browser can no longer play.
+- **Copy a link for watching.** Watchers see the map, public talk and public pacts. Private talk, secret pacts and
+  thoughts stay hidden from them until the game is over. **End the watch link** shuts them out again.
+
+**Playing with friends.** Start a game with seats for friends and send them the link or the code. They type a name
+and are in. If two people want the same seat, the first one gets it, and the other is shown what is still free.
+
+---
+
 ## One-page summary
 
 **Setup:** 2–6 players (4 default), territories dealt evenly with the leftovers empty, starting armies of 2 per

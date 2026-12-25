@@ -238,6 +238,10 @@
   stroke: var(--bg, #000);
   stroke-width: 3;
 }
+.pb-badge.is-good .pb-badge-bg { fill: var(--text, #e8f6ff); }
+.pb-badge.is-good .pb-badge-text { fill: var(--bg, #000); stroke: none; }
+.pb-badge.is-poor .pb-badge-bg { stroke-opacity: 0.35; }
+.pb-badge.is-poor .pb-badge-text { fill-opacity: 0.8; }
 .pb-badge.is-lost .pb-badge-bg {
   stroke: var(--warn);
   stroke-dasharray: 4 3;
