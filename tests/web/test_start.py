@@ -347,8 +347,16 @@ def test_only_watching_needs_no_name(web):
     assert page.locator(".a-timeline").is_hidden() and page.locator(".a-highlights").is_hidden()
     assert page.locator(".a-tab:visible").count() == 1
     assert page.get_by_role("button", name="Play on from here").count() == 0
+    # the news list ends at the moment on the map, whatever is still to come
+    page.get_by_role("button", name="Pause", exact=True).click()
+    for _ in range(12):
+        assert page.locator(".a-narration li").last.get_attribute("class") == "a-now"
+        page.get_by_role("button", name="Next event").click(timeout=3000)
+    assert page.get_by_role("button", name="Next betrayal").is_hidden()
     page.get_by_role("button", name="Show the result").click()
     page.get_by_role("heading", name=re.compile("won · |No winner")).wait_for(timeout=3000)
+    assert page.locator(".a-narration li").last.get_attribute("class") != "a-now"
+    assert page.get_by_role("button", name="Next betrayal").is_visible()
     assert page.locator(".a-timeline").is_visible() and page.locator(".a-chart-line").count() == 2
     assert page.get_by_role("button", name="Show the result").count() == 0
     assert_clean(web)

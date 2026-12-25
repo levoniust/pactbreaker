@@ -465,6 +465,7 @@ function showReplay(container, id) {
     const nextBetrayal = events.findIndex((ev, i) => i > index && ev?.type === "pact_broken");
     importantButton.disabled = nextImportant === -1;
     betrayalButton.disabled = nextBetrayal === -1;
+    betrayalButton.hidden = endHidden; // grey, it would tell that nobody breaks a pact any more
     importantButton.dataset.target = String(nextImportant);
     betrayalButton.dataset.target = String(nextBetrayal);
     for (const entry of clusterButtons) entry.button.classList.toggle("a-now", entry.indices.includes(index));
@@ -480,14 +481,15 @@ function showReplay(container, id) {
     clear(narrationList);
     if (!currentBoard) return;
     const before = [];
-    for (let j = index; j >= 0 && before.length < 5; j -= 1) {
+    const past = endHidden ? 9 : 5; // whoever watches a new game reads what was, never what comes
+    for (let j = index; j >= 0 && before.length < past; j -= 1) {
       const s = sentenceFor(j);
       if (s) before.push({ j, s });
     }
     before.reverse();
     const after = [];
     let board = currentBoard;
-    for (let j = index + 1; j < events.length && after.length < 4; j += 1) {
+    for (let j = index + 1; !endHidden && j < events.length && after.length < 4; j += 1) {
       if (isObj(events[j])) board = apply(board, events[j]);
       const s = sentenceFor(j, board);
       if (s) after.push({ j, s });
@@ -786,6 +788,8 @@ function showReplay(container, id) {
     showEndButton.hidden = !hidden;
     if (hidden) activateTab(tabs[0]);
     buildHeader();
+    betrayalButton.hidden = hidden;
+    renderNarration();
     if (!hidden) { buildChart(); buildTimeline(); updateNowLine(); } // they had no width while hidden
   }
 
