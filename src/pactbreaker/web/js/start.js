@@ -2723,7 +2723,8 @@ function joinScreen(container, presetCode) {
     resultBox.appendChild(el("p", { class: "s-tagline s-join-words" }, "Conquer the map. Make pacts. Break them."));
     const free = Array.isArray(room.free) ? room.free : [];
     if (!free.length) {
-      resultBox.appendChild(el("p", { class: "s-problem" }, "Every seat is taken. Ask your friend to free one."));
+      resultBox.append(el("p", { class: "s-problem" }, "Every seat is taken. Ask your friend to free one."),
+        el("button", { type: "button", onclick: () => lookup() }, "Look again"));
       return;
     }
     const seatSelect = el("select", { "aria-label": "Your seat" });
@@ -2767,6 +2768,7 @@ function joinScreen(container, presetCode) {
         } catch (error) {
           joinButton.disabled = false;
           toast(error.message, "error");
+          if ([403, 404, 409].includes(error.status)) lookup(); // somebody was faster: show what is free now
         }
       },
     }, "Join the game");

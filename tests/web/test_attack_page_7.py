@@ -328,7 +328,8 @@ def test_join_loser_can_take_the_other_free_seat(web):
     pages[0].wait_for_timeout(250)
     pages[1].get_by_role("button", name="Join the game").click()
     pages[1].get_by_text("this seat is taken").wait_for(timeout=8000)
-    pages[1].get_by_label("Your seat").select_option("2")
+    pages[1].get_by_label("Your seat").wait_for(state="detached", timeout=5000)  # one free seat is no choice
+    assert pages[1].get_by_label("Your name").input_value() == "Rachael"
     pages[1].get_by_role("button", name="Join the game").click()
     pages[1].wait_for_url(re.compile(r"#/game/"), timeout=8000)
     assert pages[1].evaluate(

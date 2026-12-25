@@ -705,7 +705,12 @@ function showReplay(container, id) {
           signed_round: isInt(ev.round) ? ev.round : null, index: i, status: "active", breakers: [], reason: null, kept: null };
         if (!pacts.has(entry.id)) order.push(entry.id);
         pacts.set(entry.id, entry);
-      } else if (ev.type === "pact_broken" && pacts.has(ev.data.pact_id)) {
+      } else if (ev.type === "pact_broken" && isInt(ev.data.pact_id)) {
+        if (!pacts.has(ev.data.pact_id)) { // a secret pact of two others: only its break is told to everybody
+          order.push(ev.data.pact_id);
+          pacts.set(ev.data.pact_id, { id: ev.data.pact_id, a: ev.data.by, b: ev.data.victim, terms: isObj(ev.data.terms) ? ev.data.terms : {},
+            signed_round: null, broken_round: isInt(ev.round) ? ev.round : null, index: i, status: "broken", breakers: [], reason: null, kept: null });
+        }
         const entry = pacts.get(ev.data.pact_id);
         entry.status = "broken"; entry.broken_index = i;
         if (isInt(ev.data.by)) entry.breakers.push(ev.data.by); // both can break the same pact
@@ -754,7 +759,8 @@ function showReplay(container, id) {
       list.hidden = true;
       for (const pact of group.entries) {
         const lastRound = isInt(pact.signed_round) && isInt(pact.terms.rounds) ? pact.signed_round + pact.terms.rounds : null;
-        let line = `Round ${isInt(pact.signed_round) ? pact.signed_round : "?"}: ${kindWord(pact.terms)}${lastRound !== null ? ` until ${lastRound}` : " pact"}`;
+        let line = isInt(pact.broken_round) ? `Round ${pact.broken_round}: secret ${kindWord(pact.terms)}`
+          : `Round ${isInt(pact.signed_round) ? pact.signed_round : "?"}: ${kindWord(pact.terms)}${lastRound !== null ? ` until ${lastRound}` : " pact"}`;
         if (pact.status === "broken") {
           line += `, broken by ${pact.breakers.map((s) => seatName(seats, s)).join(" and ")}`;
           const lost = pact.breakers.reduce((sum, s) => sum + stakeAmount(pact.terms, s), 0);

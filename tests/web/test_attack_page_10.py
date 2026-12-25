@@ -224,18 +224,19 @@ def test_joint_target_target_survives_changing_the_recipient(site):
 
 
 def test_border_land_still_on_the_border_survives_changing_the_recipient(site):
-    # Lands 0 (mine), 1 (Bea) and 2 (Cy) are all next to each other, so
-    # land 0 is a border land against Bea and against Cy alike.
+    # Land 2 (mine) lies next to land 1 (Bea) and land 3 (Cy), so it is a border land
+    # against both; land 0 (mine) touches only Bea.
     page = site.new_page()
     set_board(page)
     page.get_by_role("button", name="Offer a pact").click()
     form = page.locator(".c-offer-panel")
     form.locator("select[aria-label='Offer to']").select_option("1")
     form.locator("input[name='c-offer-kind'][value='shared_border']").check()
-    form.locator(".c-borders input[value='0']").check()
-    assert form.locator(".c-borders input[value='0']").is_checked()
+    form.locator(".c-borders input[value='2']").check()
+    assert form.locator(".c-borders input[value='2']").is_checked()
     form.locator("select[aria-label='Offer to']").select_option("2")
-    assert form.locator(".c-borders input[value='0']").is_checked()
+    assert form.locator(".c-borders input[value='2']").is_checked()
+    assert form.locator(".c-borders input[value='0']").count() == 0
     assert_clean_site(site)
 
 

@@ -872,15 +872,19 @@ export function show(container, params) {
   let hostNews = null; // {message, cloud}: what only the host is told, for a host who also plays
   let hostNewsFor = null;
   async function askHostNews() {
-    if (isHost() || !runsGame() || hostNewsFor === status?.state) return;
-    hostNewsFor = status?.state;
+    if (isHost() || !runsGame()) return;
+    const about = JSON.stringify([status?.state, (view?.seats || []).map((entry) => [entry.kind, entry.model_id])]); // another player, another budget
+    if (hostNewsFor === about) return;
+    hostNewsFor = about;
     try {
       const mine = await api.view(id, tokens.forGame(id).host);
-      if (destroyed) return;
+      if (destroyed || hostNewsFor !== about) return; // a newer question is under way
       hostNews = { message: mine.status?.message || "", cloud: mine.cloud || null };
       renderPause();
       renderOptionsHost();
-    } catch { /* the buttons work without it */ }
+    } catch { // the buttons work without it; asked again a little later
+      setTimeout(() => { if (hostNewsFor === about) hostNewsFor = null; }, 5000);
+    }
   }
 
   let pauseDrawn = null;
@@ -1063,7 +1067,33 @@ export function show(container, params) {
     const seat = Number(seatSelect.value);
     const [kind, who] = nextSelect.value.split(":");
     const spec = kind === "llm" ? { kind, model_id: who } : { kind, bot: who };
-    await hostCall(() => api.replace(id, seat, { ...spec, name: seatInfo(seat).name }));
+    await hostCall(async () => {
+      const mine = seat === mySeat();
+      await api.replace(id, seat, { ...spec, name: seatInfo(seat).name });
+      if (mine) forgetSeat();
+    });
+  }
+
+  /** My seat has gone to somebody else, but I still run the game: from now on I watch it as its host. */
+  function forgetSeat() {
+    tokens.save(id, { seat: null, token: null, host: tokens.forGame(id)?.host });
+    location.reload(); // map, chat and buttons were all made for the seat
+  }
+
+  /** True when only the seat is lost and the page starts again as the host's. */
+  async function goOnAsHost() {
+    const held = tokens.forGame(id);
+    if (isWatcher || !held?.token || !held.host) return false;
+    try {
+      await api.view(id, held.token);
+      return false;
+    } catch (error) {
+      if (![401, 403].includes(error?.status)) return false;
+    }
+    try { await api.view(id, held.host); } catch { return false; }
+    if (destroyed) return true;
+    forgetSeat();
+    return true;
   }
 
   /** Somebody lost the browser or gave up: with the code of the game anybody can take the seat again. */
@@ -1791,7 +1821,11 @@ export function show(container, params) {
   }
 
   async function sendAction(action) {
-    if (busy || !view || isWatcherNow()) return;
+    if (!view || isWatcherNow()) return false;
+    if (busy) {
+      if (["message", "reply", "offer", "answer"].includes(action.type)) toast("The server is still busy. Please try again.", "error");
+      return false;
+    }
     busy = true;
     clearTimeout(tapGuard);
     turnEl.inert = true; // no second click while the server works on the first
@@ -1829,6 +1863,7 @@ export function show(container, params) {
         moveTo = null;
       }
       await reloadView({ keepDraft: action.type !== "place" });
+      return true;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && error.code === "stale") {
         await reloadView({ keepDraft: true, silent: true });
@@ -1836,6 +1871,7 @@ export function show(container, params) {
         toast(error instanceof Error ? error.message : "The server could not do that.", "error");
         if (error instanceof ApiError && error.code === "unreadable") await reloadView({ keepDraft: true, silent: true }); // it may have been done
       }
+      return false; // the chat keeps what was written
     } finally {
       clearTimeout(slowTimer);
       slowNote.remove();
@@ -2221,6 +2257,17 @@ export function show(container, params) {
     void processQueue();
   }
 
+  function endAccess() {
+    accessEnded = true;
+    connectionLost = false;
+    clearTimeout(drainTimer);
+    try { liveHandle?.close(); } catch { /* already closed */ }
+    toast("You no longer have access to this game.", "error");
+    renderHeader();
+    renderTurn();
+    try { chat?.end(); } catch { /* chat may not be ready */ }
+  }
+
   function startLive(after) {
     if (destroyed || accessEnded) return;
     try { liveHandle?.close(); } catch { /* already closed */ }
@@ -2252,13 +2299,7 @@ export function show(container, params) {
       },
       onState: (state) => {
         if (state === "refused") {
-          accessEnded = true;
-          connectionLost = false;
-          clearTimeout(drainTimer);
-          try { liveHandle?.close(); } catch { /* already closed */ }
-          toast("You no longer have access to this game.", "error");
-          renderHeader();
-          renderTurn();
+          void goOnAsHost().then((goesOn) => { if (!goesOn && !destroyed) endAccess(); });
         } else if (state === "connected") {
           if (wasConnectionLost) {
             wasConnectionLost = false;
@@ -2600,6 +2641,7 @@ export function show(container, params) {
       } catch (error) {
         if (destroyed) return;
         if (!(error instanceof ApiError && error.status === 0)) {
+          if (await goOnAsHost() || destroyed) return;
           clear(root);
           root.append(el("main", { class: "panel stack" },
             el("h1", { tabindex: -1 }, "Could not open the game"),

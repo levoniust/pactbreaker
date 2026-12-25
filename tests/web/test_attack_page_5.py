@@ -330,7 +330,11 @@ def test_join_two_at_once_only_one_gets_the_seat(web):
     assert len(winners) == 1, [p.url for p in pages]
     assert len(losers) == 1
     losers[0].get_by_text("this seat is taken").wait_for(timeout=5000)
-    assert losers[0].get_by_role("button", name="Join the game").is_enabled()
+    losers[0].get_by_text("Every seat is taken").wait_for(timeout=5000)
+    status, _, _ = web.request("POST", f"/api/games/{game['id']}/free", {"seat": 1}, token=game["host_token"])
+    assert status == 200
+    losers[0].get_by_role("button", name="Look again").click()
+    losers[0].get_by_role("button", name="Join the game").wait_for(timeout=5000)
     assert_clean(web)
 
 

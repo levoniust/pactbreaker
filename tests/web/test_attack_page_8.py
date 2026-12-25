@@ -366,7 +366,7 @@ def test_fog_reach_shows_chance_for_known_neighbour_only(gweb):
     _badge(page, info["known"]).filter(has_text="%").wait_for(timeout=6000)
     page.wait_for_timeout(600)  # let the reach pass settle before judging the hidden land
     visible = page.evaluate(
-        "() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none')"
+        "() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none' && el.textContent.includes('%'))"  # it may say "lost" from before
         ".map(el => el.getAttribute('data-land'))")
     assert str(info["far"]) not in visible, visible
     assert_clean(gweb)

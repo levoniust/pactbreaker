@@ -708,7 +708,9 @@ export function createChat(container, options) {
     sending = true;
     setComposerBusy(true);
     try {
-      if (onSend) await onSend(action);
+      if (onSend) {
+        if (await onSend(action) === false) return false; // refused and explained already: the words stay
+      }
       else if (api && typeof api.act === "function") {
         await api.act(game.id ?? game.game_id, action, game.number);
       } else {
@@ -877,10 +879,14 @@ export function createChat(container, options) {
       clear(bordersBox);
       const to = currentTo();
       const edges = worldEdges();
-      const lands = territoryList().filter((t) => t.owner === mySeat || t.owner === to);
-      const borderLands = edges
-        ? lands.filter((t) => edges.some((edge) => (edge[0] === t.id && territoryList()[edge[1]]?.owner !== t.owner) || (edge[1] === t.id && territoryList()[edge[0]]?.owner !== t.owner)))
+      const all = territoryList();
+      const owners = new Map(all.map((t) => [t.id, t.owner]));
+      const lands = all.filter((t) => t.owner === mySeat || t.owner === to);
+      const between = (one, other) => (owners.get(one) === mySeat && owners.get(other) === to) || (owners.get(one) === to && owners.get(other) === mySeat);
+      const borderLands = edges // only where the two of us touch: the server takes no other land
+        ? lands.filter((t) => edges.some((edge) => (edge[0] === t.id || edge[1] === t.id) && between(edge[0], edge[1])))
         : lands;
+      if (!borderLands.length) bordersBox.appendChild(el("p", { class: "c-help" }, "You two have no common border now."));
       for (const land of borderLands) {
         const input = el("input", { type: "checkbox", value: String(land.id), ...(ticked.includes(land.id) ? { checked: true } : {}) });
         bordersBox.appendChild(el("label", { class: "c-border-label" }, input, ` ${landName(land.id)}`));
@@ -938,7 +944,7 @@ export function createChat(container, options) {
       const { terms, to } = readTerms();
       if (to === null || to === mySeat) return fail("Choose someone else to offer to.");
       if (terms.kind !== "end_pact" && (!isInt(terms.rounds) || terms.rounds < 1)) return fail("How many rounds? At least 1.");
-      if (terms.kind === "shared_border" && (!terms.borders || !terms.borders.length)) return fail("Choose at least one border land.");
+      if (terms.kind === "shared_border" && (!terms.borders || !terms.borders.length)) return fail(bordersBox.querySelector("input") ? "Choose at least one border land." : "You two have no common border now. Choose another kind of pact.");
       if (terms.kind === "shared_border" && !(terms.max_armies >= 1)) return fail("How many armies on a border land? At least 1.");
       if (terms.kind === "joint_target" && seatInt(terms.target) === null) return fail("Choose a target.");
       if (terms.kind === "end_pact" && seatInt(terms.pact_id) === null) return fail("Choose a pact to end.");
@@ -1219,6 +1225,16 @@ export function createChat(container, options) {
   function seatSignature() {
     return JSON.stringify([currentBoard?.phase === "over", settingUp(), seatSources().map((s) => [seatInt(s && s.seat), s && s.name, s && s.alive !== false])]);
   }
+  let ended = false;
+  /** The seat was given away: nothing written here could be sent any more. */
+  function end() {
+    if (destroyed || ended) return;
+    ended = true;
+    waiting = [];
+    closeOfferPanel(true);
+    renderComposer();
+  }
+
   function renderComposer() {
     if (destroyed) return;
     composerSeatSig = seatSignature();
@@ -1228,6 +1244,10 @@ export function createChat(container, options) {
       ? { id: focused.id, start: typeof focused.selectionStart === "number" ? focused.selectionStart : null,
           end: typeof focused.selectionEnd === "number" ? focused.selectionEnd : null } : null;
     clear(composerEl);
+    if (ended) {
+      composerEl.appendChild(el("p", { class: "c-status" }, "You no longer have access to this game."));
+      return;
+    }
     const pending = waiting.filter((w) => w.kind === "reply" || w.kind === "answer");
     if (pending.length) {
       composerEl.appendChild(el("p", { class: "c-waiting-head" }, "Answer these first."));
@@ -1381,7 +1401,8 @@ export function createChat(container, options) {
       case "reply": {
         const original = entriesByTalkId.get(seatInt(data.id));
         rememberTalk(data, "reply");
-        waiting = waiting.filter((w) => w.id !== seatInt(data.id));
+        // a public message waits for everybody with the same number: only my own answer takes my card away
+        if (seatInt(data.from) === mySeat) waiting = waiting.filter((w) => w.id !== seatInt(data.id));
         dropLiveDrafts(data.from, turnNo);
         const words = typeof data.text === "string" && data.text ? data.text : null;
         if (words || !joinSilence(seatInt(data.from), seatInt(data.to), turnNo)) {
@@ -1572,5 +1593,5 @@ export function createChat(container, options) {
     if (followFrame) cancelAnimationFrame(followFrame);
     if (root.parentNode) root.remove();
   }
-  return { event, text, thinking, diary, setBoard, setOpen, compose, destroy, offerTo: openOfferPanel };
+  return { event, text, thinking, diary, setBoard, setOpen, compose, end, destroy, offerTo: openOfferPanel };
 }
