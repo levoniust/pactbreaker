@@ -7,7 +7,7 @@ import { current as currentTheme } from "./themes.js";
 import { store, clear, el, pageHead, loadCss, svg, toast, confirmDialog, dialog } from "./ui.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { highlights } from "./highlights.js";
-import { withNames } from "./words.js";
+import { linkWarning, withNames } from "./words.js";
 import { withNewLimit } from "./game.js";
 import { habitsSection, parseSetup } from "./habits.js";
 import { mountInterviews } from "./interview.js";
@@ -407,7 +407,8 @@ function showReplay(container, id) {
           body: el("div", { class: "stack" },
             el("p", {}, "Give them this code. It opens the game and keeps their seat free until they come."),
             el("p", { class: "mono" }, created.room),
-            el("p", {}, `${location.origin}/#/join/${created.room}`)),
+            el("p", {}, `${location.origin}/#/join/${created.room}`),
+            linkWarning() ? el("p", { class: "s-problem", role: "note" }, linkWarning()) : null),
           buttons: [{ label: "Go to the game", value: true, primary: true }],
         });
       }

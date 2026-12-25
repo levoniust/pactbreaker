@@ -9,7 +9,7 @@ import { hostOnly } from "./hostkey.js";
 import { cleanName, clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, savedName, saveName, store, svg, toast } from "./ui.js";
 import { quickStart, seatsOf, SHORT_ROUNDS } from "./quickstart.js";
 import * as turnbell from "./turnbell.js";
-import { modelLabel } from "./words.js";
+import { linkWarning, modelLabel } from "./words.js";
 
 // --- fixed word lists -------------------------------------------------------
 // The server keeps the real rules; these mirror only what the screens must offer
@@ -502,6 +502,7 @@ async function copyWatchLink(id) {
   try {
     const result = await api.watchLink(id, {});
     await copyText(`${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`);
+    if (linkWarning()) toast(linkWarning(), "info");
   } catch (error) {
     toast(error instanceof Error ? error.message : "The server could not do that.", "error");
   }
@@ -525,6 +526,7 @@ async function roomDialog(created) {
       el("p", {}, "Send them this link, or tell them the code. Their seats stay free until they come."),
       el("p", { class: "s-room-code mono" }, code),
       el("p", { class: "mono s-room-address" }, address),
+      linkWarning() ? el("p", { class: "s-problem", role: "note" }, linkWarning()) : null,
       el("div", { class: "row" },
         el("button", { type: "button", onclick: () => copyText(address) }, "Copy the link"),
         el("button", { type: "button", onclick: () => copyText(code) }, "Copy the code"),

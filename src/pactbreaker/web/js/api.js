@@ -117,6 +117,18 @@ function adminToken() {
   return admin.has() ? store.get(ADMIN_KEY, null) : undefined;
 }
 
+/** Who joins with a code chooses a name; the board and the start event still have the name the host wrote there. */
+function withChosenNames(view) {
+  if (!Array.isArray(view?.seats)) return view;
+  const chosen = new Map(view.seats.filter((seat) => typeof seat?.name === "string" && seat.name).map((seat) => [seat.seat, seat.name]));
+  for (const player of Array.isArray(view.players) ? view.players : []) {
+    if (chosen.has(player?.seat)) player.name = chosen.get(player.seat);
+  }
+  const started = Array.isArray(view.events) ? view.events.find((event) => event?.type === "game_started") : null;
+  if (Array.isArray(started?.data?.names)) started.data.names = started.data.names.map((name, seat) => chosen.get(seat) ?? name);
+  return view;
+}
+
 function gameToken(id, prefer = "seat") {
   const entry = tokens.forGame(id);
   if (!entry) return undefined;
@@ -213,9 +225,9 @@ export const api = {
   openGame(id) {
     return call("POST", `/api/games/${enc(id)}/open`, undefined, adminToken());
   },
-  view(id, token) {
-    return call("GET", `/api/games/${enc(id)}`, undefined,
-      token !== undefined ? token : gameToken(id, "seat"));
+  async view(id, token) {
+    return withChosenNames(await call("GET", `/api/games/${enc(id)}`, undefined,
+      token !== undefined ? token : gameToken(id, "seat")));
   },
   watchLink(id, body = {}) {
     return call("POST", `/api/games/${enc(id)}/watch`, body, gameToken(id, "host"));

@@ -33,3 +33,10 @@ export function modelLabel(model, all) {
   if (!twins.length) return model.name;
   return `${model.name}, ${twins.some((other) => other.model === model.model) ? model.url : model.model}`;
 }
+
+/** A sentence for whoever sends a link that opens only on this very computer, else null. */
+export function linkWarning(host = location.hostname) {
+  return /^(localhost|127\.[\d.]+|\[?::1\]?)$/i.test(host)
+    ? "This link works only on this computer. For friends on other devices, open the game with this computer's address in your network, then send the link from there."
+    : null;
+}

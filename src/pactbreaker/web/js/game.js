@@ -10,7 +10,7 @@ import { mountInterviews } from "./interview.js";
 import { landsCurve } from "./curve.js";
 import { highlights } from "./highlights.js";
 import { closedBorders } from "./mountains.js";
-import { modelLabel } from "./words.js";
+import { linkWarning, modelLabel } from "./words.js";
 
 const TELL_AT_MOST = 600; // events; after a longer absence the page shows the board as it is now
 const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
@@ -948,6 +948,7 @@ export function show(container, params) {
       const link = `${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`;
       if (await copyWatchText(link)) {
         toast("Watch link copied.", "good");
+        if (linkWarning()) toast(linkWarning(), "info");
       } else {
         const field = el("input", { type: "text", readonly: true, value: link, class: "mono" });
         await dialog({ title: "Watch link",
@@ -1133,6 +1134,7 @@ export function show(container, params) {
         el("p", {}, "Send this link, or tell the code."),
         el("p", { class: "mono" }, room),
         el("p", { class: "mono", style: "overflow-wrap: anywhere" }, address),
+        linkWarning() ? el("p", { class: "s-problem", role: "note" }, linkWarning()) : null,
         el("button", { type: "button", class: "btn small", onclick: async () => {
           const copied = await copyWatchText(address);
           toast(copied ? "Link copied." : "The browser does not allow copying: mark the address yourself.", copied ? "good" : "error");
