@@ -132,10 +132,21 @@ def test_host_page_survives_a_restart(restartable):
     assert web.page_errors == []
 
 
-def test_seat_page_reads_that_the_host_goes_on(restartable):
+def test_a_host_who_plays_goes_on_alone_after_a_restart(restartable):
     web = restartable["fixture"]
     game = _create(web, [{"kind": "person", "name": "Ada"}, {"kind": "bot", "bot": "greedy", "name": "Bot"}])
     page = _open(web, game, {"seat": 0, "token": game["seat_tokens"]["0"], "host": game["host_token"]})
+    restartable["restart"]()
+    page.get_by_role("button", name="Paused, go on").click(timeout=15000)
+    expect(page.get_by_role("button", name="Pause", exact=True)).to_be_visible(timeout=10000)
+    assert "The host has to press" not in page.locator("body").inner_text()
+    assert web.page_errors == []
+
+
+def test_seat_page_reads_that_the_host_goes_on(restartable):
+    web = restartable["fixture"]
+    game = _create(web, [{"kind": "person", "name": "Ada"}, {"kind": "bot", "bot": "greedy", "name": "Bot"}])
+    page = _open(web, game, {"seat": 0, "token": game["seat_tokens"]["0"]})
     restartable["restart"]()
     expect(page.locator("body")).to_contain_text("The connection is lost. Trying again...", timeout=10000)
     expect(page.locator("body")).to_contain_text("Paused. The host has to press the button to go on.",

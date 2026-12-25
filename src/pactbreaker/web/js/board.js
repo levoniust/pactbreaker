@@ -301,6 +301,9 @@ export function apply(board, event) {
         loseArmies(next, data.from, data.attack_loss);
         loseArmies(next, data.to, data.defend_loss);
       }
+      if (event.type === "attack_ended" && (data.lost === null || data.killed === null)) { // a fight in the fog: nobody told how many are left
+        for (const land of [data.from, data.to]) if (isInt(land) && land < next.armies.length) next.armies[land] = null;
+      }
       break;
     }
     case "conquered": {

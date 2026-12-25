@@ -259,9 +259,15 @@ function showReplay(container, id) {
     return events.length > 1 ? i / (events.length - 1) : 0;
   }
 
-  function sentenceFor(j) {
+  const sentences = new Map(); // event -> its sentence, told from the board as it was then
+  function sentenceFor(j, board = null) {
     if (!isObj(events[j]) || !currentBoard) return "";
-    try { return describe(events[j], currentBoard) || ""; } catch { return ""; }
+    if (!sentences.has(j)) {
+      let text = "";
+      try { text = describe(events[j], board || (j === index ? currentBoard : boardAtIndex(checkpoints, events, j))) || ""; } catch { /* no sentence */ }
+      sentences.set(j, text);
+    }
+    return sentences.get(j);
   }
 
   function currentSentence() {
@@ -479,8 +485,10 @@ function showReplay(container, id) {
     }
     before.reverse();
     const after = [];
+    let board = currentBoard;
     for (let j = index + 1; j < events.length && after.length < 4; j += 1) {
-      const s = sentenceFor(j);
+      if (isObj(events[j])) board = apply(board, events[j]);
+      const s = sentenceFor(j, board);
       if (s) after.push({ j, s });
     }
     const all = [...before, ...after];
@@ -694,12 +702,13 @@ function showReplay(container, id) {
       if (!isObj(ev) || !isObj(ev.data)) return;
       if (ev.type === "pact_signed" && isInt(ev.data.pact_id)) {
         const entry = { id: ev.data.pact_id, a: ev.data.a, b: ev.data.b, terms: isObj(ev.data.terms) ? ev.data.terms : {},
-          signed_round: isInt(ev.round) ? ev.round : null, index: i, status: "active", broken_by: null, reason: null, kept: null };
+          signed_round: isInt(ev.round) ? ev.round : null, index: i, status: "active", breakers: [], reason: null, kept: null };
         if (!pacts.has(entry.id)) order.push(entry.id);
         pacts.set(entry.id, entry);
       } else if (ev.type === "pact_broken" && pacts.has(ev.data.pact_id)) {
         const entry = pacts.get(ev.data.pact_id);
-        entry.status = "broken"; entry.broken_by = ev.data.by ?? null; entry.broken_index = i;
+        entry.status = "broken"; entry.broken_index = i;
+        if (isInt(ev.data.by)) entry.breakers.push(ev.data.by); // both can break the same pact
         if (!isObj(entry.terms) || !entry.terms.kind) entry.terms = isObj(ev.data.terms) ? ev.data.terms : entry.terms;
       } else if (ev.type === "pact_ended" && pacts.has(ev.data.pact_id)) {
         const entry = pacts.get(ev.data.pact_id);
@@ -715,8 +724,8 @@ function showReplay(container, id) {
     const seats = finalBoard?.seats || [];
     const keptCount = new Map(); const brokenCount = new Map();
     for (const entry of pacts.values()) {
-      if (entry.status === "ended" && Array.isArray(entry.kept)) for (const s of entry.kept) keptCount.set(s, (keptCount.get(s) || 0) + 1);
-      if (entry.status === "broken" && isInt(entry.broken_by)) brokenCount.set(entry.broken_by, (brokenCount.get(entry.broken_by) || 0) + 1);
+      if (Array.isArray(entry.kept)) for (const s of entry.kept) keptCount.set(s, (keptCount.get(s) || 0) + 1);
+      for (const s of entry.breakers) brokenCount.set(s, (brokenCount.get(s) || 0) + 1);
     }
     const scores = el("ul", { class: "a-pact-scores" });
     for (const seat of seats) {
@@ -736,7 +745,7 @@ function showReplay(container, id) {
       groupNo += 1;
       const brokenEntries = group.entries.filter((p) => p.status === "broken");
       const byBreaker = new Map();
-      for (const p of brokenEntries) if (isInt(p.broken_by)) byBreaker.set(p.broken_by, (byBreaker.get(p.broken_by) || 0) + 1);
+      for (const p of brokenEntries) for (const s of p.breakers) byBreaker.set(s, (byBreaker.get(s) || 0) + 1);
       let headerText = `${seatName(seats, group.a)} and ${seatName(seats, group.b)}: ${group.entries.length} pact${group.entries.length === 1 ? "" : "s"}, ${brokenEntries.length} broken`;
       if (byBreaker.size === 1) headerText += ` by ${seatName(seats, [...byBreaker.keys()][0])}`;
       else if (byBreaker.size > 1) headerText += ` (${[...byBreaker.entries()].map(([s, n]) => `${seatName(seats, s)} ${n}`).join(", ")})`;
@@ -747,8 +756,8 @@ function showReplay(container, id) {
         const lastRound = isInt(pact.signed_round) && isInt(pact.terms.rounds) ? pact.signed_round + pact.terms.rounds : null;
         let line = `Round ${isInt(pact.signed_round) ? pact.signed_round : "?"}: ${kindWord(pact.terms)}${lastRound !== null ? ` until ${lastRound}` : " pact"}`;
         if (pact.status === "broken") {
-          line += `, broken by ${seatName(seats, pact.broken_by)}`;
-          const lost = stakeAmount(pact.terms, pact.broken_by);
+          line += `, broken by ${pact.breakers.map((s) => seatName(seats, s)).join(" and ")}`;
+          const lost = pact.breakers.reduce((sum, s) => sum + stakeAmount(pact.terms, s), 0);
           if (lost > 0) line += `, deposit ${lost} lost`;
         } else if (pact.status === "ended") {
           line += pact.kept && pact.kept.length ? `, kept by ${pact.kept.map((s) => seatName(seats, s)).join(" and ")}` : `, ${reasonShort(pact.reason)}`;
@@ -1086,6 +1095,7 @@ function showScores(container) {
     const sortBar = el("div", { class: "a-sortbar", role: "group", "aria-label": "Sort by" });
     function cellValue(row, key) {
       if (key === "player") return parseSetup(row.setup);
+      if (key === "rank") return -(typeof row.rating === "number" ? row.rating : 0); // the best rating is the first place
       if (key === "rating") return typeof row.rating === "number" ? row.rating : 0;
       if (key === "games" || key === "wins" || key === "losses" || key === "ties") return typeof row[key] === "number" ? row[key] : 0;
       return 0;
@@ -1117,7 +1127,7 @@ function showScores(container) {
       clear(tbody);
       sorted.forEach((row, i) => {
         const cells = [
-          [String(i + 1), "Rank"], [parseSetup(row.setup), "Player"],
+          [String(sortKey === "rank" && sortDir < 0 ? sorted.length - i : i + 1), "Rank"], [parseSetup(row.setup), "Player"],
           [String(typeof row.rating === "number" ? Math.round(row.rating) : "—"), "Elo"],
           [String(typeof row.games === "number" ? row.games : 0), "Games"],
           [String(typeof row.wins === "number" ? row.wins : 0), "Wins"],

@@ -18,7 +18,7 @@ BAD_WORDS = ("null", "undefined", "NaN")
 def _visible_enabled(page, name):
     locator = page.get_by_role("button", name=name)
     try:
-        if locator.count() and locator.first.is_visible() and locator.first.is_enabled():
+        if locator.count() and locator.first.is_visible() and locator.first.is_enabled(timeout=400):  # it may be gone by now
             return locator.first
     except Exception:
         return None

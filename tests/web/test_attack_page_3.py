@@ -147,7 +147,7 @@ def reach_ok(page, locator, name):
 def _visible_enabled(page, name):
     loc = page.get_by_role("button", name=name, exact=not name.startswith("Place all"))  # it goes on with the land
     try:
-        if loc.count() and loc.first.is_visible() and loc.first.is_enabled():
+        if loc.count() and loc.first.is_visible() and loc.first.is_enabled(timeout=400):  # it may be gone by now
             return loc.first
     except Exception:
         return None

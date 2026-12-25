@@ -946,3 +946,10 @@
 
 /* the hint about a first pact, at the start of my turn */
 .g-pact-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+
+/* the pause button of the host: a sign on a phone, the words stay for whoever listens to the page */
+.g-pause-short { display: none; }
+@media (max-width: 520px) {
+  .g-pause-short { display: inline; white-space: nowrap; }
+  .g-pause-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}

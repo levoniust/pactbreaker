@@ -26,3 +26,10 @@ export function withNames(text, lands, players) {
     .replace(new RegExp(`\\b(attack(?:s|ing)?) (\\d+) from (\\d+)\\b${NOT_ARMIES}`, "gi"),
       (all, verb, a, b) => (land.has(Number(a)) && land.has(Number(b)) ? `${verb} ${land.get(Number(a))} from ${land.get(Number(b))}` : all));
 }
+
+/** The name of a model; two with the same name also show the model, or else the address. */
+export function modelLabel(model, all) {
+  const twins = all.filter((other) => other.id !== model.id && other.name === model.name);
+  if (!twins.length) return model.name;
+  return `${model.name}, ${twins.some((other) => other.model === model.model) ? model.url : model.model}`;
+}

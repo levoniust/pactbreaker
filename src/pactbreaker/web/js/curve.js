@@ -10,7 +10,8 @@ export function landsOverTime(events, seats) {
   let round = null;
   const counts = new Map(seats.map((seat) => [seat, []]));
   const rounds = [];
-  const note = () => { for (const [seat, line] of counts) line.push(owner.filter((who) => who === seat).length); };
+  let noted = "";
+  const note = () => { noted = String(owner); for (const [seat, line] of counts) line.push(owner.filter((who) => who === seat).length); };
   for (const event of Array.isArray(events) ? events : []) {
     const data = event?.data || {};
     if (event?.type === "game_started" && Array.isArray(data.owner)) { owner = [...data.owner]; note(); }
@@ -21,7 +22,7 @@ export function landsOverTime(events, seats) {
     }
     if (event.type === "conquered" && isInt(data.to)) owner[data.to] = event.seat;
     if (event.type === "black_death" || event.type === "final_plague") for (const land of data.emptied || []) owner[land] = null;
-    if (event.type === "turn_ended" || event.type === "game_over") { turns += 1; note(); }
+    if (event.type === "turn_ended" || (event.type === "game_over" && String(owner) !== noted)) { turns += 1; note(); } // the end counts when it came in the middle of a turn
   }
   return { turns, counts, rounds, most: Math.max(1, ...[...counts.values()].flat()) };
 }

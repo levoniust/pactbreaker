@@ -1,6 +1,6 @@
 import { openBattle, rollMs } from "./battle.js";
 import { el, svg, clear, toast, dialog, confirmDialog, loadCss, store } from "./ui.js";
-import { api, live, tokens, ApiError } from "./api.js";
+import { admin, api, live, tokens, ApiError } from "./api.js";
 import { play, forEvent, voice, audioSettings, audioPanel } from "./sound.js";
 import { boardFromView, apply as boardApply, describe as boardDescribe, important as boardImportant } from "./board.js";
 import { createMap, MARKS } from "./map.js";
@@ -10,6 +10,7 @@ import { mountInterviews } from "./interview.js";
 import { landsCurve } from "./curve.js";
 import { highlights } from "./highlights.js";
 import { closedBorders } from "./mountains.js";
+import { modelLabel } from "./words.js";
 
 const TELL_AT_MOST = 600; // events; after a longer absence the page shows the board as it is now
 const MAX_BEHIND_MS = 6000; // the screen never lags further behind the game than this
@@ -434,6 +435,11 @@ export function show(container, params) {
     return view?.you?.role === "host";
   }
 
+  /** Whoever started the game may pause it and more, also while playing in it. */
+  function runsGame() {
+    return isHost() || (!isWatcher && Boolean(tokens.forGame(id)?.host));
+  }
+
   function currentNumber() {
     if (view && isInt(view.number)) return view.number;
     if (board && isInt(board.lastNo)) return board.lastNo;
@@ -844,49 +850,66 @@ export function show(container, params) {
       statusLine.appendChild(document.createTextNode(` Pausing: ${isInt(turnSeat) ? seatInfo(turnSeat).name + " finishes this turn first." : "the current turn finishes first."}`));
     } else if (status?.state === "paused") {
       statusLine.appendChild(document.createTextNode(
-        isHost() ? " Paused." : " Paused. The host has to press the button to go on."));
+        runsGame() ? " Paused." : " Paused. The host has to press the button to go on."));
     } else if (status?.state === "stopped") {
-      statusLine.appendChild(document.createTextNode(" Stopped. The host can go on."));
+      statusLine.appendChild(document.createTextNode(runsGame() ? " Stopped." : " Stopped. The host can go on."));
     } else if (status?.state === "error") {
-      statusLine.appendChild(document.createTextNode(" The game stopped with a problem. The host can go on."));
+      statusLine.appendChild(document.createTextNode(runsGame() ? " The game stopped with a problem." : " The game stopped with a problem. The host can go on."));
     }
     renderPause();
     renderOptionsHost();
+    void askHostNews();
     updateTitle();
   }
 
   /** True when the paid questions of this game are used up; only the host's status says so. */
   function limitReached() {
-    return /paid questions/.test(status?.message || "");
+    return /paid questions/.test(status?.message || (status?.state === "offline" ? hostNews?.message : "") || "");
   }
 
   // The header is drawn again every second. A button that is replaced between press and release loses the
   // click (and the keyboard its place), so buttons are drawn again only when something about them changed.
+  let hostNews = null; // {message, cloud}: what only the host is told, for a host who also plays
+  let hostNewsFor = null;
+  async function askHostNews() {
+    if (isHost() || !runsGame() || hostNewsFor === status?.state) return;
+    hostNewsFor = status?.state;
+    try {
+      const mine = await api.view(id, tokens.forGame(id).host);
+      if (destroyed) return;
+      hostNews = { message: mine.status?.message || "", cloud: mine.cloud || null };
+      renderPause();
+      renderOptionsHost();
+    } catch { /* the buttons work without it */ }
+  }
+
   let pauseDrawn = null;
   let optionsDrawn = null;
+  /** The full words, and what stands there on a phone, where the header has little room. */
+  const pauseWords = (words, short) => [el("span", { class: "g-pause-words" }, words), el("span", { class: "g-pause-short", "aria-hidden": "true" }, short)];
   function renderPause() {
-    const drawn = JSON.stringify([isHost(), status?.state, status?.state === "offline" && limitReached()]);
+    const drawn = JSON.stringify([runsGame(), status?.state, status?.state === "offline" && limitReached()]);
     if (drawn === pauseDrawn) return;
     pauseDrawn = drawn;
     clear(pauseWrap);
     const state = status?.state;
-    if (!isHost() || state === "over") return;
+    if (!runsGame() || state === "over") return;
     if (state === "pausing") {
-      pauseWrap.append(el("button", { type: "button", class: "btn small", disabled: true }, "Pausing..."));
+      pauseWrap.append(el("button", { type: "button", class: "btn small", disabled: true }, ...pauseWords("Pausing...", "❚❚ …")));
     } else if (state === "paused") {
       pauseWrap.append(el("button", { type: "button", class: "btn small primary",
         onclick: async () => { await hostCall(() => withNewLimit((body) => api.resume(id, body))); } },
-        "Paused, go on"));
+        ...pauseWords("Paused, go on", "▶ Go on")));
     } else if (state === "offline" && limitReached()) {
       pauseWrap.append(el("button", { type: "button", class: "btn small primary",
-        onclick: async () => { await hostCall(() => withNewLimit((body) => api.resume(id, body))); } }, "Allow more questions"));
+        onclick: async () => { await hostCall(() => withNewLimit((body) => api.resume(id, body))); } }, ...pauseWords("Allow more questions", "▶ Allow more")));
     } else if (state === "stopped" || state === "error") {
       pauseWrap.append(el("button", { type: "button", class: "btn small primary",
-        onclick: async () => { await hostCall(() => withNewLimit((body) => api.goOn(id, body))); } }, "Go on"));
+        onclick: async () => { await hostCall(() => withNewLimit((body) => api.goOn(id, body))); } }, ...pauseWords("Go on", "▶ Go on")));
     } else {
       pauseWrap.append(
         el("button", { type: "button", class: "btn small",
-          onclick: async () => { await hostCall(() => api.pause(id)); } }, "Pause"),
+          onclick: async () => { await hostCall(() => api.pause(id)); } }, ...pauseWords("Pause", "❚❚")),
       );
     }
   }
@@ -915,7 +938,7 @@ export function show(container, params) {
     if (watchBusy) return;
     watchBusy = true;
     try {
-      const noPerson = Array.isArray(view?.seats) && view.seats.length > 0
+      const noPerson = mySeat() === null && Array.isArray(view?.seats) && view.seats.length > 0
         && view.seats.every((entry) => entry.kind !== "person");
       const result = await api.watchLink(id, watchMindsWanted && noPerson ? { minds: true } : {});
       const link = `${location.origin}/#/watch/${encodeURIComponent(id)}/${result.watch_token}`;
@@ -951,15 +974,23 @@ export function show(container, params) {
   }
 
   function renderOptionsHost() {
-    const drawn = JSON.stringify([isHost(), status?.state, view?.cloud, (view?.seats || []).map((entry) => entry?.kind)]);
+    const cloud = view?.cloud || hostNews?.cloud || null;
+    const drawn = JSON.stringify([runsGame(), status?.state, phaseNow() === "over", cloud, (view?.seats || []).map((entry) => entry?.kind)]);
     if (drawn === optionsDrawn) return;
     optionsDrawn = drawn;
     clear(optionsHostEl);
-    if (!isHost()) return;
-    if (isInt(view?.cloud?.limit)) {
-      optionsHostEl.append(el("p", { class: "g-paid" }, `Paid questions: ${view.cloud.used} of ${view.cloud.limit}`));
+    if (!runsGame()) return;
+    if (isInt(cloud?.limit)) {
+      optionsHostEl.append(el("p", { class: "g-paid" }, `Paid questions: ${cloud.used} of ${cloud.limit}`));
     }
-    if (!["pausing", "paused", "stopped", "error"].includes(status?.state)) {
+    if (phaseNow() !== "over") {
+      optionsHostEl.append(
+        el("button", { type: "button", class: "btn small",
+          onclick: () => { void replaceSeat(); } }, "Replace a player"),
+        el("button", { type: "button", class: "btn small",
+          onclick: () => { void freeSeat(); } }, "Free a seat"));
+    }
+    if (!["pausing", "paused", "stopped", "error", "over"].includes(status?.state) && phaseNow() !== "over") {
       optionsHostEl.append(
         el("button", { type: "button", class: "btn small danger",
           onclick: async () => {
@@ -967,8 +998,6 @@ export function show(container, params) {
               await hostCall(() => api.stop(id));
             }
           } }, "Stop"),
-        el("button", { type: "button", class: "btn small",
-          onclick: () => replaceSeat() }, "Replace a player"),
       );
     }
     optionsHostEl.append(
@@ -1007,16 +1036,24 @@ export function show(container, params) {
 
   async function replaceSeat() {
     if (!view) return;
+    let models = [];
+    if (admin.has()) { try { models = (await api.models())?.models || []; } catch { /* the bots are there in any case */ } }
+    if (destroyed) return;
+    const paid = isInt((view.cloud || hostNews?.cloud)?.limit); // without a limit nobody may start to spend money here
+    models = models.filter((model) => !model.cloud || paid);
     const seatSelect = el("select", { "aria-label": "Seat to replace" },
-      ...view.players.map((player) => el("option", { value: String(player.seat) },
+      ...view.players.filter((player) => player.alive !== false).map((player) => el("option", { value: String(player.seat) },
         `${seatInfo(player.seat).name} (seat ${player.seat + 1})`)));
-    const botSelect = el("select", { "aria-label": "Bot that takes over" },
-      ...["greedy", "defender", "random", "opportunist", "pacifist", "faker", "traitor"]
-        .map((bot) => el("option", { value: bot }, bot)));
+    const nextSelect = el("select", { "aria-label": "Who takes over" },
+      models.length ? el("optgroup", { label: "AI models" },
+        ...models.map((model) => el("option", { value: `llm:${model.id}` }, `${modelLabel(model, models)}${model.cloud ? " (costs money)" : ""}`))) : null,
+      el("optgroup", { label: "Simple bots" },
+        ...["greedy", "defender", "random", "opportunist", "pacifist", "faker", "traitor"]
+          .map((bot) => el("option", { value: `bot:${bot}` }, bot))));
     const body = el("div", { class: "stack" },
-      el("p", {}, "A bot takes over the seat. The game stops counting for ratings."),
+      el("p", {}, "An AI model or a simple bot takes over the seat. The game stops counting for ratings."),
       el("label", {}, "Seat", seatSelect),
-      el("label", {}, "Bot", botSelect));
+      el("label", {}, "Who takes over", nextSelect));
     const value = await dialog({
       title: "Replace a player",
       body,
@@ -1024,10 +1061,54 @@ export function show(container, params) {
     });
     if (!value) return;
     const seat = Number(seatSelect.value);
-    const bot = botSelect.value;
-    await hostCall(() => api.replace(id, seat, {
-      kind: "bot", bot, name: seatInfo(seat).name,
-    }));
+    const [kind, who] = nextSelect.value.split(":");
+    const spec = kind === "llm" ? { kind, model_id: who } : { kind, bot: who };
+    await hostCall(() => api.replace(id, seat, { ...spec, name: seatInfo(seat).name }));
+  }
+
+  /** Somebody lost the browser or gave up: with the code of the game anybody can take the seat again. */
+  async function freeSeat() {
+    if (!view) return;
+    const people = (view.seats || []).filter((entry) => entry.kind === "person" && entry.seat !== mySeat());
+    if (!people.length) {
+      await dialog({ title: "Free a seat", body: "No other person plays in this game. A bot or an AI model is changed with \"Replace a player\".",
+        buttons: [{ label: "Close", value: null, primary: true }] });
+      return;
+    }
+    const seatSelect = el("select", { "aria-label": "Seat to free" },
+      ...people.map((entry) => el("option", { value: String(entry.seat) }, `${seatInfo(entry.seat).name} (seat ${entry.seat + 1})`)));
+    const sure = await dialog({
+      title: "Free a seat",
+      body: el("div", { class: "stack" },
+        el("p", {}, "The person who has the seat now can no longer play from it. Whoever joins with the code takes it over, with everything that player knows."),
+        el("label", {}, "Seat", seatSelect)),
+      buttons: [{ label: "Cancel", value: null }, { label: "Free the seat", value: true, primary: true }],
+    });
+    if (!sure) return;
+    let room = "";
+    await hostCall(async () => {
+      const seat = Number(seatSelect.value);
+      try {
+        await api.free(id, seat);
+      } catch (error) {
+        if (error?.code !== "already_free") throw error; // then the code is all that is needed
+      }
+      room = (await api.view(id, tokens.forGame(id)?.host || undefined)).room || "";
+    });
+    if (!room || destroyed) return;
+    const address = `${location.origin}/#/join/${room}`;
+    await dialog({
+      title: "The seat is free",
+      body: el("div", { class: "stack" },
+        el("p", {}, "Send this link, or tell the code."),
+        el("p", { class: "mono" }, room),
+        el("p", { class: "mono", style: "overflow-wrap: anywhere" }, address),
+        el("button", { type: "button", class: "btn small", onclick: async () => {
+          const copied = await copyWatchText(address);
+          toast(copied ? "Link copied." : "The browser does not allow copying: mark the address yourself.", copied ? "good" : "error");
+        } }, "Copy the link")),
+      buttons: [{ label: "Close", value: null, primary: true }],
+    });
   }
 
   function renderPlayers() {

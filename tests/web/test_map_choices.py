@@ -2,6 +2,7 @@ import re
 import time
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 
 from pactbreaker.settings import make as make_settings
 from tests.web.test_game import gweb, open_game, assert_clean, quick_settings, _visible_enabled
@@ -41,6 +42,15 @@ def wait_turn_text(page, needle, deadline=12.0):
     return False
 
 
+def _press(page, target, wait):
+    """The panel may be drawn anew between the look and the press: then the caller looks again."""
+    try:
+        target.click(timeout=800)
+    except PlaywrightError:
+        pass
+    page.wait_for_timeout(wait)
+
+
 def to_attack(page):
     start = time.monotonic()
     while time.monotonic() - start < 12.0:
@@ -49,13 +59,13 @@ def to_attack(page):
             return True
         button = _visible_enabled(page, "Place all on")
         if button:
-            button.click(); page.wait_for_timeout(120); continue
+            _press(page, button, 120); continue
         button = _visible_enabled(page, "Place armies")
         if button:
-            button.click(); page.wait_for_timeout(150); continue
+            _press(page, button, 150); continue
         pickable = page.locator(".pb-land.pb-pickable")
         if pickable.count() and "Place" in text:
-            pickable.first.click(); page.wait_for_timeout(100); continue
+            _press(page, pickable.first, 100); continue
         page.wait_for_timeout(120)
     return False
 

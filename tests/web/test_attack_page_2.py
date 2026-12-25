@@ -352,7 +352,7 @@ def test_chat_message_form_survives_an_unrelated_event(chat_site):
 def _visible_enabled(page, name):
     loc = page.get_by_role("button", name=name, exact=True)
     try:
-        if loc.count() and loc.first.is_visible() and loc.first.is_enabled():
+        if loc.count() and loc.first.is_visible() and loc.first.is_enabled(timeout=400):  # it may be gone by now
             return loc.first
     except Exception:
         return None

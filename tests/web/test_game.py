@@ -110,7 +110,7 @@ def open_host(web, game, viewport=(1280, 800)):
 def _visible_enabled(page, name):
     locator = page.get_by_role("button", name=name)
     try:
-        if locator.count() and locator.first.is_visible() and locator.first.is_enabled():
+        if locator.count() and locator.first.is_visible() and locator.first.is_enabled(timeout=400):  # it may be gone by now
             return locator.first
     except Exception:
         return None
@@ -230,7 +230,7 @@ def test_buttons_of_the_host_stay_the_same_while_the_clock_runs(gweb):
     page.get_by_role("button", name="Pause").wait_for(timeout=10000)
     page.get_by_role("button", name="Options").click()
     page.get_by_role("button", name="Stop").wait_for(timeout=5000)
-    page.evaluate("""() => { window.kept = [...document.querySelectorAll('button')].filter((b) => ['Pause', 'Stop', 'Replace a player'].includes(b.textContent)); }""")
+    page.evaluate("""() => { window.kept = [...document.querySelectorAll('button')].filter((b) => ['Pause', 'Stop', 'Replace a player'].includes(b.innerText)); }""")
     page.wait_for_timeout(2600)
     assert page.evaluate("window.kept.length === 3 && window.kept.every((b) => b.isConnected)")
     box = page.get_by_role("button", name="Pause").bounding_box()

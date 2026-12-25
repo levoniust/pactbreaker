@@ -54,6 +54,7 @@ def open_group(page, name):
 def open_all_groups(page):
     # searching expands every group, and clearing the search leaves them open
     page.get_by_label("Search settings").fill("the")
+    page.wait_for_timeout(150)  # the groups tell that they are open a moment later; nobody types faster than that
     page.get_by_label("Search settings").fill("")
 
 

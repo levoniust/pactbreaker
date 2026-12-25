@@ -145,7 +145,7 @@ export function highlights(events, names, world = null, settings = null) {
         const previous = isInt(data.previous_owner) ? data.previous_owner : null;
         const taker = isInt(ev.seat) ? ev.seat : null;
         if (to !== null && taker !== null) {
-          if (previous !== null && previous !== taker && round !== null) {
+          if (previous !== taker && round !== null) { // empty land counts too
             if (!roundGains.has(round)) roundGains.set(round, new Map());
             const gains = roundGains.get(round);
             gains.set(taker, (gains.get(taker) || 0) + 1);
@@ -180,11 +180,13 @@ export function highlights(events, names, world = null, settings = null) {
         const terms = isObj(data.terms) ? data.terms : pacts.get(data.pact_id)?.terms || {};
         const stake = stakeOf(terms, by); // only the breaker loses the stake
         if (by !== null && victim !== null && (!broken || stake > broken.stake)) {
-          broken = { stake, no: ev.no, by, victim };
+          broken = { stake, no: ev.no, by, victim, pact: data.pact_id,
+            paid: terms.kind !== "joint_target" }; // there the deposit is destroyed when the other did not try either
         }
         break;
       }
       case "pact_ended": {
+        if (broken && broken.pact === data.pact_id && Array.isArray(data.kept) && data.kept.includes(broken.victim)) broken.paid = true;
         if (data.reason !== "time") break; // only the agreed date counts as "to the end"
         const pact = pacts.get(data.pact_id);
         if (!pact || pact.a === null || pact.b === null) break;
@@ -265,7 +267,7 @@ export function highlights(events, names, world = null, settings = null) {
   }
   if (broken) {
     push(broken, `${nameOf(broken.by)} breaks ${nameOf(broken.victim)}'s pact`,
-      broken.stake > 0
+      broken.stake > 0 && broken.paid
         ? `${nameOf(broken.by)} broke the pact with ${nameOf(broken.victim)}; ${armiesWord(broken.stake)} went to ${nameOf(broken.victim)}.`
         : `${nameOf(broken.by)} broke the pact with ${nameOf(broken.victim)}.`);
   }

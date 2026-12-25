@@ -6,9 +6,10 @@
 import { MARKS } from "./board.js";
 import { admin, api, call, tokens } from "./api.js";
 import { hostOnly } from "./hostkey.js";
-import { cleanName, clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, savedName, saveName, store, toast } from "./ui.js";
+import { cleanName, clear, confirmDialog, dialog, duration, el, field, loadCss, pageHead, savedName, saveName, store, svg, toast } from "./ui.js";
 import { quickStart, seatsOf, SHORT_ROUNDS } from "./quickstart.js";
 import * as turnbell from "./turnbell.js";
+import { modelLabel } from "./words.js";
 
 // --- fixed word lists -------------------------------------------------------
 // The server keeps the real rules; these mirror only what the screens must offer
@@ -560,10 +561,14 @@ function lookDialog() {
         body.appendChild(el("button", {
           type: "button",
           class: `s-look${current === id ? " s-look--on" : ""}`,
-          onclick: () => {
+          "aria-pressed": String(current === id),
+          onclick: (event) => {
             try {
               themesMod.applyTheme(id);
-              toast(`Look: ${title}`, "good");
+              for (const other of body.children) {
+                other.classList.toggle("s-look--on", other === event.currentTarget);
+                other.setAttribute("aria-pressed", String(other === event.currentTarget));
+              }
             } catch {
               toast("The look could not be applied.", "error");
             }
@@ -580,35 +585,18 @@ function lookDialog() {
 
 function lineArt(id) {
   // a small picture made of lines, one per look
-  const art = el("span", { class: "s-look-art", "aria-hidden": "true" });
-  const frame = [
-    el("line", { x1: 2, y1: 2, x2: 62, y2: 2 }),
-    el("line", { x1: 62, y1: 2, x2: 62, y2: 30 }),
-    el("line", { x1: 62, y1: 30, x2: 2, y2: 30 }),
-    el("line", { x1: 2, y1: 30, x2: 2, y2: 2 }),
-  ];
+  const line = (x1, y1, x2, y2) => svg("line", { x1, y1, x2, y2 });
+  const ring = (cx, cy, r) => svg("circle", { cx, cy, r });
   const inside = {
-    grid: [el("line", { x1: 22, y1: 2, x2: 22, y2: 30 }), el("line", { x1: 42, y1: 2, x2: 42, y2: 30 }),
-      el("line", { x1: 2, y1: 16, x2: 62, y2: 16 })],
-    space: [el("circle", { cx: 20, cy: 14, r: 5 }), el("circle", { cx: 44, cy: 22, r: 3 })],
-    medieval: [el("line", { x1: 2, y1: 30, x2: 32, y2: 6 }), el("line", { x1: 32, y1: 6, x2: 62, y2: 30 })],
-    plain: [el("line", { x1: 12, y1: 16, x2: 52, y2: 16 })],
-    light: [el("circle", { cx: 32, cy: 16, r: 7 }),
-      el("line", { x1: 32, y1: 4, x2: 32, y2: 8 }), el("line", { x1: 32, y1: 24, x2: 32, y2: 28 })],
+    grid: [line(22, 2, 22, 30), line(42, 2, 42, 30), line(2, 16, 62, 16)],
+    space: [ring(20, 14, 5), ring(44, 22, 3)],
+    medieval: [line(2, 30, 32, 6), line(32, 6, 62, 30)],
+    plain: [line(12, 16, 52, 16)],
+    light: [ring(32, 16, 7), line(32, 4, 32, 8), line(32, 24, 32, 28)],
   };
-  const lines = frame.concat(inside[id] || inside.plain);
-  for (const line of lines) art.appendChild(svgLike(line));
-  return art;
-}
-
-function svgLike(spec) {
-  // copy the element made above into an svg namespace parent
-  const tag = spec.tagName.toLowerCase();
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [key, value] of Object.entries(spec.attributes)) {
-    if (key !== "class") node.setAttribute(key, value);
-  }
-  return node;
+  return el("span", { class: "s-look-art", "aria-hidden": "true" },
+    svg("svg", { viewBox: "0 0 64 32" }, line(2, 2, 62, 2), line(62, 2, 62, 30), line(62, 30, 2, 30), line(2, 30, 2, 2),
+      ...(inside[id] || inside.plain)));
 }
 
 // --- a new game (#/new) ------------------------------------------------------
@@ -753,8 +741,13 @@ function newGameScreen(container) {
     return out;
   }
 
-  // A setting with no effect for the present choices is hidden, and hidden
-  // settings are sent as their default: what is sent is what is shown.
+  // A setting with no effect for the present choices is hidden. What the person once chose there no longer
+  // counts: it is sent as the preset has it, and never as more than the setting it hangs on.
+  function hiddenValue(spec, raw) {
+    const value = state.presets[state.preset]?.[spec.name] ?? spec.default;
+    return spec.name === "public_messages_per_turn" ? Math.min(value, Number(raw.messages_per_turn)) : value;
+  }
+
   function isVisible(spec, eff) {
     const values = eff || effectiveSettings();
     const v = (name) => values[name];
@@ -775,7 +768,7 @@ function newGameScreen(container) {
   function sentSettings() {
     const raw = effectiveSettings();
     const out = {};
-    for (const spec of state.specs) out[spec.name] = isVisible(spec, raw) ? raw[spec.name] : spec.default;
+    for (const spec of state.specs) out[spec.name] = isVisible(spec, raw) ? raw[spec.name] : hiddenValue(spec, raw);
     return out;
   }
 
@@ -783,7 +776,7 @@ function newGameScreen(container) {
     const raw = effectiveSettings();
     const changes = { ...state.changes };
     for (const spec of state.specs) {
-      if (!isVisible(spec, raw)) changes[spec.name] = spec.default;
+      if (!isVisible(spec, raw)) changes[spec.name] = hiddenValue(spec, raw);
     }
     return changes;
   }
@@ -1150,7 +1143,7 @@ function newGameScreen(container) {
           },
         });
         for (const model of state.models) {
-          modelSelect.appendChild(el("option", { value: model.id }, `${model.name} (${seat.effort || model.effort || state.thinking})`));
+          modelSelect.appendChild(el("option", { value: model.id }, `${modelLabel(model, state.models)} (${seat.effort || model.effort || state.thinking})`));
         }
         if (seat.gone || (seat.model_id && !state.models.some((m) => m.id === seat.model_id))) { // it was removed meanwhile: the person chooses again, not the page
           modelSelect.prepend(el("option", { value: "" }, "Choose a model"));
@@ -2097,7 +2090,7 @@ function modelCard(model, refresh) {
       onclick: async () => {
         const sure = await confirmDialog(
           `Remove ${model.name}?`,
-          "Games that use this model will not be able to go on. The key stays in the server's file until it is overwritten.",
+          "Games that use this model will not be able to go on. Its key, if it has one, is deleted too.",
           "Remove", "Keep",
         );
         if (!sure) return;
@@ -2283,7 +2276,10 @@ function attachModelFinder({ name, url, model, modelField, keyInput = null, stat
 
 function changeModel(model, refresh) {
   const form = modelFormBody(model);
-  dialog({
+  const keyed = Boolean(model.cloud || model.has_key);
+  const keyInput = el("input", { type: "password", value: "", autocomplete: "off", "aria-label": "Key" });
+  if (keyed) form.fields.splice(1, 0, field({ label: "Key", help: "The old key is never shown: type it again.", input: keyInput }));
+  const ask = () => dialog({
     title: `Change ${model.name}`,
     body: el("div", { class: "stack" },
       ...form.fields,
@@ -2295,8 +2291,13 @@ function changeModel(model, refresh) {
       { label: "Cancel", value: null },
       { label: "Make the new card", value: "go", primary: true },
     ],
-  }).then(async (answer) => {
-    if (!answer) return;
+  });
+  (async () => {
+    let body = null;
+    while (!body) {
+      if (!await ask()) return;
+      body = readModelForm(form, Boolean(model.cloud), keyed ? keyInput.value.trim() : ""); // on a mistake the form comes back as it was
+    }
     const sure = await confirmDialog(
       "Change this model?",
       "The old card is removed and a new one takes its place. Games that use the old card will stop.",
@@ -2304,22 +2305,35 @@ function changeModel(model, refresh) {
     );
     if (!sure) return;
     try {
+      await api.addModel(body); // first the new one: when it is refused the old card is still there
       await api.removeModel(model.id);
-      const body = {
-        name: form.name.value.trim(),
-        url: form.url.value.trim(),
-        model: form.model.value.trim(),
-        effort: form.effort.value,
-        cloud: Boolean(model.cloud),
-      };
-      if (model.has_key) body.key = null; // the key is never shown; the service will need it typed again
-      await api.addModel(body);
       toast("The card was changed.", "good");
     } catch (error) {
       toast(error.message, "error");
     }
     refresh();
-  });
+  })();
+}
+
+/** What the form holds, ready to be sent; null, and a word about it, when something is missing. */
+function readModelForm(form, cloud, key) {
+  const body = {
+    name: form.name.value.trim(),
+    url: normalizeAddress(form.url.value),
+    model: form.model.value.trim(),
+    effort: form.effort.value,
+    cloud,
+  };
+  if (!body.name || !body.url || !body.model) {
+    toast("Fill in the name, the address and the model name.", "error");
+    return null;
+  }
+  if (cloud && !key) {
+    toast("A cloud service needs a key. A model without one belongs under \"On my own computer or network\".", "error");
+    return null;
+  }
+  if (key) body.key = key;
+  return body;
 }
 
 function addModelForm(refresh) {
@@ -2368,18 +2382,8 @@ function addModelForm(refresh) {
       type: "button",
       class: "primary",
       onclick: async () => {
-        const body = {
-          name: form.name.value.trim(),
-          url: normalizeAddress(form.url.value),
-          model: form.model.value.trim(),
-          effort: form.effort.value,
-          cloud,
-        };
-        if (!body.name || !body.url || !body.model) {
-          toast("Fill in the name, the address and the model name.", "error");
-          return;
-        }
-        if (cloud && keyInput && keyInput.value.trim()) body.key = keyInput.value.trim();
+        const body = readModelForm(form, cloud, keyInput ? keyInput.value.trim() : "");
+        if (!body) return;
         try {
           addButton.disabled = true;
           const added = await api.addModel(body);
@@ -2406,10 +2410,16 @@ function addModelDialog(done) {
   const cloudSelect = el("select", { "aria-label": "Where does it live" });
   cloudSelect.appendChild(el("option", { value: "local" }, "On my own computer or network"));
   cloudSelect.appendChild(el("option", { value: "cloud" }, "A cloud service"));
-  dialog({
+  const keyInput = el("input", { type: "password", value: "", autocomplete: "off", "aria-label": "Key" });
+  const keyField = field({ label: "Key", help: "It is stored in the server's model book file and never shown again. A cloud service charges per use.", input: keyInput });
+  const showKey = () => { keyField.hidden = cloudSelect.value !== "cloud"; };
+  cloudSelect.addEventListener("change", showKey);
+  showKey();
+  const ask = () => dialog({
     title: "Add a model",
     body: el("div", { class: "stack stack--tight" },
       field({ label: "Where does it live", input: cloudSelect }),
+      keyField,
       ...form.fields,
     ),
     buttons: [
@@ -2420,18 +2430,13 @@ function addModelDialog(done) {
         primary: true,
       },
     ],
-  }).then(async (answer) => {
-    if (!answer) return;
-    const body = {
-      name: form.name.value.trim(),
-      url: normalizeAddress(form.url.value),
-      model: form.model.value.trim(),
-      effort: form.effort.value,
-      cloud: cloudSelect.value === "cloud",
-    };
-    if (!body.name || !body.url || !body.model) {
-      toast("Fill in the name, the address and the model name.", "error");
-      return;
+  });
+  (async () => {
+    let body = null;
+    while (!body) {
+      if (!await ask()) return;
+      const cloud = cloudSelect.value === "cloud";
+      body = readModelForm(form, cloud, cloud ? keyInput.value.trim() : "");
     }
     try {
       await api.addModel(body);
@@ -2440,7 +2445,7 @@ function addModelDialog(done) {
     } catch (error) {
       toast(error.message, "error");
     }
-  });
+  })();
 }
 
 // --- saved games (#/saves) -------------------------------------------------------
