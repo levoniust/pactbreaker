@@ -967,6 +967,25 @@ export function show(container, params) {
     return { x: ((event.clientX - ox) / side) * GRID * CELL, y: ((event.clientY - oy) / side) * GRID * CELL };
   }
 
+  const landCalled = (index) => landLabel(st, index + 1); // the drawing counts lands from 1, with 0 for the sea
+
+  /** A sea route between two lands, or none when there was one. */
+  function toggleRoute(one, two) {
+    if (one === two) { setStatus("That is the same land twice. Tap two different lands."); return; }
+    const pair = one < two ? [one, two] : [two, one];
+    const same = (q) => Math.min(...q) === pair[0] && Math.max(...q) === pair[1];
+    const there = st.sea.some(same);
+    pushHistory();
+    if (there) st.sea = st.sea.filter((q) => !same(q));
+    else {
+      st.sea.push(pair);
+      st.sea.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    }
+    commit();
+    setStatus(there ? `The sea route between ${landCalled(one)} and ${landCalled(two)} is gone.`
+      : `Sea route between ${landCalled(one)} and ${landCalled(two)} added.`);
+  }
+
   function tapLand(r, c) {
     const land = landAt(st, r, c);
     if (land < 0) {
@@ -987,7 +1006,7 @@ export function show(container, params) {
     }
     st.lands.splice(from, 1);
     st.sea = st.sea
-      .map(([a, b]) => [a > from ? a - 1 : a, b > from ? b - 1 : b])
+      .map((pair) => pair.map((land) => (land === from ? to : land)).map((land) => (land > from ? land - 1 : land)))
       .filter(([a, b]) => a !== b)
       .map(([a, b]) => (a < b ? [a, b] : [b, a]))
       .filter((pair, i, all) => all.findIndex((q) => q[0] === pair[0] && q[1] === pair[1]) === i);
@@ -1019,51 +1038,25 @@ export function show(container, params) {
       ensureRegion(st, st.regionChoice);
       st.lands[land].region = st.regionChoice;
       commit();
-      setStatus(`${landLabel(st, land)} is now in ${st.regions[st.regionChoice].name}.`);
+      setStatus(`${landCalled(land)} is now in ${st.regions[st.regionChoice].name}.`);
       return;
     }
     // join and sea route: two taps
     if (st.pending === null) {
       st.pending = land;
       setStatus(st.tool === "join"
-        ? `You chose ${landLabel(st, land)}. Now tap the land to join it with.`
-        : `You chose ${landLabel(st, land)}. Now tap the other land for a sea route.`);
+        ? `You chose ${landCalled(land)}. Now tap the land to join it with.`
+        : `You chose ${landCalled(land)}. Now tap the other land for a sea route.`);
       return;
     }
     const first = st.pending;
     st.pending = null;
-    if (first === land) {
-      if (st.tool === "join") {
-        setStatus("That is the same land twice. Tap two different lands.");
-      } else {
-        pushHistory();
-        const pair = first < land ? [first, land] : [land, first];
-        const at = st.sea.findIndex((q) => q[0] === pair[0] && q[1] === pair[1]);
-        if (at >= 0) {
-          st.sea.splice(at, 1);
-          setStatus(`The sea route between ${landLabel(st, first)} and ${landLabel(st, land)} is gone.`);
-        } else {
-          st.sea.push(pair);
-          st.sea.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-          setStatus(`Sea route between ${landLabel(st, first)} and ${landLabel(st, land)} added.`);
-        }
-        commit();
-      }
-      return;
-    }
-    if (st.tool === "join") {
-      pushHistory();
-      joinLands(Math.max(first, land), Math.min(first, land));
-      commit();
-      setStatus(`${landLabel(st, Math.min(first, land))} and the land you tapped are now one land.`);
-    } else {
-      pushHistory();
-      const pair = first < land ? [first, land] : [land, first];
-      st.sea.push(pair);
-      st.sea.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      commit();
-      setStatus(`Sea route between ${landLabel(st, first)} and ${landLabel(st, land)} added.`);
-    }
+    if (st.tool !== "join") { toggleRoute(first, land); return; }
+    if (first === land) { setStatus("That is the same land twice. Tap two different lands."); return; }
+    pushHistory();
+    joinLands(Math.max(first, land), Math.min(first, land));
+    commit();
+    setStatus(`${landCalled(Math.min(first, land))} and the land you tapped are now one land.`);
   });
 
   svg.addEventListener("pointermove", (event) => {
@@ -1132,33 +1125,26 @@ export function show(container, params) {
       ensureRegion(st, st.regionChoice);
       st.lands[land].region = st.regionChoice;
       commit();
-      setStatus(`${landLabel(st, land)} is now in ${st.regions[st.regionChoice].name}.`);
+      setStatus(`${landCalled(land)} is now in ${st.regions[st.regionChoice].name}.`);
       return;
     }
     if (st.pending === null) {
       st.pending = land;
-      setStatus(`You chose ${landLabel(st, land)}. Now choose the second land.`);
+      setStatus(`You chose ${landCalled(land)}. Now choose the second land.`);
       return;
     }
     const first = st.pending;
     st.pending = null;
+    if (st.tool !== "join") { toggleRoute(first, land); return; }
     if (first === land) { setStatus("Tap two different lands."); return; }
-    if (st.tool === "join") {
-      pushHistory();
-      joinLands(Math.max(first, land), Math.min(first, land));
-      commit();
-      setStatus(`${landLabel(st, Math.min(first, land))} and the other land are now one land.`);
-    } else {
-      pushHistory();
-      const pair = first < land ? [first, land] : [land, first];
-      st.sea.push(pair);
-      st.sea.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      commit();
-      setStatus(`Sea route between ${landLabel(st, first)} and ${landLabel(st, land)} added.`);
-    }
+    pushHistory();
+    joinLands(Math.max(first, land), Math.min(first, land));
+    commit();
+    setStatus(`${landCalled(Math.min(first, land))} and the other land are now one land.`);
   }
 
   document.addEventListener("keydown", (event) => {
+    if (!svg.isConnected) return; // another page by now
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault();
@@ -1173,7 +1159,7 @@ export function show(container, params) {
     const input = el("input", { type: "text", value: st.lands[land].name, maxlength: MAX_NAME });
     input.classList.add("ed-rename");
     dialog({
-      title: `Name of ${landLabel(st, land)}`,
+      title: `Name of ${landCalled(land)}`,
       body: el("div", { class: "field" }, el("label", {}, "Name (up to 30 characters)"), input),
       buttons: [
         { label: "Cancel", value: null },
@@ -1190,7 +1176,7 @@ export function show(container, params) {
       pushHistory();
       st.lands[land].name = name;
       commit();
-      setStatus(`${landLabel(st, land)} is now called '${name}'.`);
+      setStatus(`${landCalled(land)} is now called '${name}'.`);
     });
     setTimeout(() => input.focus(), 0);
   }

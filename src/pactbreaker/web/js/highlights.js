@@ -18,8 +18,43 @@ const UNLIKELY_MIN = 0.6; // a fight only counts as unlikely from here on
 const BEATEN_MIN = 2; // a beating only counts from two armies down
 const DECIDING_MIN = 2; // a round only decides the game from two lands gained
 
+/** The chance to take a land with `attackers` armies against `defenders`, fought to the end; the same sum as odds.py. */
+export function takeChance(attackers, defenders, attackDice = 3, defendDice = 2, known = new Map()) {
+  if (defenders <= 0) return 1;
+  const outcomes = (a, d) => { // [defenders lost, chance] of one roll
+    const key = `${a}v${d}`;
+    if (known.has(key)) return known.get(key);
+    const counts = new Array(Math.min(a, d) + 1).fill(0);
+    const total = 6 ** (a + d);
+    for (let code = 0; code < total; code += 1) {
+      const dice = [];
+      for (let rest = code, i = 0; i < a + d; i += 1) { dice.push(rest % 6); rest = Math.floor(rest / 6); }
+      const mine = dice.slice(0, a).sort((x, y) => y - x);
+      const theirs = dice.slice(a).sort((x, y) => y - x);
+      let killed = 0;
+      for (let i = 0; i < counts.length - 1; i += 1) if (mine[i] > theirs[i]) killed += 1;
+      counts[killed] += 1;
+    }
+    known.set(key, counts.map((n) => n / total));
+    return known.get(key);
+  };
+  const rows = [new Array(defenders + 1).fill(0)]; // rows[a][d]
+  rows[0][0] = 1;
+  for (let a = 1; a <= attackers; a += 1) {
+    rows[a] = [1];
+    for (let d = 1; d <= defenders; d += 1) {
+      const pairs = Math.min(a, d, attackDice, defendDice);
+      rows[a][d] = outcomes(Math.min(a, attackDice), Math.min(d, defendDice))
+        .reduce((sum, chance, killed) => sum + chance * rows[a - (pairs - killed)][d - killed], 0);
+    }
+  }
+  return rows[attackers][defenders];
+}
+
 /** `world` (territories with name and region, regions with name and bonus) gives the places their names. */
-export function highlights(events, names, world = null) {
+export function highlights(events, names, world = null, settings = null) {
+  const dice = [settings?.attack_dice, settings?.defend_dice].map((n, i) => (isInt(n) && n >= 1 && n <= 3 ? n : [3, 2][i]));
+  const rolls = new Map();
   if (!Array.isArray(events)) return [];
   const lands = new Map((Array.isArray(world?.territories) ? world.territories : []).filter(isObj).map((t) => [t.id, t]));
   const landName = (id) => (typeof lands.get(id)?.name === "string" && lands.get(id).name) || `land ${id}`;
@@ -30,7 +65,7 @@ export function highlights(events, names, world = null) {
     return isInt(seat) && seat >= 0 ? `Player ${seat + 1}` : "Someone";
   };
 
-  let unlikely = null; // the most unlikely win or loss of a battle
+  const unlikely = { win: null, loss: null }; // the most unlikely win and the most unlikely loss of a battle
   let beaten = null; // the biggest army beaten in one fight
   let broken = null; // the pact broken with the biggest stake
   let kept = null; // a pact kept to the end although a stake was on it
@@ -50,6 +85,12 @@ export function highlights(events, names, world = null) {
     return isInt(first) && members.every((t) => owner.get(t.id) === first) ? first : null;
   };
   let overEvent = null;
+  const emptyLands = (ids) => { // nobody holds a land the plague has emptied, and nobody the whole of its region
+    for (const id of Array.isArray(ids) ? ids : []) {
+      owner.delete(id);
+      held.delete(lands.get(id)?.region);
+    }
+  };
 
   for (const ev of events) {
     if (!isObj(ev) || !isInt(ev.no)) continue;
@@ -64,15 +105,22 @@ export function highlights(events, names, world = null) {
         }
         break;
       case "attack_started":
-        currentAttack = { defender: isInt(data.defender) ? data.defender : null };
+        currentAttack = { defender: isInt(data.defender) ? data.defender : null,
+          armies: isInt(data.armies) ? data.armies : null, defenders: isInt(data.defenders) ? data.defenders : null };
         break;
       case "attack_ended": {
-        const chance = isNum(data.chance) ? data.chance : null;
         const captured = typeof data.captured === "boolean" ? data.captured : null;
+        let chance = isNum(data.chance) ? data.chance : null;
+        if (captured) { // the event says 1 for every land taken; what counts is the chance before the first roll
+          const { armies, defenders } = currentAttack || {};
+          chance = isInt(armies) && isInt(defenders) && armies > 1 && armies <= 200 && defenders > 0 && defenders <= 200
+            ? takeChance(armies - 1, defenders, dice[0], dice[1], rolls) : null;
+        }
         if (chance !== null && captured !== null && chance >= 0 && chance <= 1) {
           const extreme = captured ? 1 - chance : chance;
-          if (extreme >= UNLIKELY_MIN && (!unlikely || extreme > unlikely.extreme)) {
-            unlikely = {
+          const kind = captured ? "win" : "loss";
+          if (extreme >= UNLIKELY_MIN && (!unlikely[kind] || extreme > unlikely[kind].extreme)) {
+            unlikely[kind] = {
               extreme, no: ev.no, captured, chance,
               to: isInt(data.to) ? data.to : null,
               attacker: isInt(ev.seat) ? ev.seat : null,
@@ -154,12 +202,15 @@ export function highlights(events, names, world = null) {
       case "black_death": {
         const loss = isNum(data.loss) ? data.loss : 0;
         const seat = isInt(data.seat) ? data.seat : (isInt(ev.seat) ? ev.seat : null);
-        for (const id of Array.isArray(data.emptied) ? data.emptied : []) owner.delete(id);
+        emptyLands(data.emptied);
         if (loss > 0 && seat !== null && (!plague || loss > plague.loss)) {
           plague = { loss, no: ev.no, seat, round };
         }
         break;
       }
+      case "final_plague":
+        emptyLands(data.emptied);
+        break;
       case "round_ended":
         if (round !== null) roundEndNo.set(round, ev.no);
         break;
@@ -197,15 +248,15 @@ export function highlights(events, names, world = null) {
     found.push({ no: candidate.no, title, text });
   };
 
-  if (unlikely) {
-    const pct = Math.round(unlikely.chance * 100);
-    const place = unlikely.to !== null ? landName(unlikely.to) : "a land";
-    if (unlikely.captured) {
-      push(unlikely, "The unlikely win",
-        `${nameOf(unlikely.attacker)} took ${place}${unlikely.defender !== null ? ` from ${nameOf(unlikely.defender)}` : ""} with only a ${pct} % chance.`);
+  for (const fight of [unlikely.win, unlikely.loss]) {
+    if (!fight) continue;
+    const pct = Math.round(fight.chance * 100);
+    const place = fight.to !== null ? landName(fight.to) : "a land";
+    const other = fight.defender !== null ? nameOf(fight.defender) : null;
+    if (fight.captured) {
+      push(fight, "The unlikely win", `${nameOf(fight.attacker)} took ${place}${other ? ` from ${other}` : ""} with a chance of ${pct} % at best.`);
     } else {
-      push(unlikely, "The unlikely loss",
-        `${nameOf(unlikely.attacker)} lost at ${place}${unlikely.defender !== null ? ` against ${nameOf(unlikely.defender)}` : ""} despite a ${pct} % chance.`);
+      push(fight, "The unlikely loss", `${nameOf(fight.attacker)} lost at ${place}${other ? ` against ${other}` : ""} despite a ${pct} % chance.`);
     }
   }
   if (beaten) {

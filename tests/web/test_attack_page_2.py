@@ -434,10 +434,14 @@ def _attack_pair(web, page, game):
 
 
 def test_attack_enemy_first_then_another_enemy_and_own_land(web):
-    game = web.new_game(["person", "bot"], settings=quick_settings())
-    page = open_game(web, game)
-    view, terrs, neighbours, free, sources, targets = _attack_pair(web, page, game)
-    assert sources, "no attack source in this game"
+    for _ in range(12):  # now and then only one land can attack: then another board
+        game = web.new_game(["person", "bot"], settings=quick_settings())
+        page = open_game(web, game)
+        view, terrs, neighbours, free, sources, targets = _attack_pair(web, page, game)
+        if len(sources) >= 2:
+            break
+        page.close()
+    assert len(sources) >= 2, "no board with two lands that can attack"
     # enemy first: pick an enemy that has a source neighbour
     first_target = targets[sources[0]][0]
     _land(page, first_target).click()

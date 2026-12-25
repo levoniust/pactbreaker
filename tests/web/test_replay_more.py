@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from pactbreaker.odds import capture_chance
+
 from tests.web.conftest import WEB_DIR
 
 HIGHLIGHTS_JS = WEB_DIR / "js" / "highlights.js"
@@ -99,23 +101,27 @@ def test_highlights_nothing_special_is_short_and_honest():
 
 
 def test_highlights_unlikely_battle():
+    # of a land that was taken the event always says 1: the chance comes from the armies before the first roll
     win = [ev(1, 1, 0, "game_started", names=NAMES),
-           ev(2, 1, 0, "attack_ended", **{"from": 3, "to": 7, "lost": 0, "killed": 0, "captured": True,
-                                          "chance": 0.15, "turn_chance": 0.2, "needed": 0.1, "real_try": True})]
+           ev(2, 1, 0, "attack_started", **{"from": 3, "to": 7, "attacker": 0, "defender": 1, "armies": 4, "defenders": 5}),
+           ev(3, 1, 0, "attack_ended", **{"from": 3, "to": 7, "lost": 0, "killed": 0, "captured": True,
+                                          "chance": 1.0, "turn_chance": 0.2, "needed": 0.1, "real_try": True})]
     loss = [ev(1, 1, 1, "game_started", names=NAMES),
             ev(2, 1, 1, "attack_ended", **{"from": 8, "to": 9, "lost": 4, "killed": 0, "captured": False,
                                            "chance": 0.9, "turn_chance": 0.5, "needed": 0.5, "real_try": True})]
     win_entries, loss_entries = run_highlights(
         [{"events": win, "names": NAMES}, {"events": loss, "names": NAMES}])
     assert len(win_entries) == 1
-    assert win_entries[0]["title"] == "The unlikely win" and "Ana" in win_entries[0]["text"] and "15 %" in win_entries[0]["text"]
+    assert win_entries[0]["title"] == "The unlikely win" and "Ana" in win_entries[0]["text"] and f"{round(capture_chance(3, 5) * 100)} % at best" in win_entries[0]["text"]
     assert len(loss_entries) == 1
     assert loss_entries[0]["title"] == "The unlikely loss" and "Ben" in loss_entries[0]["text"] and "90 %" in loss_entries[0]["text"]
     # an even fight is not "unlikely"
     (plain,) = run_highlights([{"events": [ev(1, 1, 0, "game_started", names=NAMES),
-                                          ev(2, 1, 0, "attack_ended", **{"from": 3, "to": 7, "lost": 1,
+                                          ev(2, 1, 0, "attack_started", **{"from": 3, "to": 7, "attacker": 0,
+                                                                            "defender": 1, "armies": 5, "defenders": 4}),
+                                          ev(3, 1, 0, "attack_ended", **{"from": 3, "to": 7, "lost": 1,
                                                                           "killed": 1, "captured": True,
-                                                                          "chance": 0.5, "turn_chance": 0.5,
+                                                                          "chance": 1.0, "turn_chance": 0.5,
                                                                           "needed": 0.5, "real_try": True})],
                                "names": NAMES}])
     assert plain == []

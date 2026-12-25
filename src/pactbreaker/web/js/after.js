@@ -159,6 +159,7 @@ function showReplay(container, id) {
   const SPOKEN_KINDS = new Set(["message", "reply", "offer", "answer"]);
   let viewerSeat = null;
   let gameWorld = null;
+  let gameSettings = null;
   let seatsShown = [];
   let speechReady = false;
   let soundPanelEl = null;
@@ -337,7 +338,7 @@ function showReplay(container, id) {
 
   function buildHighlights() {
     clear(hlList);
-    const list = highlights(events, gameNames, gameWorld);
+    const list = highlights(events, gameNames, gameWorld, gameSettings);
     hlEntries = Array.isArray(list) ? list : [];
     if (!hlEntries.length) {
       hlList.appendChild(el("li", { class: "a-dim" }, "Nothing special happened in this game."));
@@ -940,6 +941,7 @@ function showReplay(container, id) {
     if (destroyed) return;
     const view = isObj(loadedView) ? loadedView : {};
     gameWorld = view.world || null;
+    gameSettings = view.settings || null;
     seatsShown = Array.isArray(view.seats) ? view.seats : [];
     events = Array.isArray(view.events) ? view.events.filter(isObj) : [];
     viewerSeat = isInt(view.you?.seat) ? view.you.seat : null;

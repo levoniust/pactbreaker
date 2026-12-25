@@ -548,8 +548,11 @@ function showNewForm(container) {
     checkTimer = setTimeout(() => { checkTimer = null; refreshChecks(); }, 250);
   }
 
+  let newestCheck = 0; // an older answer that comes late no longer counts
   async function refreshChecks() {
     if (destroyed) return;
+    newestCheck += 1;
+    const mine = newestCheck;
     if (playersCount() < 2 || playersCount() > MAX_PLAYERS) {
       // The server cannot say anything useful here; the client problems stand.
       state.checking = false;
@@ -564,11 +567,11 @@ function showNewForm(container) {
     renderEstimate();
     try {
       const data = await api.checkSettings({ preset: "standard", changes: changes() }, seatsPayload());
-      if (destroyed) return;
+      if (destroyed || mine !== newestCheck) return;
       state.problems = Array.isArray(data.problems) ? data.problems : [];
       state.estimate = isObj(data.estimate) ? data.estimate : null;
     } catch (error) {
-      if (destroyed) return;
+      if (destroyed || mine !== newestCheck) return;
       state.problems = [error.message];
       state.estimate = null;
     }

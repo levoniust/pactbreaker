@@ -338,8 +338,8 @@ def test_fully_reserved_source_is_not_in_reach(gweb):
     assert page.locator(f'.pb-land.pb-pickable[data-id="{info["target"]}"]').count() == 0
     visible = page.evaluate(
         "() => [...document.querySelectorAll('.pb-badge')].filter(el => el.style.display !== 'none')"
-        ".map(el => el.getAttribute('data-land'))")
-    assert str(info["target"]) not in visible, visible
+        ".map(el => [el.getAttribute('data-land'), el.textContent])")
+    assert not [text for _, text in visible if "%" in text], visible  # a land the bot took before may say "lost"
     assert_clean(gweb)
 
 

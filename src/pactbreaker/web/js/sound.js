@@ -221,7 +221,7 @@ export const audioSettings = {
   get autoSpeak() { return settingsState.autoSpeak; },
   set autoSpeak(v) { settingsState.autoSpeak = Boolean(v); saveSettings(); },
   get muted() { return settingsState.muted; },
-  set muted(v) { settingsState.muted = Boolean(v); saveSettings(); },
+  set muted(v) { settingsState.muted = Boolean(v); saveSettings(); if (settingsState.muted) voice.stop(); },
 };
 
 // -- play -------------------------------------------------------------------------------------
@@ -335,6 +335,9 @@ function pumpVoice() {
   }
 }
 
+let voiceStops = 0; // a line that is still on its way when the voice is stopped is not spoken
+const voiceOff = () => audioSettings.muted || audioSettings.voice <= 0;
+
 let speechCache = null;
 let speechAt = 0;
 
@@ -342,6 +345,8 @@ export const voice = {
   // One line at a time; at most five wait, the older ones are dropped. False when there is
   // no speech service or no such message: it never throws, it just stays quiet.
   async speak(gameId, no, opts = {}) {
+    if (voiceOff()) return false;
+    const stops = voiceStops;
     let buffer;
     try {
       const raw = await api.say(gameId, no);
@@ -351,6 +356,7 @@ export const voice = {
     } catch {
       return false; // 404 speech off, 409, 503, no such message, a down server: quietly false
     }
+    if (stops !== voiceStops || voiceOff()) return false;
     voiceQueue.push(buffer);
     while (voiceQueue.length > MAX_QUEUE) voiceQueue.shift();
     pumpVoice();
@@ -362,6 +368,7 @@ export const voice = {
     }
   },
   stop() {
+    voiceStops += 1;
     voiceQueue.length = 0;
     if (voiceSource) {
       try { voiceSource.stop(); } catch { /* already finished */ }

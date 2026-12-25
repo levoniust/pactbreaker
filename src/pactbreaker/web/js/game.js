@@ -1661,7 +1661,7 @@ export function show(container, params) {
     for (const seat of seats) names[seat] = seatInfo(seat).name;
     const curve = landsCurve(view?.events, seats, seatInfo);
     if (curve) story.append(curve);
-    const moments = highlights(view?.events, names, view?.world).slice(0, 3);
+    const moments = highlights(view?.events, names, view?.world, view?.settings).slice(0, 3);
     if (moments.length) {
       story.append(el("ul", { class: "g-moments", "aria-label": "What to remember" },
         ...moments.map((moment) => el("li", {}, el("strong", {}, `${moment.title}:`), ` ${moment.text}`))));

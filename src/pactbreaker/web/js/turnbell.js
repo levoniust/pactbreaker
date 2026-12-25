@@ -20,6 +20,7 @@ let timer = null;
 let busy = false; // one round at a time: a slow server never piles requests up
 const infos = new Map(); // game id -> what the server last said
 const episodes = new Map(); // game id -> the turn the bell last rang for
+const noticed = new Map(); // game id -> the episode that had its notice on the page
 const listeners = new Set();
 let noticeBox = null; // {node, id, episode} the one small notice on the page
 let bellBtn = null;
@@ -153,7 +154,10 @@ export function start() {
   document.addEventListener("visibilitychange", () => { poll(); });
   window.addEventListener("hashchange", () => {
     if (noticeBox && saysItAlready(noticeBox.id)) hideNotice();
-    setTimeout(() => { updateTitle(); }, 0);
+    setTimeout(() => {
+      updateTitle();
+      if ([...infos.values()].some((info) => info.mine)) poll(); // a fresh look: that turn may be over by now
+    }, 0);
   });
   window.addEventListener("pagehide", () => { // the page is left: no timer goes on
     if (timer !== null) {
@@ -202,14 +206,18 @@ function ringBell() {
     if (!info.mine) {
       if (episodes.has(info.id)) {
         episodes.delete(info.id);
+        noticed.delete(info.id);
         if (noticeBox && noticeBox.id === info.id) hideNotice();
       }
       continue;
     }
     const episode = episodeOf(info);
+    if (noticed.get(info.id) !== episode && !saysItAlready(info.id)) { // also later, on the first page that does not say it itself
+      noticed.set(info.id, episode);
+      showNotice(info);
+    }
     if (episodes.get(info.id) === episode) continue; // already rang for this turn
     episodes.set(info.id, episode);
-    if (!saysItAlready(info.id)) showNotice(info);
     if (isOn() && canNotify() && document.hidden) {
       try {
         const body = info.answerWaits && !turnSeatHasMe(info)

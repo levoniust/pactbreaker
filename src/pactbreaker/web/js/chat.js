@@ -339,6 +339,7 @@ export function createChat(container, options) {
     if (total > tabsNav.clientWidth * 1.8 && tabsNav.clientWidth > 0) tabsNav.classList.add("c-tabs-compact");
   }
   function buildTabs() {
+    const hadFocus = tabsNav.contains(document.activeElement);
     clear(tabsNav);
     const seats = [];
     const seen = new Set();
@@ -368,6 +369,7 @@ export function createChat(container, options) {
     tabsNav.appendChild(makeTab("all", "All talk"));
     for (const n of seats) tabsNav.appendChild(makeTab(`seat:${n}`, seatName(n), n));
     tabsNav.appendChild(makeTab("pacts", `Pacts (${activePactCount()})`));
+    if (hadFocus) tabsNav.querySelector("[aria-selected='true']")?.focus({ preventScroll: true }); // the old button is gone
     measureTabs();
   }
   function selectTab(key) {
@@ -392,8 +394,7 @@ export function createChat(container, options) {
     if (index === -1) return;
     event.preventDefault();
     const next = tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
-    selectTab(next.getAttribute("data-tab"));
-    next.focus();
+    selectTab(next.getAttribute("data-tab")); // the focus goes along
   });
   if (typeof ResizeObserver === "function") {
     try { new ResizeObserver(() => measureTabs()).observe(tabsNav); } catch { /* measuring is a nicety */ }
@@ -590,6 +591,7 @@ export function createChat(container, options) {
     return node;
   }
 
+  const answeredOffers = new Set(); // the ids of offers that somebody has answered
   function waitingAnswerIds() {
     const ids = new Set();
     for (const w of waiting) if (w.kind === "answer" && isInt(w.id)) ids.add(w.id);
@@ -618,7 +620,7 @@ export function createChat(container, options) {
   function renderPactsList() {
     clear(listEl);
     const pacts = Array.from(pactById.values()).sort((x, y) => (x.id || 0) - (y.id || 0));
-    const pending = entries.filter((e) => e.kind === "offer" && !(isInt(e.id) && waitingAnswerIds().has(e.id)));
+    const pending = entries.filter((e) => e.kind === "offer" && !(isInt(e.id) && (waitingAnswerIds().has(e.id) || answeredOffers.has(e.id))));
     if (!pacts.length && !pending.length) {
       listEl.appendChild(el("p", { class: "c-empty" }, "No pacts yet."));
       return;
@@ -628,7 +630,8 @@ export function createChat(container, options) {
       for (const pact of pacts) {
         const terms = isObject(pact.terms) ? pact.terms : {};
         const status = pact.status === "broken" ? `Broken by ${seatName(pact.broken_by)}` :
-          pact.status === "ended" ? `Ended${pact.reason ? ` (${pact.reason})` : ""}` : "Active";
+          pact.status === "ended" ? `Ended${pact.reason ? ` (${pact.reason})` : ""}` :
+            pact.status === "void" ? "Void: one of the two was knocked out" : "Active";
         const bits = [
           el("p", { class: "c-pact-title" }, `${seatName(pact.a)} and ${seatName(pact.b)}`),
           el("p", {}, promiseSentence(terms, pact.a, pact.b)),
@@ -662,7 +665,7 @@ export function createChat(container, options) {
     entry._id = ++seq;
     entries.push(entry);
     if (activeTab === "pacts") {
-      if (["pact_signed", "pact_broken", "pact_ended", "offer"].includes(entry.kind)) renderPactsList();
+      if (["pact_signed", "pact_broken", "pact_ended", "offer", "answer"].includes(entry.kind)) renderPactsList();
       return;
     }
     if (!matches(entry, activeTab)) return;
@@ -711,6 +714,7 @@ export function createChat(container, options) {
       } else {
         throw new Error("Sending is not connected.");
       }
+      if (action.type === "answer") answeredOffers.add(action.id);
       return true;
     } catch (error) {
       toast(error && error.message ? String(error.message) : "That did not go through. Please try again.", "error");
@@ -848,10 +852,11 @@ export function createChat(container, options) {
     function currentTo() { return fixedTo ?? (recipientSelect ? seatInt(recipientSelect.value) : null); }
     function refreshTargetOptions() {
       const to = currentTo();
+      const chosen = seatInt(targetSelect.value || null); // stays when it still fits
       const options = livingSeats(mySeat).filter((n) => n !== to).map((n) => ({ value: n, label: seatName(n) }));
       clear(targetSelect);
       for (const option of options) targetSelect.appendChild(el("option", { value: String(option.value) }, option.label));
-      const wanted = seatInt(terms0.target);
+      const wanted = chosen ?? seatInt(terms0.target);
       if (wanted !== null && options.some((o) => o.value === wanted)) targetSelect.value = String(wanted);
     }
     function refreshPactOptions() {
@@ -863,6 +868,11 @@ export function createChat(container, options) {
       clear(pactSelect);
       for (const option of options) pactSelect.appendChild(el("option", { value: String(option.value) }, option.label));
     }
+    let ticked = idList(terms0.borders); // all lands ever ticked and not unticked: they stay when they still fit
+    bordersBox.addEventListener("change", (event) => {
+      const id = seatInt(event.target.value);
+      ticked = event.target.checked ? [...ticked, id] : ticked.filter((other) => other !== id);
+    });
     function refreshBorders() {
       clear(bordersBox);
       const to = currentTo();
@@ -872,7 +882,7 @@ export function createChat(container, options) {
         ? lands.filter((t) => edges.some((edge) => (edge[0] === t.id && territoryList()[edge[1]]?.owner !== t.owner) || (edge[1] === t.id && territoryList()[edge[0]]?.owner !== t.owner)))
         : lands;
       for (const land of borderLands) {
-        const input = el("input", { type: "checkbox", value: String(land.id), ...(idList(terms0.borders).includes(land.id) ? { checked: true } : {}) });
+        const input = el("input", { type: "checkbox", value: String(land.id), ...(ticked.includes(land.id) ? { checked: true } : {}) });
         bordersBox.appendChild(el("label", { class: "c-border-label" }, input, ` ${landName(land.id)}`));
       }
     }
@@ -929,6 +939,7 @@ export function createChat(container, options) {
       if (to === null || to === mySeat) return fail("Choose someone else to offer to.");
       if (terms.kind !== "end_pact" && (!isInt(terms.rounds) || terms.rounds < 1)) return fail("How many rounds? At least 1.");
       if (terms.kind === "shared_border" && (!terms.borders || !terms.borders.length)) return fail("Choose at least one border land.");
+      if (terms.kind === "shared_border" && !(terms.max_armies >= 1)) return fail("How many armies on a border land? At least 1.");
       if (terms.kind === "joint_target" && seatInt(terms.target) === null) return fail("Choose a target.");
       if (terms.kind === "end_pact" && seatInt(terms.pact_id) === null) return fail("Choose a pact to end.");
       const sources = terms.kind === "end_pact" ? [] : readSourceRows(sourcesBox);
@@ -1193,7 +1204,7 @@ export function createChat(container, options) {
   }
   const settingUp = () => (currentBoard?.phase || game.phase) === "placement"; // the rules have no talk before round 1
   function canWrite() {
-    if (settingUp()) return false;
+    if (settingUp() || (currentBoard?.phase || game.phase) === "over") return false;
     return waiting.some((w) => w.kind === "turn") || myTurnNow() ||
       (waiting.length === 0 && !isInt(game.turn && game.turn.seat) && !isInt(currentBoard && currentBoard.turn));
   }
@@ -1388,6 +1399,7 @@ export function createChat(container, options) {
           round, turn_no: turnNo, no: e.no, id: seatInt(data.id), terms: isObject(data.terms) ? data.terms : {}, text: typeof data.text === "string" ? data.text : "" });
         break;
       case "answer":
+        if (seatInt(data.id) !== null) answeredOffers.add(seatInt(data.id));
         waiting = waiting.filter((w) => w.id !== seatInt(data.id));
         dropLiveDrafts(data.from, turnNo);
         appendEntry({ kind: "answer", seat: seatInt(data.from), to: seatInt(data.to), visibility: "Private",
@@ -1474,6 +1486,11 @@ export function createChat(container, options) {
     const key = `${kind}|${parsed.seat}|${parsed.turn_no}`;
     let entry = draftByKey.get(key);
     if (entry && !entries.includes(entry)) { draftByKey.delete(key); entry = undefined; }
+    if (entry?.finished) { // a player thinks several times in one turn: each time is an entry of its own
+      if (parsed.full && entries.some((other) => other.finished && other.kind === entry.kind && other.seat === parsed.seat
+        && other.turn_no === parsed.turn_no && other.text === parsed.piece)) return; // told a second time
+      entry = undefined;
+    }
     if (!entry) {
       entry = { kind: kind === "thinking" ? "thinking" : "live", seat: parsed.seat, turn_no: parsed.turn_no,
         round: currentRound(), text: "" };
@@ -1481,6 +1498,7 @@ export function createChat(container, options) {
       appendEntry(entry);
     }
     entry.text = parsed.full ? parsed.piece : entry.text + parsed.piece;
+    if (parsed.full && kind === "thinking") entry.finished = true;
     if (entry._node) {
       const body = entry._node.querySelector(".c-text");
       if (body) body.textContent = entry.kind === "live" ? liveWords(entry.text) : entry.text;
